@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.DS_Store
+自由漫游分享版.html
+自由漫游精简版.html
+public/assets/
+test-results/
+*.log
