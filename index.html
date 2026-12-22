@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#b9d7e8" />
+    <meta name="description" content="Hi-CHD · 长安大学渭水校区 3D 校园自由漫游，融合 7MA 共享单车骑行体验。" />
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23167cff'/%3E%3Ctext x='32' y='44' font-family='Arial,sans-serif' font-weight='900' font-size='36' fill='%23ffffff' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E" />
+    <title>Hi-CHD · 长安大学渭水校区</title>
+  </head>
+  <body data-theme="light">
+    <div id="app">
+      <canvas id="campus-canvas" tabindex="0" aria-label="长安大学渭水校区三维校园，拖动环绕，滚轮缩放，WASD 漫游"></canvas>
+
+      <section id="loading-screen" class="loading-screen" aria-live="polite">
+        <div class="loading-orb loading-orb-a"></div>
+        <div class="loading-orb loading-orb-b"></div>
+        <div class="loading-skyline" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="loading-card">
+          <div class="loading-brand">
+            <div class="brand-mark"><span>H</span></div>
+            <div class="brand-badge">7MA <small>校园漫游</small></div>
+          </div>
+          <p class="loading-eyebrow">CHANG'AN UNIVERSITY · WEISHUI CAMPUS</p>
+          <h1>Hi-CHD <span>· 长安大学渭水校区</span></h1>
+          <p class="loading-subtitle">骑上 7MA 小蓝车，在 3D 渭水自由漫游</p>
+          <div class="loading-progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="loading-progress">
+            <div id="loading-bar" class="loading-bar"></div>
+          </div>
+          <div class="loading-meta">
+            <span id="loading-label">正在准备校园资产…</span>
+            <strong id="loading-percent">0%</strong>
+          </div>
+          <div class="loading-stages" aria-hidden="true">
+            <span data-stage="0">拆包资产</span>
+            <span data-stage="1">校园索引</span>
+            <span data-stage="2">三维建模</span>
+            <span data-stage="3">直接落地</span>
+          </div>
+          <p class="loading-tip">左键拖拽环视 · WASD 漫游 · F 扫码骑走 7MA</p>
+          <div id="loading-error" class="loading-error" hidden>
+            <strong>三维视图未能启动</strong>
+            <p>请使用支持 WebGL 2 的现代浏览器，并确认已开启图形加速。</p>
+            <code id="boot-error-text"></code>
+            <button id="retry-button" class="primary-button" type="button">重新加载</button>
+          </div>
+        </div>
+        <p class="loading-credit">基于 Lcrab1 / Weishui-Campus-Tour 三维资产 · OpenStreetMap 数据署名</p>
+      </section>
+
+      <div id="hud" class="hud">
+        <section class="hud-top-left" aria-label="小地图与区域">
+          <button id="minimap-card" class="minimap-card glass" type="button" title="打开大地图 (M)" aria-label="打开校园大地图">
+            <canvas id="minimap-canvas" width="288" height="288"></canvas>
+            <span class="minimap-north">N</span>
+            <span class="minimap-corner">M</span>
+            <span class="minimap-caption">渭水校园</span>
+          </button>
+          <div id="zone-pill" class="zone-pill glass-pill"><span class="zone-pin">📍</span><span id="zone-text">逸夫图书馆附近</span></div>
+          <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+        </section>
+
+        <nav id="quick-nav" class="quick-nav glass" aria-label="快捷功能栏">
+          <button type="button" data-action="map" title="大地图 (M)"><span class="nav-icon">🗺</span><span>大地图</span><kbd>M</kbd></button>
+          <button type="button" data-action="search" title="搜索 (/)"><span class="nav-icon">⌕</span><span>搜索</span><kbd>/</kbd></button>
+          <button type="button" data-action="bike" title="一键召唤 7MA (B)"><span class="nav-icon">🚲</span><span>7MA</span><kbd>B</kbd></button>
+          <button type="button" data-action="aerial" title="航拍 (G)"><span class="nav-icon">◈</span><span>航拍</span><kbd>G</kbd></button>
+          <button type="button" data-action="outfit" title="切换穿搭"><span class="nav-icon">👕</span><span>换装</span></button>
+          <button type="button" data-action="time" title="切换时段"><span class="nav-icon">◐</span><span id="nav-time-label">白天</span></button>
+          <button type="button" data-action="settings" title="设置"><span class="nav-icon">⚙</span><span>设置</span></button>
+          <button id="nav-collapse" class="nav-collapse" type="button" title="折叠快捷栏" aria-label="折叠快捷栏">›</button>
+        </nav>
+
+        <div id="outfit-popover" class="outfit-popover glass-strong" hidden role="dialog" aria-label="选择穿搭">
+          <div class="popover-head"><strong>长大主题穿搭</strong><span>点击即时换装</span></div>
+          <div id="outfit-options" class="outfit-options"></div>
+        </div>
+
+        <button id="bike-prompt" class="bike-prompt glass-strong" type="button" hidden>
+          <span class="bike-key">[F]</span>
+          <span class="bike-prompt-main">骑走 7MA 共享单车</span>
+          <em>· 扫码解锁</em>
+        </button>
+
+        <section id="bike-hud" class="bike-hud glass-strong" hidden aria-label="7MA 骑行仪表">
+          <div class="speed-dial">
+            <span id="bike-speed">0</span>
+            <small>km/h</small>
+          </div>
+          <div class="bike-meter">
+            <div class="meter-head"><span id="bike-mode-label">7MA · 巡航</span><span id="bike-speed-limit">11.5 m/s</span></div>
+            <div class="energy-track" aria-label="冲刺能量"><div id="bike-energy" class="energy-fill"></div></div>
+            <div class="bike-keys">
+              <span><kbd>F</kbd> 下车落锁</span><span><kbd>Shift</kbd> 冲刺</span><span><kbd>Space</kbd> 跃坎</span><span><kbd>R</kbd> 车铃</span>
+            </div>
+          </div>
+        </section>
+
+        <div id="aerial-hud" class="mode-hud glass" hidden>
+          <span class="mode-dot"></span>
+          <strong>航拍 · 自由飞行</strong>
+          <span><kbd>WASD</kbd> 平移 · <kbd>Q</kbd>/<kbd>E</kbd> 转向 · <kbd>Space</kbd>/<kbd>C</kbd> 升降 · 滚轮缩放 · <kbd>G</kbd> 返回漫游</span>
+        </div>
+
+        <section id="indoor-hud" class="indoor-hud glass-strong" hidden aria-label="室内视点控制">
+          <div class="indoor-title-row">
+            <span class="indoor-badge">室内视点</span>
+            <strong id="indoor-title">逸夫图书馆</strong>
+            <span id="indoor-subtitle">阅览层 · 2F</span>
+          </div>
+          <div class="indoor-controls">
+            <button id="indoor-level-down" type="button" title="下一层">楼层 −</button>
+            <span id="indoor-level-label">2F</span>
+            <button id="indoor-level-up" type="button" title="上一层">楼层 +</button>
+            <span class="indoor-divider"></span>
+            <button id="indoor-prev" type="button">‹ 上一个</button>
+            <span id="indoor-room-label">1 / 1</span>
+            <button id="indoor-next" type="button">下一个 ›</button>
+            <button id="indoor-back" class="indoor-back" type="button">返回漫游 <kbd>Esc</kbd></button>
+          </div>
+        </section>
+
+        <button id="photo-exit" class="photo-exit glass-strong" type="button" hidden>📷 拍照模式 · 按 <kbd>H</kbd> 显示界面</button>
+
+        <div id="bottom-dock" class="bottom-dock glass" aria-label="底部快捷操作">
+          <button type="button" data-action="firstperson" title="切换第一人称 (V)"><span class="dock-icon">◉</span><span>第一人称</span><kbd>V</kbd></button>
+          <button type="button" data-action="photo" title="隐藏界面拍照 (H)"><span class="dock-icon">📷</span><span>拍照</span><kbd>H</kbd></button>
+          <button type="button" data-action="outfit" title="切换长安大学主题穿搭"><span class="dock-icon">🎓</span><span id="outfit-dock-label">长大蓝卫衣</span></button>
+          <button type="button" data-action="home" title="回到逸夫图书馆南广场"><span class="dock-icon">↺</span><span>回广场</span></button>
+        </div>
+
+        <details id="guide-bar" class="guide-bar glass">
+          <summary><span>PC 操作指南</span><span class="guide-summary-hint">展开 / 收起</span></summary>
+          <div class="guide-items">
+            <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
+            <span><kbd>Shift</kbd> / 双击方向键 加速奔跑</span>
+            <span><kbd>Space</kbd> 跳跃 / 二段跳</span>
+            <span>左键拖拽转视角</span>
+            <span>滚轮缩放</span>
+            <span><kbd>V</kbd> 切换视角</span>
+            <span><kbd>F</kbd> 骑乘 / 下车 7MA</span>
+            <span><kbd>B</kbd> 召唤 7MA</span>
+            <span><kbd>M</kbd> 大地图传送</span>
+            <span><kbd>G</kbd> 航拍</span>
+            <span><kbd>H</kbd> 拍照隐藏</span>
+            <span><kbd>Q</kbd>/<kbd>E</kbd> 转动视角</span>
+            <span><kbd>Esc</kbd> 关闭 / 返回</span>
+          </div>
+        </details>
+
+        <div id="mobile-controls" class="mobile-controls" aria-hidden="true">
+          <div id="joystick" class="joystick glass-strong" aria-label="虚拟摇杆">
+            <div id="joystick-knob" class="joystick-knob"></div>
+          </div>
+          <div class="mobile-actions">
+            <button id="mobile-jump" class="mobile-action" type="button">跳跃</button>
+            <button id="mobile-bike" class="mobile-action mobile-action-primary" type="button">F 骑车</button>
+          </div>
+        </div>
+      </div>
+
+      <section id="fullmap-modal" class="modal modal-full" hidden role="dialog" aria-modal="true" aria-labelledby="fullmap-title">
+        <div class="map-modal-shell glass-strong">
+          <header class="modal-header map-header">
+            <div class="modal-heading">
+              <span class="eyebrow">WEISHUI CAMPUS MAP</span>
+              <h2 id="fullmap-title">渭水校区互动大地图</h2>
+            </div>
+            <div class="map-search-box">
+              <span>⌕</span>
+              <input id="map-search-input" type="search" placeholder="搜索建筑、宿舍、食堂档口或 1951 商铺…" autocomplete="off" />
+            </div>
+            <button class="icon-button modal-close" data-close="fullmap-modal" type="button" aria-label="关闭大地图">✕</button>
+          </header>
+          <div id="map-filters" class="filter-row" role="tablist" aria-label="地图分类筛选"></div>
+          <div class="map-body">
+            <div class="map-canvas-wrap">
+              <canvas id="fullmap-canvas" aria-label="长安大学渭水校区分类地图"></canvas>
+              <div class="map-hint glass-pill">滚轮缩放 · 拖拽平移 · 点击空地光柱传送 · 点击建筑查看</div>
+              <div class="map-zoom-controls glass">
+                <button id="map-zoom-in" type="button" title="放大">＋</button>
+                <button id="map-zoom-out" type="button" title="缩小">－</button>
+                <button id="map-fit" type="button" title="回到全图">全图</button>
+              </div>
+              <div id="map-search-results" class="map-search-results glass-strong" hidden></div>
+            </div>
+            <aside class="map-sidebar">
+              <div id="map-side-card" class="map-side-card">
+                <span class="side-eyebrow">点击地图开始探索</span>
+                <h3>渭水校区</h3>
+                <p>点击建筑查看楼层、说明与「传送至此 / 进入楼内」。点击道路或广场空白处，会立刻关闭地图并播放青金光柱传送。</p>
+                <div class="map-legend">
+                  <span><i class="legend-dot blue"></i>7MA 停放点</span>
+                  <span><i class="legend-dot aqua"></i>水系</span>
+                  <span><i class="legend-dot sand"></i>建筑</span>
+                  <span><i class="legend-dot green"></i>绿地与运动场</span>
+                </div>
+              </div>
+              <div class="map-stats">
+                <span><strong>129</strong> 校园点位</span>
+                <span><strong>489</strong> GeoJSON</span>
+                <span><strong>14</strong> 7MA 站点</span>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <section id="directory-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="directory-title">
+        <div class="directory-shell glass-strong">
+          <header class="modal-header">
+            <div class="modal-heading">
+              <span class="eyebrow">CAMPUS DIRECTORY</span>
+              <h2 id="directory-title">搜索校园建筑与室内点位</h2>
+            </div>
+            <button class="icon-button modal-close" data-close="directory-modal" type="button" aria-label="关闭搜索">✕</button>
+          </header>
+          <div class="directory-search-wrap">
+            <span>⌕</span>
+            <input id="directory-input" type="search" placeholder="输入楼名、宿舍、食堂档口、1951 商铺… 例如：图书馆 / 肯德基 / 长安夜市" autocomplete="off" />
+            <kbd>Esc</kbd>
+          </div>
+          <div class="directory-body">
+            <div id="directory-results" class="directory-results" role="listbox"></div>
+            <aside id="directory-detail" class="directory-detail">
+              <div class="detail-empty">
+                <div class="empty-icon">⌕</div>
+                <h3>搜索渭水校园</h3>
+                <p>支持教学楼、宿舍、餐厅档口、1951 商业街店铺与 7MA 停放点。选择结果后可定位、传送或进入室内视点。</p>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </section>
+
+      <section id="settings-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="settings-shell glass-strong">
+          <header class="modal-header">
+            <div class="modal-heading">
+              <span class="eyebrow">PREFERENCES & CREDITS</span>
+              <h2 id="settings-title">设置与操作指南</h2>
+            </div>
+            <button class="icon-button modal-close" data-close="settings-modal" type="button" aria-label="关闭设置">✕</button>
+          </header>
+          <div class="settings-scroll">
+            <section class="setting-section">
+              <div class="setting-label"><strong>校园时段</strong><span>入夜自动亮起彩虹桥动态流光与 7MA 车灯</span></div>
+              <div id="settings-time" class="segmented-control"></div>
+            </section>
+            <section class="setting-section">
+              <div class="setting-label"><strong>校园活动彩蛋</strong><span>切换 1951 商业街、社团义卖、西区歌会与毕业典礼布置</span></div>
+              <div id="settings-activity" class="segmented-control activity-grid"></div>
+            </section>
+            <section class="setting-section">
+              <div class="setting-label"><strong>画质</strong><span>影响渲染分辨率、LOD 距离与屏幕空间细节</span></div>
+              <div id="settings-quality" class="segmented-control"></div>
+            </section>
+            <section class="setting-section setting-inline">
+              <div class="setting-label"><strong>鼠标灵敏度</strong><span>左键拖拽环视与键盘转向的响应速度</span></div>
+              <div class="range-wrap"><input id="settings-sensitivity" type="range" min="0.5" max="1.8" step="0.05" value="1" /><output id="settings-sensitivity-value">1.00×</output></div>
+            </section>
+            <section class="setting-section">
+              <div class="setting-label"><strong>UI 主题</strong><span>亮色清爽毛玻璃 / 随昼夜 / 深夜模式</span></div>
+              <div id="settings-theme" class="segmented-control"></div>
+            </section>
+            <section class="setting-section">
+              <div class="setting-label"><strong>按键指南</strong><span>所有快捷键都可以随时使用</span></div>
+              <div class="key-guide-grid">
+                <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
+                <span><kbd>Shift</kbd> / 双击方向键 奔跑</span>
+                <span><kbd>Space</kbd> 跳跃 / 二段跳</span>
+                <span>左键拖拽 旋转视角</span>
+                <span>滚轮 平滑缩放</span>
+                <span><kbd>V</kbd> 第一 / 第三人称</span>
+                <span><kbd>F</kbd> 骑乘 / 下车 7MA</span>
+                <span><kbd>B</kbd> 召唤 7MA</span>
+                <span><kbd>R</kbd> 骑行时车铃</span>
+                <span><kbd>M</kbd> 全屏大地图</span>
+                <span><kbd>/</kbd> / <kbd>Ctrl</kbd>+<kbd>K</kbd> 校园搜索</span>
+                <span><kbd>G</kbd> 航拍 / 自由飞行</span>
+                <span><kbd>H</kbd> 拍照隐藏 HUD</span>
+                <span><kbd>Q</kbd>/<kbd>E</kbd> / 方向键 转视角</span>
+                <span><kbd>Esc</kbd> 关闭弹窗 / 返回</span>
+              </div>
+            </section>
+            <section class="setting-section credits-section">
+              <div class="setting-label"><strong>原作者致谢与数据署名</strong><span>本应用为长安大学渭水校区非商业校园漫游一期实验</span></div>
+              <p>三维校园模型与原始自由漫游体验：<strong>Lcrab1 / Weishui-Campus-Tour</strong>。地图与建筑轮廓数据：<strong>© OpenStreetMap contributors</strong>。车载 7MA 造型、方块人主角、HUD、碰撞与骑行玩法为 Hi-CHD 程序化扩展。</p>
+            </section>
+          </div>
+        </div>
+      </section>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

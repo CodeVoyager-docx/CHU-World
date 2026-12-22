@@ -1,0 +1,110 @@
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import {
+  CollisionWorld,
+  createCollisionWorld,
+  pointInPolygon,
+  polygonCollision,
+} from '../../src/physics/collision.js';
+import { BIKE_STATIONS, SPAWN_POINT } from '../../src/world/constants.js';
+
+const meta = JSON.parse(gunzipSync(readFileSync(new URL('../../public/assets/meta.json.gz', import.meta.url))).toString('utf8'));
+
+function rect(x0, y0, x1, y1) {
+  return [[[x0, y0], [x1, y0], [x1, y1], [x0, y1]]];
+}
+
+function makeWorld() {
+  return new CollisionWorld({
+    buildings: [{ id: 'B1', name: '测试楼', polygon: rect(0, 0, 10, 10) }],
+    waters: [{ id: 'W1', name: '测试湖', polygon: rect(20, 20, 30, 30) }],
+    boundary: rect(-50, -50, 50, 50),
+    fallback: { x: -10, y: -10 },
+  });
+}
+
+describe('2D 圆—多边形碰撞与滑墙', () => {
+  it('能识别多边形内外与最近边推离', () => {
+    const poly = rect(0, 0, 10, 10);
+    expect(pointInPolygon(5, 5, poly)).toBe(true);
+    expect(pointInPolygon(-1, 5, poly)).toBe(false);
+    const col = polygonCollision(-0.2, 5, 0.55, poly);
+    expect(col).not.toBeNull();
+    expect(col.x).toBeCloseTo(-0.552, 2);
+    expect(col.nx).toBeCloseTo(-1, 5);
+  });
+
+  it('斜向撞墙时沿墙切向滑动，不会穿入建筑', () => {
+    const world = makeWorld();
+    const res = world.moveCircle(-1, 5, 2, 1, 0.5);
+    expect(res.hit).toBe(true);
+    expect(res.buildingHit).toBe(true);
+    expect(res.x).toBeLessThanOrEqual(-0.49);
+    expect(res.x).toBeGreaterThanOrEqual(-0.56);
+    expect(res.y).toBeGreaterThan(5.8);
+    expect(pointInPolygon(res.x, res.y, rect(0, 0, 10, 10))).toBe(false);
+  });
+
+  it('正面撞墙时静止在墙外，多帧持续前进也不穿透', () => {
+    const world = makeWorld();
+    let p = { x: -2, y: 5 };
+    for (let i = 0; i < 120; i++) {
+      const res = world.moveCircle(p.x, p.y, 4 / 60, 0, 0.55);
+      p = { x: res.x, y: res.y };
+    }
+    expect(p.x).toBeCloseTo(-0.552, 2);
+    expect(pointInPolygon(p.x, p.y, rect(0, 0, 10, 10))).toBe(false);
+  });
+
+  it('如果圆心意外落入建筑内部，单次推离会把它送回外边', () => {
+    const world = makeWorld();
+    const res = world.resolvePoint(5, 5, 0.55);
+    expect(res.hit).toBe(true);
+    expect(res.buildingHit).toBe(true);
+    expect(pointInPolygon(res.x, res.y, rect(0, 0, 10, 10))).toBe(false);
+  });
+
+  it('湖泊水面形成柔性阻挡边界，不会掉进湖里', () => {
+    const world = makeWorld();
+    const res = world.moveCircle(19.6, 25, 1.2, 0, 0.5);
+    expect(res.waterHit).toBe(true);
+    expect(res.x).toBeLessThanOrEqual(19.5);
+    expect(pointInPolygon(res.x, res.y, rect(20, 20, 30, 30))).toBe(false);
+  });
+
+  it('校园电子围栏在越界时把角色温和夹回校内', () => {
+    const world = makeWorld();
+    const res = world.moveCircle(49.5, 0, 3, 0, 0.55);
+    expect(res.boundaryHit).toBe(true);
+    expect(pointInPolygon(res.x, res.y, rect(-50, -50, 50, 50))).toBe(true);
+    expect(res.x).toBeLessThan(50);
+  });
+});
+
+describe('安全落点与真实校园数据', () => {
+  it('findNearestSafeGround 从建筑中心找到满足 margin 的校园空地', () => {
+    const world = makeWorld();
+    const safe = world.findNearestSafeGround(5, 5, 1.5);
+    expect(safe).not.toBeNull();
+    expect(safe.changed).toBe(true);
+    expect(world.isSafe(safe.x, safe.y, 1.5)).toBe(true);
+    expect(pointInPolygon(safe.x, safe.y, rect(0, 0, 10, 10))).toBe(false);
+  });
+
+  it('真实 129 点/489 GeoJSON 构建的碰撞世界中，出生点与 14 处 7MA 停放点兜底后全部安全', () => {
+    const world = createCollisionWorld(meta.data);
+    expect(world.colliders.filter(c => c.type === 'building').length).toBeGreaterThanOrEqual(115);
+    expect(world.colliders.filter(c => c.type === 'water').length).toBe(3);
+    expect(world.boundary).toBeTruthy();
+    expect(world.isSafe(SPAWN_POINT.x, SPAWN_POINT.y, 1.5)).toBe(true);
+
+    for (const station of BIKE_STATIONS) {
+      const safe = world.findNearestSafeGround(station.x, station.y, 1.5);
+      expect(safe, station.name).not.toBeNull();
+      expect(world.isSafe(safe.x, safe.y, 1.5), station.name).toBe(true);
+      expect(world.containsBuilding(safe.x, safe.y)).toBeNull();
+      expect(world.containsWater(safe.x, safe.y)).toBeNull();
+    }
+  });
+});

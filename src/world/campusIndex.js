@@ -1,0 +1,518 @@
+/**
+ * 校园索引：129 处信息点、489 组 GeoJSON、建筑/室内视点、搜索别名与大地图绘制数据。
+ */
+import { BIKE_STATIONS, MAP_FILTERS, SITE_BOUNDARY_ID } from './constants.js';
+import {
+  normalizeRing,
+  pointInPolygon,
+  polygonBounds,
+  toPolygon,
+} from '../physics/collision.js';
+
+function clamp(value, min, max) {
+  return Math.max(min, Math.min(max, value));
+}
+
+function norm(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[\s·・\-—_/\\（）()【】[\],，。.:：]/g, '')
+    .trim();
+}
+
+function distance2D(ax, ay, bx, by) {
+  return Math.hypot(ax - bx, ay - by);
+}
+
+function featurePolygon(feature) {
+  if (!feature?.geometry) return null;
+  if (feature.geometry.type === 'Polygon') return toPolygon(feature.geometry.coordinates);
+  return null;
+}
+
+function siteFootprint(site, featureById) {
+  if (site.outline) {
+    const p = toPolygon(site.outline);
+    if (p) return p;
+  }
+  const geom = featureById.get(site.osmid)?.geometry;
+  const splitTower = /^D23[AB]$/.test(site.id);
+  if (!splitTower && geom?.type === 'Polygon') {
+    const p = toPolygon(geom.coordinates);
+    if (p) return p;
+  }
+  const w = splitTower ? 34.275 : site.id === 'SOUTH' ? 24 : 11;
+  const h = splitTower ? 9.165 : 4;
+  const { x, y } = site;
+  return [[[x - w, y - h], [x + w, y - h], [x + w, y + h], [x - w, y + h]]];
+}
+
+/** 房间局部坐标系与原版 academic.py / residence.py 一致。 */
+export function roomPoint(row, x, y, z) {
+  const angle = row[6];
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [
+    row[3] + x * row[7] * c - y * row[8] * s,
+    row[4] + x * row[7] * s + y * row[8] * c,
+    row[5] + z * row[9],
+  ];
+}
+
+export function roomLabel(type, styles) {
+  return styles?.[type] ?? type ?? '室内空间';
+}
+
+export function isDormSite(site) {
+  return site?.group === '学生公寓';
+}
+
+/** 从 meta.data.rooms 的紧凑行数据换算教室 / 宿舍视点。 */
+export function roomShot(site, row, reversed = false) {
+  const at = (x, y, z) => roomPoint(row, x, y, z);
+  const type = row[2];
+  if (isDormSite(site)) {
+    const shared = ['west', 'grad', 'north', 'new23'].includes(type);
+    return reversed
+      ? { eye: at(0.1, shared ? 5.289 : 4.314, 1.475), target: at(0, 0.136, 1.283), lens: 17.4 }
+      : { eye: at(-0.013, 0.693, 1.493), target: at(0.013, 4.96, 1.348), lens: site.floors > 8 ? 15.9 : 16.4 };
+  }
+  const high = ['lecture', 'wt', 'wh2', 'blue'].includes(type);
+  if (reversed) return { eye: at(-2.53, 4.64, 1.86), target: at(0.46, -1.48, high ? 1.56 : 1.12), lens: 16.8 };
+  const x = type === 'blue' ? 0.441 : type === 'group' ? 1.263 : 1.91;
+  return {
+    eye: at(x, -5.305, high ? 2.48 : 1.581),
+    target: at(-0.176, 2.851, high ? 1.218 : 1.491),
+    lens: 17.4,
+  };
+}
+
+function categoryOf(site) {
+  const g = site.group;
+  const name = site.name;
+  if (g === '地标' || g === '湖园') return 'landmark';
+  if (['教学楼', '科研楼', '实验实训', '实训场地'].includes(g)) return 'teaching';
+  if (g === '学生公寓' || g === '教职工住宅') return 'dorm';
+  if (g === '生活服务') return 'dining';
+  if (g === '商业街' || /1951|商业街|生活荟/.test(name)) return 'commercial';
+  if (g === '运动空间') return 'sports';
+  return 'teaching';
+}
+
+function accessGroup(site) {
+  if (site.group === '学生公寓') return '学生公寓';
+  if (site.group === '教学楼') return '教学楼';
+  if (site.group === '生活服务') return '餐厅档口';
+  if (site.group === '商业街') return '商业街';
+  return site.group || '校园点位';
+}
+
+function dedupeStops(stops) {
+  const seen = new Set();
+  const result = [];
+  for (const stop of stops) {
+    if (!stop || !Array.isArray(stop.eye) || !Array.isArray(stop.target)) continue;
+    const key = `${stop.name}|${stop.eye[0].toFixed(2)}|${stop.eye[1].toFixed(2)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(stop);
+  }
+  return result;
+}
+
+export function buildCampusIndex(meta) {
+  const data = meta?.data ?? meta ?? {};
+  const infos = Object.values(data.info ?? {});
+  const features = data.features ?? [];
+  const featureById = new Map(features.map(f => [f.id, f]));
+  const rooms = data.rooms ?? [];
+  const stops = data.stops ?? [];
+  const stalls = Object.values(data.stalls ?? {});
+  const shops = Object.values(data.shops ?? {});
+  const styles = data.styles ?? {};
+
+  const roomsBySite = new Map();
+  for (const row of rooms) {
+    if (!roomsBySite.has(row[0])) roomsBySite.set(row[0], []);
+    roomsBySite.get(row[0]).push(row);
+  }
+  const stopsBySite = new Map();
+  for (const stop of stops) {
+    if (!stop.key || !stop.inside) continue;
+    if (!stopsBySite.has(stop.key)) stopsBySite.set(stop.key, []);
+    stopsBySite.get(stop.key).push(stop);
+  }
+
+  const sites = infos.map(raw => {
+    const polygon = siteFootprint(raw, featureById);
+    const xs = polygon[0].map(p => p[0]);
+    const ys = polygon[0].map(p => p[1]);
+    const site = {
+      ...raw,
+      polygon,
+      category: categoryOf(raw),
+      width: Math.max(...xs) - Math.min(...xs),
+      depth: Math.max(...ys) - Math.min(...ys),
+    };
+    site.aliases = buildAliases(site, styles, roomsBySite.get(site.id));
+    return site;
+  });
+  const byId = new Map(sites.map(s => [s.id, s]));
+
+  // 室内入口资料预先计算，供地图卡片和搜索共用。
+  const indoorAccess = new Map();
+  const stopsByBuilding = new Map();
+  for (const site of sites) {
+    const roomRows = roomsBySite.get(site.id) ?? [];
+    const ownStops = stopsBySite.get(site.id) ?? [];
+    const ownStalls = stalls.filter(s => s.key === site.id);
+    const ownShops = shops.filter(s => s.key === site.id);
+    const ownDetails = Object.entries(site.details ?? {})
+      .filter(([, d]) => Array.isArray(d?.eye) && Array.isArray(d?.target))
+      .map(([focus, d]) => ({ ...d, focus, key: site.id, inside: true }));
+    const combined = dedupeStops([...ownStops, ...ownStalls, ...ownShops, ...ownDetails]);
+
+    let access = null;
+    if (roomRows.length) {
+      const levels = [...new Set(roomRows.map(r => r[1]))].sort((a, b) => a - b);
+      const defaultLevel = levels.includes(site.primary?.level) ? site.primary.level : levels[0];
+      access = {
+        kind: 'rooms',
+        levels,
+        defaultLevel,
+        defaultRoom: 1,
+        stopCount: roomRows.length,
+        group: accessGroup(site),
+      };
+    } else if (combined.length) {
+      access = {
+        kind: 'stops',
+        levels: [...new Set(combined.map(s => Number(s.level) || 1))].sort((a, b) => a - b),
+        defaultStop: 0,
+        stopCount: combined.length,
+        stops: combined,
+        group: accessGroup(site),
+      };
+    } else if (Array.isArray(site.roomEntry)) {
+      const target = Array.isArray(site.roomTarget)
+        ? site.roomTarget
+        : [site.roomEntry[0], site.roomEntry[1] + 1.5, site.roomEntry[2]];
+      access = {
+        kind: 'stops',
+        levels: [1],
+        defaultStop: 0,
+        stopCount: 1,
+        stops: [{
+          name: `${site.name} · 室内入口`,
+          eye: site.roomEntry,
+          target,
+          lens: 19,
+          level: 1,
+          inside: true,
+          key: site.id,
+        }],
+        group: accessGroup(site),
+      };
+    }
+    if (access) {
+      indoorAccess.set(site.id, access);
+      stopsByBuilding.set(site.id, access.kind === 'stops' ? access.stops : []);
+    }
+  }
+
+  const searchItems = [];
+  for (const site of sites) {
+    const access = indoorAccess.get(site.id);
+    searchItems.push({
+      id: `site:${site.id}`,
+      key: site.id,
+      type: 'site',
+      typeLabel: site.group || '校园点位',
+      name: site.name,
+      subtitle: `${site.group ?? ''}${site.floors ? ` · ${site.floors} 层` : ''}${access ? ' · 可进入室内' : ''}`,
+      x: site.x,
+      y: site.y,
+      site,
+      aliases: site.aliases,
+      indoor: Boolean(access),
+      searchText: norm(`${site.name} ${site.id} ${site.group ?? ''} ${site.note ?? ''} ${(site.aliases ?? []).join(' ')}`),
+    });
+  }
+  // 室内视点（食堂楼层、图书馆阅览层、生活荟等）同样可被目录搜索。
+  for (const stop of stops) {
+    if (!stop.inside || !stop.key || !Array.isArray(stop.eye) || !Array.isArray(stop.target)) continue;
+    const site = byId.get(stop.key);
+    if (!site) continue;
+    searchItems.push({
+      id: `view:${stop.key}:${stop.name}`,
+      key: stop.name,
+      buildingKey: stop.key,
+      type: 'view',
+      typeLabel: stop.group === '教学内景' || stop.group === '宿舍内景' ? stop.group : '室内视点',
+      name: stop.name,
+      subtitle: `${site.name} · ${stop.level ?? 1}F · 室内视点`,
+      x: stop.eye[0],
+      y: stop.eye[1],
+      site,
+      stop,
+      aliases: [stop.name, site.name, stop.note, '食堂', '餐厅', '阅览室', '宿舍', '教室'],
+      indoor: true,
+      searchText: norm(`${stop.name} ${site.name} ${stop.group ?? ''} ${stop.note ?? ''} 食堂 餐厅 阅览室 宿舍 教室`),
+    });
+  }
+
+  for (const stall of stalls) {
+    const site = byId.get(stall.key);
+    if (!site || !Array.isArray(stall.eye)) continue;
+    const aliases = [stall.name, stall.key, stall.id, site.name, '食堂', '档口', '餐厅'];
+    searchItems.push({
+      id: `stall:${stall.id}`,
+      key: stall.id,
+      buildingKey: stall.key,
+      type: 'stall',
+      typeLabel: '食堂档口',
+      name: `${stall.name} · ${site.name}`,
+      subtitle: `${site.name} · ${stall.level ?? 1}F · 档口 ${stall.id}`,
+      x: stall.eye[0],
+      y: stall.eye[1],
+      site,
+      stop: stall,
+      aliases,
+      indoor: true,
+      searchText: norm(`${stall.name} ${stall.id} ${site.name} 食堂 餐厅 档口 ${stall.side ?? ''} ${stall.note ?? ''}`),
+    });
+  }
+  for (const shop of shops) {
+    const site = byId.get(shop.key);
+    if (!site || !Array.isArray(shop.eye)) continue;
+    const aliases = [shop.name, shop.key, shop.id, site.name, '1951', '商业街', '店铺'];
+    searchItems.push({
+      id: `shop:${shop.id}`,
+      key: shop.id,
+      buildingKey: shop.key,
+      type: 'shop',
+      typeLabel: '商业店铺',
+      name: `${shop.name} · ${site.name}`,
+      subtitle: `${site.name} · ${shop.level ?? 1}F · 1951 商业街`,
+      x: shop.eye[0],
+      y: shop.eye[1],
+      site,
+      stop: shop,
+      aliases,
+      indoor: true,
+      searchText: norm(`${shop.name} ${shop.id} ${site.name} 1951 商业街 店铺 ${shop.side ?? ''} ${shop.note ?? ''}`),
+    });
+  }
+
+  const boundaryFeature = features.find(f => f.id === SITE_BOUNDARY_ID || f.properties?.amenity === 'university');
+  const boundaryPoly = featurePolygon(boundaryFeature);
+  const boundary = boundaryPoly?.[0] ?? null;
+  const waterPolys = features.filter(f => f.properties?.natural === 'water').map(featurePolygon).filter(Boolean);
+  const buildingPolys = features.filter(f => f.properties?.building).map(featurePolygon).filter(Boolean);
+  const roadLines = [];
+  for (const f of features) {
+    const h = f.geometry;
+    if (f.properties?.highway && h?.type === 'LineString') roadLines.push(h.coordinates.map(p => [p[0], p[1]]));
+    else if (f.properties?.highway && h?.type === 'MultiLineString') {
+      for (const line of h.coordinates) roadLines.push(line.map(p => [p[0], p[1]]));
+    }
+  }
+  const greenPolys = features
+    .filter(f => ['grass', 'park', 'pitch', 'track'].includes(f.properties?.landuse) ||
+      ['grass', 'park', 'pitch', 'track'].includes(f.properties?.leisure) ||
+      ['grass', 'park', 'pitch', 'track'].includes(f.properties?.sport))
+    .map(featurePolygon)
+    .filter(Boolean);
+  const mapBounds = boundary
+    ? polygonBounds([boundary])
+    : (() => {
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (const line of roadLines) for (const [x, y] of line) {
+          minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+          minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+        }
+        return Number.isFinite(minX) ? { minX, minY, maxX, maxY } : { minX: -1300, minY: -400, maxX: 1000, maxY: 600 };
+      })();
+
+  const stations = BIKE_STATIONS.map(st => ({ ...st, category: 'bikes' }));
+
+  const index = {
+    data,
+    styles,
+    sites,
+    byId,
+    featureById,
+    roomsBySite,
+    stopsByBuilding,
+    indoorAccess,
+    searchItems,
+    boundary,
+    mapModel: {
+      boundary,
+      waterPolys,
+      buildingPolys,
+      roadLines,
+      greenPolys,
+      bounds: mapBounds,
+      sites,
+      stations,
+    },
+    filters: MAP_FILTERS,
+
+    nearestSite(x, y, maxDistance = Infinity) {
+      let best = null, bestDist = Infinity;
+      for (const site of sites) {
+        const d = distance2D(x, y, site.x, site.y);
+        if (d < bestDist) { bestDist = d; best = site; }
+      }
+      return best && bestDist <= maxDistance ? { site: best, distance: bestDist } : null;
+    },
+
+    zoneFor(x, y) {
+      const nearest = this.nearestSite(x, y);
+      const station = stations.reduce((best, st) => {
+        const d = distance2D(x, y, st.x, st.y);
+        return !best || d < best.distance ? { station: st, distance: d } : best;
+      }, null);
+      if (station && station.distance < 12 && (!nearest || station.distance < nearest.distance * 0.18)) {
+        return `${station.station.short} 7MA 停放点`;
+      }
+      if (nearest && nearest.distance < 130) {
+        return nearest.distance < 22 ? nearest.site.name : `${nearest.site.name}附近`;
+      }
+      return '长安大学渭水校区';
+    },
+
+    hitTestSite(x, y) {
+      let best = null, bestDist = Infinity;
+      for (const site of sites) {
+        if (site.polygon && pointInPolygon(x, y, site.polygon)) return site;
+        const d = distance2D(x, y, site.x, site.y);
+        if (d < bestDist) { bestDist = d; best = site; }
+      }
+      return bestDist <= 8 ? best : null;
+    },
+
+    getSitesForFilter(filter = 'all') {
+      if (!filter || filter === 'all') return sites;
+      return sites.filter(s => s.category === filter);
+    },
+
+    getIndoorAccess(key) {
+      return indoorAccess.get(key) ?? null;
+    },
+
+    /**
+     * 生成室内视点。opts: { level, room, stopIndex }
+     * 房间用 1-based room；档口/商铺/详情点用 stopIndex。
+     */
+    getIndoorView(key, opts = {}) {
+      const site = byId.get(key);
+      const access = indoorAccess.get(key);
+      if (!site || !access) return null;
+      if (access.kind === 'rooms') {
+        const rowsAll = roomsBySite.get(key) ?? [];
+        const levels = access.levels;
+        const wanted = Number(opts.level);
+        const level = levels.includes(wanted) ? wanted : access.defaultLevel;
+        const rows = rowsAll.filter(r => r[1] === level);
+        const roomCount = rows.length;
+        const room = clamp(Math.round(Number(opts.room) || 1), 1, roomCount);
+        const row = rows[room - 1];
+        const shot = roomShot(site, row, Boolean(opts.reverse));
+        return {
+          key,
+          buildingName: site.name,
+          kind: 'rooms',
+          roomLabel: roomLabel(row[2], styles),
+          label: `${roomLabel(row[2], styles)} · ${room}号`,
+          level,
+          room,
+          roomCount,
+          levels,
+          stopIndex: 0,
+          stopCount: 0,
+          ...shot,
+        };
+      }
+      const stopsList = access.stops;
+      const stopIndex = clamp(Math.round(Number(opts.stopIndex) || 0), 0, stopsList.length - 1);
+      const stop = stopsList[stopIndex];
+      return {
+        key,
+        buildingName: site.name,
+        kind: 'stops',
+        roomLabel: stop.name,
+        label: stop.name,
+        level: Number(stop.level) || 1,
+        room: stopIndex + 1,
+        roomCount: stopsList.length,
+        levels: access.levels,
+        stopIndex,
+        stopCount: stopsList.length,
+        eye: [...stop.eye],
+        target: [...stop.target],
+        lens: Number(stop.lens) || 20,
+        stop,
+      };
+    },
+
+    search(query, limit = 30) {
+      const q = norm(query);
+      if (!q) {
+        const featured = ['LIB', 'WMA', 'FOOD1', 'FOOD3', 'B1202005649', 'TECH1', 'D01']
+          .map(k => searchItems.find(i => i.key === k && i.type === 'site'))
+          .filter(Boolean);
+        return (featured.length ? featured : searchItems.slice(0, 12)).slice(0, limit);
+      }
+      const scored = [];
+      for (const item of searchItems) {
+        const name = norm(item.name);
+        let score = 0;
+        if (name === q) score = 1000;
+        else if (name.startsWith(q)) score = 850 - Math.min(100, name.length - q.length);
+        else if (name.includes(q)) score = 700 - name.indexOf(q);
+        else {
+          let bestAlias = Infinity;
+          for (const alias of item.aliases ?? []) {
+            const a = norm(alias);
+            if (!a) continue;
+            if (a === q) bestAlias = Math.min(bestAlias, 0);
+            else if (a.startsWith(q)) bestAlias = Math.min(bestAlias, 1);
+            else if (a.includes(q)) bestAlias = Math.min(bestAlias, 2);
+          }
+          if (bestAlias < Infinity) score = 600 - bestAlias * 60;
+          else if (item.searchText.includes(q)) score = 400;
+        }
+        if (score > 0) scored.push({ item, score });
+      }
+      scored.sort((a, b) => b.score - a.score || a.item.name.localeCompare(b.item.name, 'zh-CN'));
+      return scored.slice(0, limit).map(s => s.item);
+    },
+
+    getMapModel() {
+      return this.mapModel;
+    },
+  };
+  return index;
+}
+
+function buildAliases(site, styles, roomRows) {
+  const aliases = [site.name, site.id, site.group, site.note];
+  if (/^FOOD/.test(site.id)) aliases.push('食堂', site.name.replace('餐厅', '食堂'), '餐厅');
+  if (site.id === 'LIB') aliases.push('图书馆', '逸夫图书馆', '主图书馆', '阅览室', '图书馆南广场');
+  if (site.group === '学生公寓') aliases.push('宿舍', '公寓', '寝室');
+  if (site.group === '教学楼') aliases.push('教室', '上课', '教学楼');
+  if (/1951|商业街/.test(site.name)) aliases.push('1951', '商业街', '一九五一');
+  if (/生活荟/.test(site.name)) aliases.push('生活荟', '商业街', '下沉商业街');
+  if (/体育|运动|球场/.test(site.name) || site.group === '运动空间') aliases.push('运动', '体育');
+  if (/湖/.test(site.name)) aliases.push('湖', '散步');
+  for (const row of roomRows ?? []) {
+    const label = roomLabel(row[2], styles);
+    if (label) aliases.push(label);
+  }
+  return [...new Set(aliases.filter(Boolean))];
+}
+
+export function createCampusIndex(meta) {
+  return buildCampusIndex(meta);
+}

@@ -1,0 +1,406 @@
+/** 全屏交互大地图：8 类筛选、缩放/拖拽、搜索、建筑卡片、光柱传送与进入室内入口。 */
+import { MAP_FILTERS } from '../world/constants.js';
+import {
+  MapViewport, clamp, drawCampusMap, escapeHtml, hitTestSite, renderSiteCard,
+} from './mapDrawing.js';
+
+export class FullMapModal {
+  constructor({ index, callbacks = {} }) {
+    this.index = index;
+    this.model = index.getMapModel();
+    this.callbacks = callbacks;
+    this.root = document.getElementById('fullmap-modal');
+    this.canvas = document.getElementById('fullmap-canvas');
+    this.ctx = this.canvas.getContext('2d');
+    this.filtersEl = document.getElementById('map-filters');
+    this.searchInput = document.getElementById('map-search-input');
+    this.searchResultsEl = document.getElementById('map-search-results');
+    this.sideCard = document.getElementById('map-side-card');
+    this.viewport = new MapViewport(this.model.bounds);
+    this.filter = 'all';
+    this.query = '';
+    this.selectedSite = null;
+    this.selectedStation = null;
+    this.hoverSite = null;
+    this.stations = this.model.stations;
+    this.isOpen = false;
+    this.width = 0;
+    this.height = 0;
+    this.dpr = 1;
+    this.drag = null;
+    this._bind();
+    this._defaultSide = this.sideCard.innerHTML;
+    this._resizeObserver = new ResizeObserver(() => { if (this.isOpen) this._resize(true); });
+    this._resizeObserver.observe(this.canvas.parentElement);
+  }
+
+  setStations(stations) {
+    this.stations = stations;
+    if (this.isOpen) this._render();
+  }
+
+  _bind() {
+    this.root.querySelectorAll('[data-close]').forEach(btn => btn.addEventListener('click', () => this.close()));
+    this.root.addEventListener('click', e => {
+      if (e.target === this.root) { this.close(); return; }
+      const action = e.target.closest('[data-map-action]');
+      if (action) this._handleSideAction(action.dataset.mapAction, action.dataset.key);
+      const stationBtn = e.target.closest('[data-station-teleport]');
+      if (stationBtn) {
+        const st = this.stations.find(s => s.id === stationBtn.dataset.stationTeleport);
+        if (st) {
+          this.close();
+          this.callbacks.onTeleport?.({ x: st.x ?? st.safeX, y: st.y ?? st.safeY, label: `${st.name} 7MA 停放点`, station: true });
+        }
+      }
+    });
+
+    this.canvas.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      const p = this._eventPoint(e);
+      this.drag = { pointerId: e.pointerId, startX: p.x, startY: p.y, lastX: p.x, lastY: p.y, moved: false };
+      this.canvas.setPointerCapture?.(e.pointerId);
+      this.canvas.classList.add('is-dragging');
+      e.preventDefault();
+    });
+    this.canvas.addEventListener('pointermove', e => {
+      const p = this._eventPoint(e);
+      if (this.drag && this.drag.pointerId === e.pointerId) {
+        const total = Math.hypot(p.x - this.drag.startX, p.y - this.drag.startY);
+        if (total >= 4) this.drag.moved = true;
+        if (this.drag.moved) {
+          const dx = p.x - this.drag.lastX, dy = p.y - this.drag.lastY;
+          this.viewport.panBy(dx, dy);
+          this._render();
+        }
+        this.drag.lastX = p.x;
+        this.drag.lastY = p.y;
+        return;
+      }
+      const world = this.viewport.toWorld(p.x, p.y, this.width, this.height);
+      const site = hitTestSite(this.model, world.x, world.y, Math.max(2, 4 / this.viewport.scale));
+      if (site !== this.hoverSite) {
+        this.hoverSite = site;
+        this._render();
+      }
+      this.canvas.style.cursor = site ? 'pointer' : 'grab';
+    });
+    const endDrag = e => {
+      if (!this.drag || this.drag.pointerId !== e.pointerId) return;
+      const d = this.drag;
+      this.drag = null;
+      this.canvas.classList.remove('is-dragging');
+      this.canvas.releasePointerCapture?.(e.pointerId);
+      if (!d.moved) this._handleCanvasClick(d.startX, d.startY);
+      if (!this.hoverSite) this.canvas.style.cursor = 'grab';
+    };
+    this.canvas.addEventListener('pointerup', endDrag);
+    this.canvas.addEventListener('pointercancel', endDrag);
+    this.canvas.addEventListener('pointerleave', () => {
+      if (this.drag) return;
+      if (this.hoverSite) { this.hoverSite = null; this._render(); }
+    });
+    this.canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      const p = this._eventPoint(e);
+      this.viewport.zoomAt(p.x, p.y, Math.exp(-clamp(e.deltaY, -500, 500) * 0.0012), this.width, this.height);
+      this._render();
+    }, { passive: false });
+
+    document.getElementById('map-zoom-in').addEventListener('click', () => { this.viewport.zoomAt(this.width / 2, this.height / 2, 1.35, this.width, this.height); this._render(); });
+    document.getElementById('map-zoom-out').addEventListener('click', () => { this.viewport.zoomAt(this.width / 2, this.height / 2, 0.74, this.width, this.height); this._render(); });
+    document.getElementById('map-fit').addEventListener('click', () => { this.viewport.fit(this.width, this.height, 36); this._render(); });
+
+    this.searchInput.addEventListener('input', () => {
+      this.query = this.searchInput.value.trim();
+      this._renderSearchResults();
+    });
+    this.searchInput.addEventListener('focus', () => { if (this.query) this._renderSearchResults(); });
+    this.searchInput.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { e.preventDefault(); this.searchResultsEl.hidden = true; this.searchInput.blur(); }
+      if (e.key === 'Enter') {
+        const first = this.searchResultsEl.querySelector('button');
+        first?.click();
+      }
+    });
+    this.searchResultsEl.addEventListener('click', e => {
+      const btn = e.target.closest('[data-map-search]');
+      if (btn) this._selectSearchResult(Number(btn.dataset.mapSearch));
+    });
+    this.root.addEventListener('pointerdown', e => {
+      if (!this.searchResultsEl.contains(e.target) && e.target !== this.searchInput) this.searchResultsEl.hidden = true;
+    });
+  }
+
+  _eventPoint(event) {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: clamp(event.clientX - rect.left, 0, rect.width),
+      y: clamp(event.clientY - rect.top, 0, rect.height),
+    };
+  }
+
+  open(options = {}) {
+    this.isOpen = true;
+    this.root.hidden = false;
+    this.viewport.fit(Math.max(2, this.canvas.clientWidth || 800), Math.max(2, this.canvas.clientHeight || 600), 36);
+    this._resize(true);
+    this._renderFilters();
+    if (options.query != null) {
+      this.searchInput.value = options.query;
+      this.query = String(options.query).trim();
+      this._renderSearchResults();
+    } else {
+      this.searchInput.value = '';
+      this.query = '';
+      this.searchResultsEl.hidden = true;
+    }
+    this._renderSide();
+    this._render();
+    if (options.focusSearch) setTimeout(() => this.searchInput.focus(), 40);
+  }
+
+  close() {
+    if (!this.isOpen) return;
+    this.isOpen = false;
+    this.root.hidden = true;
+    this.searchResultsEl.hidden = true;
+    this.drag = null;
+    this.canvas.classList.remove('is-dragging');
+    this.callbacks.onClose?.();
+  }
+
+  _resize(force = false) {
+    if (!this.isOpen) return;
+    const rect = this.canvas.parentElement.getBoundingClientRect();
+    const w = Math.max(2, Math.floor(rect.width));
+    const h = Math.max(2, Math.floor(rect.height));
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (!force && w === this.width && h === this.height && dpr === this.dpr) return;
+    const first = this.width === 0 || this.height === 0;
+    const oldFit = this.width > 0 && Math.abs(this.viewport.scale - this.viewport.baseScale) < 0.001;
+    this.width = w; this.height = h; this.dpr = dpr;
+    this.canvas.width = Math.round(w * dpr);
+    this.canvas.height = Math.round(h * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (first || oldFit || !this.viewport.scale) this.viewport.fit(w, h, 36);
+  }
+
+  _renderFilters() {
+    const counts = new Map();
+    for (const f of MAP_FILTERS) {
+      if (f.id === 'all') counts.set(f.id, this.index.sites.length);
+      else if (f.id === 'bikes') counts.set(f.id, this.stations.length);
+      else counts.set(f.id, this.index.getSitesForFilter(f.id).length);
+    }
+    this.filtersEl.innerHTML = MAP_FILTERS.map(f => `
+      <button class="filter-chip ${this.filter === f.id ? 'is-active' : ''}" data-filter="${f.id}" role="tab" aria-selected="${this.filter === f.id}" type="button">
+        ${escapeHtml(f.label)} <span class="count-badge">${counts.get(f.id)}</span>
+      </button>
+    `).join('');
+    this.filtersEl.querySelectorAll('[data-filter]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.filter = btn.dataset.filter;
+        if (this.filter !== 'bikes' && this.selectedStation) { this.selectedStation = null; }
+        this.selectedSite = null;
+        this._renderFilters();
+        this._renderSide();
+        if (this.filter !== 'all') {
+          const sites = this.index.getSitesForFilter(this.filter);
+          if (sites.length) {
+            const b = this.model.bounds;
+            this.viewport.cx = sites.reduce((s, x) => s + x.x, 0) / sites.length;
+            this.viewport.cy = sites.reduce((s, x) => s + x.y, 0) / sites.length;
+            this.viewport.scale = clamp(this.viewport.baseScale * 1.35, this.viewport.baseScale, this.viewport.baseScale * 3);
+          }
+        } else {
+          this.viewport.fit(this.width, this.height, 36);
+        }
+        this._render();
+      });
+    });
+  }
+
+  _activeSiteIds() {
+    if (this.filter === 'bikes') return [];
+    if (this.filter === 'all') return null;
+    return this.index.getSitesForFilter(this.filter).map(s => s.id);
+  }
+
+  _render() {
+    if (!this.isOpen || !this.width || !this.height) return;
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    drawCampusMap(ctx, this.width, this.height, this.viewport, this.model, {
+      activeSiteIds: this._activeSiteIds(),
+      selectedId: this.selectedSite?.id ?? null,
+      hoverId: this.hoverSite?.id ?? null,
+      stations: this.stations,
+      activeStationId: this.selectedStation?.id ?? null,
+      showStations: true,
+      labels: this.filter !== 'bikes',
+      grid: true,
+      background: '#e9e5da',
+      green: '#cddcc0',
+      water: '#84c9dd',
+      waterStroke: '#55a8c3',
+      roadCasing: 'rgba(143,136,124,.42)',
+      roadFill: '#fcf8ee',
+      building: '#dbd0bb',
+      activeBuilding: 'rgba(255, 199, 108, .9)',
+      boundary: 'rgba(30, 99, 165, .82)',
+    });
+  }
+
+  _renderSide() {
+    if (this.selectedSite) {
+      const site = this.selectedSite;
+      this.sideCard.innerHTML = renderSiteCard(site, {
+        indoor: Boolean(this.index.getIndoorAccess(site.id)),
+        canTeleport: true,
+        locate: true,
+      });
+      return;
+    }
+    if (this.selectedStation) {
+      const st = this.selectedStation;
+      this.sideCard.innerHTML = `
+        <span class="side-eyebrow">7MA · 校园共享单车</span>
+        <h3>${escapeHtml(st.name)}</h3>
+        <p>蓝白 7MA 实体车队停放点，靠近任一车辆按 <kbd>F</kbd> 扫码解锁骑走；也可直接传送到停放点附近。</p>
+        <div class="map-side-tags"><span class="side-tag">7MA 小蓝车</span><span class="side-tag">${st.bikes ?? 2} 辆实体车</span><span class="side-tag">光柱传送</span></div>
+        <dl class="map-side-meta"><dt>坐标</dt><dd>${(st.x ?? st.safeX).toFixed(1)}, ${(st.y ?? st.safeY).toFixed(1)} m</dd><dt>站点</dt><dd>${escapeHtml(st.short || st.name)}</dd></dl>
+        <div class="map-side-actions"><button class="primary-button" data-station-teleport="${escapeHtml(st.id)}" type="button">传送至 7MA 站点</button></div>
+      `;
+      return;
+    }
+    this.sideCard.innerHTML = this._defaultSide;
+  }
+
+  _handleSideAction(action, key) {
+    const site = this.index.byId.get(key);
+    if (!site) return;
+    if (action === 'teleport') {
+      this.close();
+      this.callbacks.onTeleport?.({ x: site.x, y: site.y, label: site.name, siteId: site.id });
+    } else if (action === 'indoor') {
+      this.close();
+      this.callbacks.onEnterIndoor?.(site.id);
+    } else if (action === 'locate') {
+      this._centerOn(site.x, site.y, 1.8);
+    }
+  }
+
+  _centerOn(x, y, zoomMultiplier = 1.8) {
+    this.viewport.cx = x;
+    this.viewport.cy = y;
+    this.viewport.scale = clamp(Math.max(this.viewport.scale, this.viewport.baseScale * zoomMultiplier), this.viewport.baseScale * 0.6, this.viewport.baseScale * 10);
+    this._render();
+  }
+
+  selectSiteById(id, center = true) {
+    const site = this.index.byId.get(id);
+    if (!site) return false;
+    this.selectedStation = null;
+    this.selectedSite = site;
+    if (center) this._centerOn(site.x, site.y, 1.9);
+    else this._render();
+    this._renderSide();
+    return true;
+  }
+
+  _selectSite(site) {
+    this.selectedSite = site;
+    this.selectedStation = null;
+    this._renderSide();
+    this._render();
+  }
+
+  _selectStation(station) {
+    this.selectedSite = null;
+    this.selectedStation = station;
+    this._renderSide();
+    this._render();
+  }
+
+  _handleCanvasClick(sx, sy) {
+    const world = this.viewport.toWorld(sx, sy, this.width, this.height);
+    const hitRadius = Math.max(2.4, 5 / this.viewport.scale);
+    const site = hitTestSite(this.model, world.x, world.y, hitRadius);
+    if (site) {
+      this._selectSite(site);
+      return;
+    }
+    // 7MA 站点点击优先（屏幕距离 12px 内）
+    let station = null, best = 12;
+    for (const st of this.stations) {
+      const [px, py] = this.viewport.toScreen(st.x ?? st.safeX, st.y ?? st.safeY, this.width, this.height);
+      const d = Math.hypot(px - sx, py - sy);
+      if (d < best) { best = d; station = st; }
+    }
+    if (station) {
+      this._selectStation(station);
+      return;
+    }
+    this.close();
+    this.callbacks.onTeleport?.({ x: world.x, y: world.y, label: '大地图选点' });
+  }
+
+  _renderSearchResults() {
+    const q = this.query.trim();
+    if (!q) {
+      this.searchResultsEl.hidden = true;
+      this.searchResultsEl.innerHTML = '';
+      this._searchItems = [];
+      return;
+    }
+    const nq = q.toLowerCase();
+    const wantsBike = /(7ma|单车|共享|小蓝车|停放|车棚)/.test(nq);
+    const stationMatches = this.stations
+      .filter(st => `${st.name} ${st.short} 7ma 单车 共享单车 小蓝车`.toLowerCase().includes(nq))
+      .slice(0, 4)
+      .map(st => ({ type: 'station', station: st, name: st.name, typeLabel: '7MA 停放点', subtitle: `${st.bikes ?? 2} 辆小蓝车 · 点击定位` }));
+    const siteMatches = this.index.search(q, 10).map(item => ({ type: 'search', item, name: item.name, typeLabel: item.typeLabel, subtitle: item.subtitle }));
+    this._searchItems = (wantsBike ? [...stationMatches, ...siteMatches] : [...siteMatches, ...stationMatches]).slice(0, 12);
+    if (!this._searchItems.length) {
+      this.searchResultsEl.innerHTML = '<div class="map-search-result"><strong>没有匹配的校园点位</strong><small>试试“图书馆 / 食堂 / 宿舍 / 1951 / 7MA”</small></div>';
+      this.searchResultsEl.hidden = false;
+      return;
+    }
+    this.searchResultsEl.innerHTML = this._searchItems.map((r, i) => `
+      <button class="map-search-result" type="button" data-map-search="${i}">
+        <strong>${escapeHtml(r.name)}</strong>
+        <small>${escapeHtml(r.typeLabel)} · ${escapeHtml(r.subtitle ?? '')}</small>
+      </button>
+    `).join('');
+    this.searchResultsEl.hidden = false;
+  }
+
+  _selectSearchResult(index) {
+    const row = this._searchItems?.[index];
+    if (!row) return;
+    this.searchResultsEl.hidden = true;
+    if (row.type === 'station') {
+      this._centerOn(row.station.x ?? row.station.safeX, row.station.y ?? row.station.safeY, 2.1);
+      this._selectStation(row.station);
+      return;
+    }
+    if (row.item?.type === 'site' && row.item.site) {
+      this._centerOn(row.item.site.x, row.item.site.y, 2.0);
+      this._selectSite(row.item.site);
+    } else if (row.item?.site) {
+      this._centerOn(row.item.site.x, row.item.site.y, 2.0);
+      this._selectSite(row.item.site);
+    }
+  }
+
+  getState() {
+    return {
+      open: this.isOpen,
+      filter: this.filter,
+      selected: this.selectedSite?.id ?? this.selectedStation?.id ?? null,
+      query: this.query,
+      zoom: this.viewport.baseScale ? this.viewport.scale / this.viewport.baseScale : 1,
+    };
+  }
+}
