@@ -1,13 +1,7 @@
-/** Hi-CHD HUD：加载页、快捷栏、区域胶囊、GTA 骑行提示、速度表、指南、穿搭与触控。 */
-import { OUTFIT_PRESETS } from '../world/constants.js';
-
-const OUTFIT_SWATCHES = {
-  'changda-blue': 'linear-gradient(145deg,#2d78ff,#123d9e 62%,#f4f8ff)',
-  casual: 'linear-gradient(145deg,#f2eee4,#c2b9a6 62%,#f07b46)',
-  graduate: 'linear-gradient(145deg,#2a2e39,#0f1219 65%,#f1c84b)',
-};
-
-function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+/** Hi-CHD v2 极简 HUD：左上状态、右上 4 键、底部 34px PC 操作栏、右下紧凑胶囊、NPC 气泡。 */
+function clamp(v, a, b) {
+  return Math.max(a, Math.min(b, v));
+}
 
 export class Hud {
   constructor(callbacks = {}) {
@@ -20,65 +14,52 @@ export class Hud {
     this.loadingProgress = this.$('loading-progress');
     this.loadingError = this.$('loading-error');
     this.toastStack = this.$('toast-stack');
-    this.bikeHud = this.$('bike-hud');
-    this.bikePrompt = this.$('bike-prompt');
-    this.aerialHud = this.$('aerial-hud');
+    this.promptBtn = this.$('interact-prompt');
+    this.promptText = this.$('interact-prompt-text');
+    this.vehicleHud = this.$('vehicle-hud');
     this.indoorHud = this.$('indoor-hud');
     this.photoExit = this.$('photo-exit');
-    this.guideBar = this.$('guide-bar');
-    this.quickNav = this.$('quick-nav');
-    this.outfitPopover = this.$('outfit-popover');
-    this.outfitOptions = this.$('outfit-options');
-    this.speedDial = this.bikeHud.querySelector('.speed-dial');
+    this.pcBar = this.$('pc-bar');
+    this.pcBarRestore = this.$('pc-bar-restore');
+    this.npcBubblesEl = this.$('npc-bubbles');
     this.joystick = this.$('joystick');
     this.joystickKnob = this.$('joystick-knob');
     this.joystickVector = { x: 0, y: 0 };
     this.joystickPointer = null;
     this.photoMode = false;
-    this._outfitsRendered = false;
+    this._bubblePool = [];
     this._bind();
   }
 
   _bind() {
     document.querySelectorAll('[data-action]').forEach(btn => {
       btn.addEventListener('click', () => {
-        const raw = btn.dataset.action;
-        if (raw === 'outfit' && btn.closest('#bottom-dock')) this.callbacks.onAction?.('outfit-cycle');
-        else if (raw === 'outfit') this.callbacks.onAction?.('outfit-menu');
-        else this.callbacks.onAction?.(raw);
+        this.callbacks.onAction?.(btn.dataset.action);
         btn.blur();
       });
     });
-    this.$('minimap-card').addEventListener('click', () => this.callbacks.onAction?.('map'));
-    this.$('bike-prompt').addEventListener('click', () => this.callbacks.onAction?.('bike-interact'));
-    this.$('nav-collapse').addEventListener('click', e => {
-      e.stopPropagation();
-      this.setNavCollapsed(!this.quickNav.classList.contains('is-collapsed'));
-    });
-    this.$('photo-exit').addEventListener('click', () => this.callbacks.onPhotoExit?.());
-    this.$('retry-button').addEventListener('click', () => window.location.reload());
-    this.guideBar.addEventListener('toggle', () => {
-      document.body.classList.toggle('guide-open', this.guideBar.open);
-    });
+    this.$('minimap-card')?.addEventListener('click', () => this.callbacks.onAction?.('map'));
+    this.promptBtn?.addEventListener('click', () => this.callbacks.onAction?.('interact'));
+    this.photoExit?.addEventListener('click', () => this.callbacks.onPhotoExit?.());
+    this.$('retry-button')?.addEventListener('click', () => window.location.reload());
+    this.$('indoor-exit')?.addEventListener('click', () => this.callbacks.onIndoorExit?.());
 
-    this.$('indoor-level-down').addEventListener('click', () => this.callbacks.onIndoorControl?.('levelDown'));
-    this.$('indoor-level-up').addEventListener('click', () => this.callbacks.onIndoorControl?.('levelUp'));
-    this.$('indoor-prev').addEventListener('click', () => this.callbacks.onIndoorControl?.('prev'));
-    this.$('indoor-next').addEventListener('click', () => this.callbacks.onIndoorControl?.('next'));
-    this.$('indoor-back').addEventListener('click', () => this.callbacks.onIndoorControl?.('back'));
-
-    document.addEventListener('pointerdown', e => {
-      if (this.outfitPopover.hidden) return;
-      if (this.outfitPopover.contains(e.target) || e.target.closest('#quick-nav') || e.target.closest('#bottom-dock')) return;
-      this.setOutfitPopover(false);
-    }, true);
+    this.$('pc-bar-toggle')?.addEventListener('click', () => {
+      this.pcBar.hidden = true;
+      this.pcBarRestore.hidden = false;
+    });
+    this.pcBarRestore?.addEventListener('click', () => {
+      this.pcBar.hidden = false;
+      this.pcBarRestore.hidden = true;
+    });
 
     this._bindJoystick();
-    this.$('mobile-jump').addEventListener('pointerdown', e => { e.preventDefault(); this.callbacks.onJump?.(); });
-    this.$('mobile-bike').addEventListener('pointerdown', e => { e.preventDefault(); this.callbacks.onAction?.('bike'); });
+    this.$('mobile-jump')?.addEventListener('pointerdown', e => { e.preventDefault(); this.callbacks.onJump?.(); });
+    this.$('mobile-interact')?.addEventListener('pointerdown', e => { e.preventDefault(); this.callbacks.onAction?.('interact'); });
   }
 
   _bindJoystick() {
+    if (!this.joystick) return;
     const update = e => {
       const rect = this.joystick.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
@@ -90,7 +71,7 @@ export class Hud {
       if (len > 1) { dx /= len; dy /= len; }
       this.joystickVector.x = dx;
       this.joystickVector.y = dy;
-      this.joystickKnob.style.transform = `translate(-50%, -50%) translate(${dx * 32}px, ${dy * 32}px)`;
+      this.joystickKnob.style.transform = `translate(-50%, -50%) translate(${dx * 30}px, ${dy * 30}px)`;
     };
     const end = e => {
       if (this.joystickPointer !== e.pointerId) return;
@@ -120,27 +101,21 @@ export class Hud {
     this.joystickPointer = null;
     this.joystickVector.x = 0;
     this.joystickVector.y = 0;
-    this.joystickKnob.style.transform = 'translate(-50%, -50%)';
+    if (this.joystickKnob) this.joystickKnob.style.transform = 'translate(-50%, -50%)';
   }
 
   setProgress(fraction, label = '') {
     const f = clamp(Number(fraction) || 0, 0, 1);
-    this.loadingBar.style.transform = `scaleX(${Math.max(0.01, f)})`;
+    this.loadingBar.style.transform = `scaleX(${Math.max(0.02, f)})`;
     this.loadingPercent.textContent = `${Math.round(f * 100)}%`;
     this.loadingProgress.setAttribute('aria-valuenow', String(Math.round(f * 100)));
     if (label) this.loadingLabel.textContent = label;
-    const stage = f < 0.18 ? 0 : f < 0.27 ? 1 : f < 0.96 ? 2 : 3;
-    this.loadingScreen.querySelectorAll('[data-stage]').forEach(el => {
-      const n = Number(el.dataset.stage);
-      el.classList.toggle('is-active', n === stage);
-      el.classList.toggle('is-done', n < stage);
-    });
   }
 
   finishLoading() {
     this.setProgress(1, '欢迎来到渭水');
     this.loadingScreen.classList.add('is-hidden');
-    setTimeout(() => { this.loadingScreen.hidden = true; }, 620);
+    setTimeout(() => { this.loadingScreen.hidden = true; }, 480);
   }
 
   showLoadingError(error) {
@@ -148,147 +123,108 @@ export class Hud {
     this.$('boot-error-text').textContent = String(error?.message || error || '未知错误').slice(0, 600);
     this.loadingLabel.textContent = '三维视图未能启动';
     this.loadingPercent.textContent = '!';
-    this.loadingBar.style.transform = 'scaleX(0.08)';
   }
 
-  toast(message, { duration = 2700, tone = 'info' } = {}) {
+  toast(message, { duration = 2600, tone = 'info' } = {}) {
     if (!message) return;
-    while (this.toastStack.children.length >= 4) this.toastStack.firstElementChild?.remove();
+    while (this.toastStack.children.length >= 3) this.toastStack.firstElementChild?.remove();
     const el = document.createElement('div');
     el.className = `toast toast-${tone}`;
     el.textContent = message;
     this.toastStack.appendChild(el);
     setTimeout(() => {
       el.classList.add('is-leaving');
-      setTimeout(() => el.remove(), 260);
+      setTimeout(() => el.remove(), 240);
     }, duration);
   }
 
-  updateZone(label) {
-    if (!label) return;
-    const el = this.$('zone-text');
-    if (el && el.textContent !== label) el.textContent = label;
-  }
-
-  setBikePrompt(visible, text = '骑走 7MA 共享单车') {
-    this.bikePrompt.hidden = !visible;
-    if (visible) {
-      const main = this.bikePrompt.querySelector('.bike-prompt-main');
-      if (main.textContent !== text) main.textContent = text;
+  updateStatus({ clockText, zone, operating }) {
+    const clockEl = this.$('clock-text');
+    const zoneEl = this.$('zone-text');
+    const shuttleEl = this.$('shuttle-state');
+    if (clockEl && clockText && clockEl.textContent !== clockText) clockEl.textContent = clockText;
+    if (zoneEl && zone && zoneEl.textContent !== zone) zoneEl.textContent = zone;
+    if (shuttleEl && operating !== undefined) {
+      const text = operating ? '小白运营中' : '小白已收车';
+      if (shuttleEl.textContent !== text) shuttleEl.textContent = text;
+      shuttleEl.classList.toggle('is-on', Boolean(operating));
+      shuttleEl.classList.toggle('is-off', !operating);
     }
   }
 
-  updateBikeHUD(state) {
-    if (!state) return;
-    const kmh = Math.abs(state.speed ?? 0) * 3.6;
-    const pct = clamp(Math.abs(state.speed ?? 0) / 16 * 100, 0, 100);
-    this.$('bike-speed').textContent = String(Math.round(kmh));
-    this.$('bike-energy').style.width = `${Math.round((state.sprintEnergy ?? 1) * 100)}%`;
-    this.bikeHud.classList.toggle('is-boosting', Boolean(state.boosting));
-    this.speedDial.style.setProperty('--speed-pct', pct.toFixed(1));
-    const mode = state.boosting ? '7MA · 冲刺' : state.braking ? '7MA · 刹车' : (state.speed ?? 0) < -0.2 ? '7MA · 倒车' : '7MA · 巡航';
-    this.$('bike-mode-label').textContent = mode;
-    this.$('bike-speed-limit').textContent = state.boosting ? '16.0 m/s' : '11.5 m/s';
+  setInteractPrompt(prompt = null) {
+    if (!prompt?.label) {
+      this.promptBtn.hidden = true;
+      return;
+    }
+    this.promptBtn.hidden = false;
+    if (this.promptText.textContent !== prompt.label) {
+      this.promptText.textContent = prompt.label;
+    }
   }
 
-  setRiding(active, state = null) {
-    this.bikeHud.hidden = !active;
-    if (active) this.updateBikeHUD(state);
+  updateVehicleHUD(info = null) {
+    if (!info) {
+      this.vehicleHud.hidden = true;
+      return;
+    }
+    this.vehicleHud.hidden = false;
+    this.$('vh-speed-value').textContent = String(Math.round(Math.max(0, info.speedKmh ?? 0)));
+    this.$('vh-speed-unit').textContent = 'km/h';
+    this.$('vh-title').textContent = info.title || '';
+    this.$('vh-sub').innerHTML = info.sub || '';
   }
 
-  setAerialMode(active) {
-    this.aerialHud.hidden = !active;
-  }
-
-  setIndoorMode(active, info = null) {
+  setIndoorHUD(active, info = null, onSelectFloor = null) {
     this.indoorHud.hidden = !active;
     if (!active || !info) return;
     this.$('indoor-title').textContent = info.buildingName || '';
-    const kindRooms = info.kind === 'rooms';
-    this.$('indoor-subtitle').textContent = kindRooms
-      ? `${info.label} · ${info.level}F`
-      : `${info.label}${info.level ? ` · ${info.level}F` : ''}`;
-    const down = this.$('indoor-level-down');
-    const up = this.$('indoor-level-up');
-    const levelLabel = this.$('indoor-level-label');
-    const divider = this.indoorHud.querySelector('.indoor-divider');
-    down.hidden = up.hidden = levelLabel.hidden = divider.hidden = !kindRooms;
-    if (kindRooms) {
-      const idx = info.levels.indexOf(info.level);
-      levelLabel.textContent = `${info.level}F`;
-      down.disabled = idx <= 0;
-      up.disabled = idx >= info.levels.length - 1;
-      this.$('indoor-room-label').textContent = `${info.room} / ${info.roomCount}`;
-      this.$('indoor-prev').disabled = info.roomCount <= 1;
-      this.$('indoor-next').disabled = info.roomCount <= 1;
-    } else {
-      this.$('indoor-room-label').textContent = `${info.stopIndex + 1} / ${info.stopCount}`;
-      this.$('indoor-prev').disabled = info.stopCount <= 1;
-      this.$('indoor-next').disabled = info.stopCount <= 1;
+    this.$('indoor-subtitle').textContent = info.currentFloorName || '';
+    const list = this.$('indoor-floor-list');
+    list.innerHTML = (info.floors ?? []).map((f, i) => `
+      <button type="button" class="indoor-floor-btn ${i === info.currentIndex ? 'is-active' : ''}" data-floor-idx="${i}">
+        ${f.label}
+      </button>
+    `).join('');
+    list.querySelectorAll('[data-floor-idx]').forEach(btn => {
+      btn.addEventListener('click', () => onSelectFloor?.(Number(btn.dataset.floorIdx)));
+    });
+  }
+
+  renderNpcBubbles(bubbles = []) {
+    if (!this.npcBubblesEl) return;
+    while (this._bubblePool.length < bubbles.length) {
+      const el = document.createElement('div');
+      el.className = 'npc-bubble';
+      this.npcBubblesEl.appendChild(el);
+      this._bubblePool.push(el);
+    }
+    for (let i = 0; i < this._bubblePool.length; i++) {
+      const el = this._bubblePool[i];
+      const b = bubbles[i];
+      if (!b) {
+        el.hidden = true;
+        continue;
+      }
+      el.hidden = false;
+      el.style.left = `${Math.round(b.x)}px`;
+      el.style.top = `${Math.round(b.y)}px`;
+      if (el.textContent !== b.text) el.textContent = b.text;
     }
   }
 
   setFirstPerson(viewMode) {
-    const btn = document.querySelector('#bottom-dock [data-action="firstperson"]');
+    const btn = this.$('btn-firstperson');
     if (btn) {
       btn.classList.toggle('is-active', viewMode === 'first');
-      const label = btn.querySelector('span:nth-child(2)');
-      if (label) label.textContent = viewMode === 'first' ? '第三人称' : '第一人称';
+      btn.innerHTML = viewMode === 'first' ? '第三人称 <kbd>V</kbd>' : '第一人称 <kbd>V</kbd>';
     }
-    this.$('campus-canvas').classList.toggle('is-first-person', viewMode === 'first');
-  }
-
-  renderOutfits(activeId) {
-    const presets = OUTFIT_PRESETS;
-    if (!this._outfitsRendered) {
-      this.outfitOptions.innerHTML = presets.map(o => `
-        <button class="outfit-option" data-outfit="${o.id}" type="button">
-          <span class="outfit-swatch" style="background:${OUTFIT_SWATCHES[o.id]}"></span>
-          <span><strong>${o.name}</strong><small>${o.desc}</small></span>
-        </button>`).join('');
-      this.outfitOptions.querySelectorAll('[data-outfit]').forEach(btn => {
-        btn.addEventListener('click', () => {
-          this.callbacks.onOutfit?.(btn.dataset.outfit);
-          this.setOutfitPopover(false);
-          btn.blur();
-        });
-      });
-      this._outfitsRendered = true;
-    }
-    this.setOutfit(activeId);
-  }
-
-  setOutfit(activeId) {
-    const preset = OUTFIT_PRESETS.find(o => o.id === activeId) ?? OUTFIT_PRESETS[0];
-    this.$('outfit-dock-label').textContent = preset.name;
-    this.outfitOptions.querySelectorAll('[data-outfit]').forEach(btn => {
-      btn.classList.toggle('is-active', btn.dataset.outfit === preset.id);
-    });
-  }
-
-  setOutfitPopover(visible) {
-    this.outfitPopover.hidden = !visible;
-  }
-
-  toggleOutfitPopover() {
-    this.setOutfitPopover(this.outfitPopover.hidden);
-  }
-
-  setTimeLabel(name) {
-    this.$('nav-time-label').textContent = name;
-  }
-
-  setNavCollapsed(collapsed) {
-    this.quickNav.classList.toggle('is-collapsed', collapsed);
-    this.$('nav-collapse').textContent = collapsed ? '‹' : '›';
-    this.$('nav-collapse').title = collapsed ? '展开快捷栏' : '折叠快捷栏';
   }
 
   setPhotoMode(hidden) {
     this.photoMode = Boolean(hidden);
     document.body.classList.toggle('photo-mode', this.photoMode);
     this.photoExit.hidden = !this.photoMode;
-    if (!this.photoMode) this.setOutfitPopover(false);
   }
 
   togglePhotoMode() {

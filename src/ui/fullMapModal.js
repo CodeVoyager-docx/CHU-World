@@ -23,6 +23,9 @@ export class FullMapModal {
     this.selectedStation = null;
     this.hoverSite = null;
     this.stations = this.model.stations;
+    this.shuttles = [];
+    this.baseCache = null;
+    this.lastOpenMs = 0;
     this.isOpen = false;
     this.width = 0;
     this.height = 0;
@@ -30,12 +33,27 @@ export class FullMapModal {
     this.drag = null;
     this._bind();
     this._defaultSide = this.sideCard.innerHTML;
-    this._resizeObserver = new ResizeObserver(() => { if (this.isOpen) this._resize(true); });
+    this._resizeObserver = new ResizeObserver(() => {
+      if (this.isOpen) {
+        this._resize(true);
+        this._render();
+      }
+    });
     this._resizeObserver.observe(this.canvas.parentElement);
   }
 
   setStations(stations) {
     this.stations = stations;
+    if (this.isOpen) this._render();
+  }
+
+  setBaseCache(cache) {
+    this.baseCache = cache;
+    if (this.model) this.model._baseCache = cache;
+  }
+
+  setShuttles(shuttles) {
+    this.shuttles = shuttles ?? [];
     if (this.isOpen) this._render();
   }
 
@@ -141,10 +159,11 @@ export class FullMapModal {
   }
 
   open(options = {}) {
+    const t0 = performance.now();
     this.isOpen = true;
     this.root.hidden = false;
-    this.viewport.fit(Math.max(2, this.canvas.clientWidth || 800), Math.max(2, this.canvas.clientHeight || 600), 36);
     this._resize(true);
+    this.viewport.fit(Math.max(2, this.width || 800), Math.max(2, this.height || 600), 36);
     this._renderFilters();
     if (options.query != null) {
       this.searchInput.value = options.query;
@@ -157,6 +176,7 @@ export class FullMapModal {
     }
     this._renderSide();
     this._render();
+    this.lastOpenMs = Math.round((performance.now() - t0) * 10) / 10;
     if (options.focusSearch) setTimeout(() => this.searchInput.focus(), 40);
   }
 
@@ -236,19 +256,13 @@ export class FullMapModal {
       selectedId: this.selectedSite?.id ?? null,
       hoverId: this.hoverSite?.id ?? null,
       stations: this.stations,
+      shuttles: this.shuttles,
+      baseCache: this.baseCache,
       activeStationId: this.selectedStation?.id ?? null,
       showStations: true,
       labels: this.filter !== 'bikes',
       grid: true,
-      background: '#e9e5da',
-      green: '#cddcc0',
-      water: '#84c9dd',
-      waterStroke: '#55a8c3',
-      roadCasing: 'rgba(143,136,124,.42)',
-      roadFill: '#fcf8ee',
-      building: '#dbd0bb',
-      activeBuilding: 'rgba(255, 199, 108, .9)',
-      boundary: 'rgba(30, 99, 165, .82)',
+      background: '#e8e5dc',
     });
   }
 

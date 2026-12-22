@@ -5,8 +5,8 @@ export const SPAWN_POINT = Object.freeze({
   y: 28.0,
   z: 0.0,
   yaw: 0.0,
-  pitch: -0.16,
-  zoom: 7.2,
+  pitch: -0.14,
+  zoom: 6.2,
   label: '逸夫图书馆南广场',
 });
 
@@ -29,17 +29,51 @@ export const BIKE_STATIONS = Object.freeze([
   { id: 'st14', name: '乾健体育馆广场', x: -1030.0, y: -88.0, bikes: 2, short: '体育馆' },
 ]);
 
+/** 小白校园通勤车固定 8 站（运营时间 08:00–21:30） */
+export const SHUTTLE_STOPS = Object.freeze([
+  { id: 'sh-south', name: '南门站', short: '南门', x: 29.4, y: -230.8 },
+  { id: 'sh-lib', name: '逸夫图书馆站', short: '图书馆', x: -32.2, y: 38.1 },
+  { id: 'sh-mingyuan', name: '明远·修远站', short: '明远修远', x: -156.1, y: 4.9 },
+  { id: 'sh-zilan', name: '鸿翔园·滋兰苑站', short: '滋兰苑', x: -462.0, y: -4.4 },
+  { id: 'sh-caiqin', name: '采芹苑·21号楼站', short: '21号楼', x: -861.5, y: 49.5 },
+  { id: 'sh-north', name: '北门·1951商业街站', short: '北门1951', x: 417.5, y: 267.6 },
+  { id: 'sh-shuhui', name: '朝晖园·树蕙园站', short: '树蕙园', x: 450.7, y: 112.1 },
+  { id: 'sh-east', name: '东门站', short: '东门', x: 749.9, y: -57.8 },
+]);
+
+export const SHUTTLE_SCHEDULE = Object.freeze({
+  OPEN_MINUTES: 8 * 60,        // 08:00
+  CLOSE_MINUTES: 21 * 60 + 30, // 21:30
+  DEFAULT_MINUTES: 9 * 60,     // 09:00
+  DWELL_SECONDS: 8,
+  CRUISE_SPEED: 6.2,
+  BUS_COUNT: 4,
+});
+
+/** 优先支持门口 [F] 进入 + 室内自由行走的核心建筑清单 */
+export const PRIORITY_ENTERABLE_IDS = Object.freeze([
+  'LIB', 'D21A', 'D21B', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4',
+  'WMA', 'WMB', 'WMC', 'WMD', 'WME', 'WX1', 'WX2', 'WX3', 'WX4', 'WH1', 'WH2',
+]);
+
 export const OUTFIT_PRESETS = Object.freeze([
-  { id: 'changda-blue', name: '长大蓝卫衣', desc: '长安大学蓝 · 清爽连帽卫衣' },
-  { id: 'casual', name: '经典休闲', desc: '米白外套 · 轻松校园风' },
-  { id: 'graduate', name: '大四毕业学士服', desc: '学士袍 + 学士帽流苏彩蛋' },
+  { id: 'changda-blue', name: '长大蓝卫衣', desc: '长安蓝连帽卫衣 · 青春百搭' },
+  { id: 'autumn-knit', name: '渭水秋日针织', desc: '燕麦针织衫 + 焦糖围巾' },
+  { id: 'campus-sport', name: '春日运动夹克', desc: '薄荷灰白学院运动风' },
+  { id: 'graduate', name: '大四毕业学士服', desc: '工学蓝垂布 + 学士帽金流苏' },
 ]);
 
 export const TIME_PRESETS = Object.freeze([
-  { id: 'day', name: '白天', index: 0 },
-  { id: 'sunset', name: '日落', index: 1 },
-  { id: 'dusk', name: '暮色', index: 2 },
-  { id: 'night', name: '入夜', index: 3 },
+  { id: 'day', name: '白天', index: 0, clockMinutes: 9 * 60 + 30 },
+  { id: 'sunset', name: '日落', index: 1, clockMinutes: 17 * 60 + 45 },
+  { id: 'dusk', name: '暮色', index: 2, clockMinutes: 19 * 60 + 30 },
+  { id: 'night', name: '入夜', index: 3, clockMinutes: 22 * 60 },
+]);
+
+export const WEATHER_PRESETS = Object.freeze([
+  { id: 'clear', name: '晴朗' },
+  { id: 'rain', name: '微雨' },
+  { id: 'snow', name: '飘雪' },
 ]);
 
 export const ACTIVITY_PRESETS = Object.freeze([
@@ -53,12 +87,12 @@ export const ACTIVITY_PRESETS = Object.freeze([
 export const QUALITY_PRESETS = Object.freeze([
   { id: 'low', name: '轻量', scale: 0.72 },
   { id: 'normal', name: '普通', scale: 1.0 },
-  { id: 'high', name: '优质', scale: 1.35 },
+  { id: 'high', name: '优质', scale: 1.3 },
 ]);
 
 export const UI_THEMES = Object.freeze([
-  { id: 'light', name: '亮色' },
   { id: 'auto', name: '随昼夜' },
+  { id: 'light', name: '亮色' },
   { id: 'dark', name: '深色' },
 ]);
 

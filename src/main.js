@@ -4,20 +4,24 @@ import { CampusRenderer } from './world/campusRenderer.js';
 import { createCollisionWorld } from './physics/collision.js';
 import { createElevationField } from './world/elevation.js';
 import { createCampusIndex } from './world/campusIndex.js';
+import { IndoorManager } from './world/indoorManager.js';
 import {
-  createBikeState, createPlayerState, stepBike, stepWalk,
+  createBikeState, createCarState, createPlayerState, stepBike, stepCar, stepWalk,
 } from './physics/movement.js';
-import { BlockAvatar } from './entities/avatar.js';
-import { Bike7maManager } from './entities/bike7ma.js';
+import { PlayerAvatar } from './entities/stylizedCharacter.js';
+import { VehicleManager } from './entities/vehicleManager.js';
+import { CampusClock, ShuttleManager } from './entities/shuttleManager.js';
+import { NpcManager } from './entities/npcManager.js';
 import { TeleportEffectManager } from './entities/teleportBeam.js';
 import { CameraController } from './camera/cameraController.js';
 import { Minimap } from './ui/minimap.js';
 import { FullMapModal } from './ui/fullMapModal.js';
 import { DirectoryModal } from './ui/directoryModal.js';
+import { createMapBaseCache } from './ui/mapDrawing.js';
 import { Hud } from './ui/hud.js';
 import { SettingsModal } from './ui/settingsModal.js';
 import {
-  ACTIVITY_PRESETS, OUTFIT_PRESETS, QUALITY_PRESETS, SPAWN_POINT, TIME_PRESETS,
+  ACTIVITY_PRESETS, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, SPAWN_POINT, TIME_PRESETS, WEATHER_PRESETS,
 } from './world/constants.js';
 
 const $ = id => document.getElementById(id);
@@ -32,80 +36,75 @@ let index = null;
 let renderer = null;
 let controller = null;
 let avatar = null;
-let bikeManager = null;
+let vehicleManager = null;
+let clock = null;
+let shuttleManager = null;
+let npcManager = null;
+let indoorManager = null;
 let effects = null;
 let minimap = null;
 let fullMap = null;
 let directory = null;
 let settings = null;
+let baseCache = null;
 let camera = null;
 let canvas = null;
 
 let booted = false;
 let pointerDrag = null;
 let lastTime = 0;
-let nextZoneAt = 0;
-let lastPromptVisible = false;
-let lastViewMode = 'third';
+let nextStatusAt = 0;
 let jumpQueued = false;
 let doubleTapSprint = false;
 let lastTap = null;
+let currentInteract = null;
 const keys = new Set();
 
 const app = {
   ready: false,
-  mode: 'roam',
+  mode: 'roam', // 'roam' | 'indoor-roam'
   viewMode: 'third',
+  vehicleKind: null, // null | 'bike' | 'car' | 'shuttle'
   player: createPlayerState(SPAWN_POINT.x, SPAWN_POINT.y, SPAWN_POINT.z, SPAWN_POINT.yaw),
   bikeState: createBikeState(SPAWN_POINT.x, SPAWN_POINT.y, SPAWN_POINT.z, SPAWN_POINT.yaw),
-  ridingBike: null,
-  nearbyBike: null,
-  mountBlend: 1,
+  carState: createCarState(SPAWN_POINT.x, SPAWN_POINT.y, SPAWN_POINT.z, SPAWN_POINT.yaw),
+  indoor: null, // { site, floors, currentIndex, returnPos }
   timeOfDay: 'day',
+  weather: 'clear',
   activity: 'daily',
   quality: 'normal',
   sensitivity: 1,
-  themeSetting: 'light',
+  themeSetting: 'auto',
   resolvedTheme: 'light',
   outfit: 'changda-blue',
   photoHidden: false,
   currentZone: '逸夫图书馆附近',
-  indoor: null,
-  currentIndoorView: null,
   teleportCount: 0,
   frameCount: 0,
   bootError: null,
 };
 
 const ZERO_INPUT = Object.freeze({
-  forward: 0, strafe: 0, run: false, turn: 0, lookY: 0,
-  ascend: 0, descend: 0, jumpPressed: false,
+  forward: 0, strafe: 0, run: false, turn: 0, lookY: 0, jumpPressed: false,
 });
 
 function nextFrame() {
   return new Promise(resolve => requestAnimationFrame(resolve));
 }
-
-function activityPreset(id) {
-  return ACTIVITY_PRESETS.find(p => p.id === id) ?? ACTIVITY_PRESETS[0];
-}
 function timePreset(id) {
   return TIME_PRESETS.find(p => p.id === id) ?? TIME_PRESETS[0];
+}
+function weatherPreset(id) {
+  return WEATHER_PRESETS.find(p => p.id === id) ?? WEATHER_PRESETS[0];
+}
+function activityPreset(id) {
+  return ACTIVITY_PRESETS.find(p => p.id === id) ?? ACTIVITY_PRESETS[0];
 }
 function outfitPreset(id) {
   return OUTFIT_PRESETS.find(p => p.id === id) ?? OUTFIT_PRESETS[0];
 }
-
 function anyModalOpen() {
   return Boolean(fullMap?.isOpen || directory?.isOpen || settings?.isOpen);
-}
-
-function syncMapStations() {
-  if (!bikeManager) return;
-  const stations = bikeManager.getStations().map(s => ({ ...s, x: s.safeX, y: s.safeY }));
-  minimap?.setStations(stations);
-  fullMap?.setStations(stations);
-  directory?.setStations(stations);
 }
 
 function clearInputState() {
@@ -124,9 +123,7 @@ function clearInputState() {
 
 function handleModalClosed() {
   clearInputState();
-  setTimeout(() => {
-    try { canvas?.focus({ preventScroll: true }); } catch { /* ignore */ }
-  }, 0);
+  setTimeout(() => { try { canvas?.focus({ preventScroll: true }); } catch { /* ignore */ } }, 0);
 }
 
 function closeOtherModals(keep = null) {
@@ -140,8 +137,7 @@ function openMap(options = {}) {
   closeOtherModals(fullMap);
   if (app.photoHidden) exitPhotoMode();
   clearInputState();
-  hud.setOutfitPopover(false);
-  syncMapStations();
+  fullMap.setShuttles(shuttleManager?.getMapMarkers() ?? []);
   fullMap.open({ focusSearch: false });
   if (options.siteId) fullMap.selectSiteById(options.siteId, true);
 }
@@ -151,8 +147,6 @@ function openSearch(options = {}) {
   closeOtherModals(directory);
   if (app.photoHidden) exitPhotoMode();
   clearInputState();
-  hud.setOutfitPopover(false);
-  syncMapStations();
   directory.open(options);
 }
 
@@ -161,16 +155,21 @@ function openSettings() {
   closeOtherModals(settings);
   if (app.photoHidden) exitPhotoMode();
   clearInputState();
-  hud.setOutfitPopover(false);
   settings.open({
-    time: app.timeOfDay, activity: app.activity, quality: app.quality,
-    sensitivity: app.sensitivity, theme: app.themeSetting,
+    time: app.timeOfDay,
+    weather: app.weather,
+    clockMinutes: clock?.minutes ?? SHUTTLE_SCHEDULE.DEFAULT_MINUTES,
+    outfit: app.outfit,
+    activity: app.activity,
+    quality: app.quality,
+    sensitivity: app.sensitivity,
+    theme: app.themeSetting,
   });
 }
 
 function applyTheme() {
   const resolved = app.themeSetting === 'auto'
-    ? (app.timeOfDay === 'day' ? 'light' : 'dark')
+    ? ((app.timeOfDay === 'day' || app.timeOfDay === 'sunset') ? 'light' : 'dark')
     : app.themeSetting;
   app.resolvedTheme = resolved === 'dark' ? 'dark' : 'light';
   document.body.dataset.theme = app.resolvedTheme;
@@ -178,23 +177,50 @@ function applyTheme() {
   if (meta) meta.setAttribute('content', app.resolvedTheme === 'dark' ? '#0b1629' : '#b9d7e8');
 }
 
-function setTimeOfDay(id, { announce = false } = {}) {
+function setTimeOfDay(id, { announce = false, syncClock = true } = {}) {
   const preset = timePreset(id);
   app.timeOfDay = preset.id;
   renderer?.setTimeOfDay(preset.id);
-  bikeManager?.setNight(preset.id === 'dusk' || preset.id === 'night');
-  hud?.setTimeLabel(preset.name);
-  settings?.setState({ time: preset.id });
+  const night = preset.id === 'dusk' || preset.id === 'night';
+  vehicleManager?.setNight(night);
+  shuttleManager?.setNight(night);
+  if (syncClock && clock && Number.isFinite(preset.clockMinutes)) {
+    clock.setMinutes(preset.clockMinutes);
+  }
+  settings?.setState({ time: preset.id, clockMinutes: clock?.minutes ?? SHUTTLE_SCHEDULE.DEFAULT_MINUTES });
   applyTheme();
   if (announce) {
-    const night = preset.id === 'dusk' || preset.id === 'night';
-    hud.toast(`时段切换：${preset.name}${night ? ' · 彩虹桥流光与 7MA 车灯已亮起' : ''}`, { tone: 'success' });
+    hud.toast(`时段：${preset.name}${night ? ' · 彩虹桥流光与车灯已亮起' : ''}`, { tone: 'success' });
   }
 }
 
-function cycleTime() {
-  const idx = TIME_PRESETS.findIndex(p => p.id === app.timeOfDay);
-  setTimeOfDay(TIME_PRESETS[(idx + 1) % TIME_PRESETS.length].id, { announce: true });
+function setWeather(id, { announce = false } = {}) {
+  const preset = weatherPreset(id);
+  app.weather = preset.id;
+  renderer?.setWeather(preset.id);
+  settings?.setState({ weather: preset.id });
+  if (announce) hud.toast(`天气：${preset.name}`, { tone: 'success' });
+}
+
+function setClockMinutes(mins, { announce = false } = {}) {
+  if (!clock) return;
+  clock.setMinutes(mins);
+  const op = clock.isShuttleOperating();
+  if (!op && app.vehicleKind === 'shuttle') {
+    exitCurrentVehicle({ announce: false });
+    hud.toast('已到 21:30 小白收车时间，已安全送你下车', { tone: 'warn' });
+  }
+  hud.updateStatus({ clockText: clock.format(), operating: op });
+  if (announce) hud.toast(`校园时钟：${clock.format()}（${op ? '小白运营中' : '小白已收车'}）`);
+}
+
+function syncRealClock() {
+  if (!clock) return;
+  clock.setSyncRealTime(true);
+  const op = clock.isShuttleOperating();
+  settings?.setState({ clockMinutes: clock.minutes });
+  hud.updateStatus({ clockText: clock.format(), operating: op });
+  hud.toast(`已同步现实时间：${clock.format()}（${op ? '小白运营中' : '小白已收车'}）`, { tone: 'success' });
 }
 
 function setActivity(id, { announce = false } = {}) {
@@ -202,7 +228,7 @@ function setActivity(id, { announce = false } = {}) {
   app.activity = preset.id;
   renderer?.setActivity(preset.mask);
   settings?.setState({ activity: preset.id });
-  if (announce) hud.toast(`校园活动：${preset.name} · ${preset.description}`, { tone: 'success' });
+  if (announce) hud.toast(`校园活动：${preset.name}`, { tone: 'success' });
 }
 
 function setQuality(id, { announce = false } = {}) {
@@ -213,41 +239,30 @@ function setQuality(id, { announce = false } = {}) {
   if (announce) hud.toast(`画质：${preset.name}`, { tone: 'success' });
 }
 
-function setSensitivity(value, { announce = false } = {}) {
+function setSensitivity(value) {
   app.sensitivity = clamp(Number(value) || 1, 0.5, 1.8);
   controller?.setSensitivity(app.sensitivity);
   settings?.setState({ sensitivity: app.sensitivity });
-  if (announce) hud.toast(`鼠标灵敏度：${app.sensitivity.toFixed(2)}×`);
 }
 
 function setThemeSetting(id, { announce = false } = {}) {
-  app.themeSetting = ['light', 'dark', 'auto'].includes(id) ? id : 'light';
+  app.themeSetting = ['light', 'dark', 'auto'].includes(id) ? id : 'auto';
   settings?.setState({ theme: app.themeSetting });
   applyTheme();
-  if (announce) hud.toast(`UI 主题：${app.themeSetting === 'auto' ? '随昼夜' : app.themeSetting === 'dark' ? '深色' : '亮色'}`, { tone: 'success' });
+  if (announce) hud.toast(`界面主题：${app.themeSetting === 'auto' ? '随昼夜' : app.themeSetting === 'dark' ? '深色' : '亮色'}`);
 }
 
 function setOutfit(id, { announce = true } = {}) {
   if (!avatar) return;
   const chosen = avatar.setOutfit(id);
   app.outfit = chosen;
-  hud?.renderOutfits(chosen);
+  settings?.setState({ outfit: chosen });
   if (announce) hud.toast(`已换装：${outfitPreset(chosen).name}`, { tone: 'success' });
-}
-
-function cycleOutfit() {
-  if (!avatar) return;
-  const chosen = avatar.cycleOutfit();
-  app.outfit = chosen;
-  hud?.renderOutfits(chosen);
-  hud?.toast(`已换装：${outfitPreset(chosen).name}`, { tone: 'success' });
 }
 
 function togglePhotoMode() {
   if (!hud || !app.ready) return;
-  const hidden = hud.togglePhotoMode();
-  app.photoHidden = hidden;
-  if (hidden) hud.setOutfitPopover(false);
+  app.photoHidden = hud.togglePhotoMode();
 }
 
 function exitPhotoMode() {
@@ -257,332 +272,351 @@ function exitPhotoMode() {
 }
 
 function toggleFirstPerson() {
-  if (!controller || controller.mode !== 'roam') {
-    hud?.toast('请先返回地面漫游，再切换第一人称视角', { tone: 'warn' });
-    return;
-  }
+  if (!controller) return;
   const view = controller.toggleFirstPerson();
   app.viewMode = view;
   hud.setFirstPerson(view);
-  hud.toast(view === 'first' ? '第一人称视角 · 按 V 可切回' : '第三人称视角', { duration: 1600 });
+  hud.toast(view === 'first' ? '第一人称视角 · 按 V 切回' : '第三人称视角', { duration: 1500 });
 }
 
-function startRiding(bike) {
-  if (!bike) return;
-  app.ridingBike = bike;
-  app.nearbyBike = null;
-  app.bikeState = createBikeState(bike.x, bike.y, bike.z, bike.heading);
-  app.mountBlend = 0;
-  app.player.x = bike.x;
-  app.player.y = bike.y;
-  app.player.z = bike.z;
+function startBikeRiding(rec) {
+  app.vehicleKind = 'bike';
+  app.bikeState = createBikeState(rec.x, rec.y, rec.z, rec.heading);
+  app.player.x = rec.x; app.player.y = rec.y; app.player.z = rec.z;
+  app.player.heading = rec.heading;
   app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
-  app.player.heading = bike.heading;
-  app.player.onGround = true;
-  app.player.jumpCount = 0;
+  app.player.onGround = true; app.player.jumpCount = 0;
   controller.autoCooldown = 0;
-  hud.setBikePrompt(false);
-  lastPromptVisible = false;
-  hud.setRiding(true, app.bikeState);
-  bikeManager.setSelected(null);
+  hud.setInteractPrompt(null);
+  hud.updateVehicleHUD({
+    speedKmh: 0,
+    title: rec.name,
+    sub: '<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 冲刺 · <kbd>R</kbd> 铃',
+  });
 }
 
-function dismountBike({ sound = true, announce = true } = {}) {
-  if (!app.ridingBike) return null;
-  bikeManager.syncRiding(app.bikeState);
-  const bike = bikeManager.dismount({ sound });
-  if (!bike) return null;
-  app.ridingBike = null;
-  app.nearbyBike = bike;
-  app.mountBlend = 1;
-  app.player.x = app.bikeState.x;
-  app.player.y = app.bikeState.y;
-  app.player.z = app.bikeState.z;
+function startCarDriving(rec) {
+  app.vehicleKind = 'car';
+  app.carState = createCarState(rec.x, rec.y, rec.z, rec.heading);
+  app.player.x = rec.x; app.player.y = rec.y; app.player.z = rec.z;
+  app.player.heading = rec.heading;
   app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
-  app.player.heading = app.bikeState.heading;
-  app.player.onGround = true;
-  app.player.jumpCount = 0;
-  app.player.actualSpeed = 0;
   controller.autoCooldown = 0;
-  hud.setRiding(false);
-  if (announce) hud.toast('已减速落锁 · 7MA 稳稳停在这里，可再次按 F 骑走');
-  return bike;
-}
-
-function parkBikeForModeChange() {
-  if (!app.ridingBike) return false;
-  dismountBike({ sound: false, announce: false });
-  return true;
-}
-
-function handleInteractAction() {
-  if (!app.ready || controller.mode !== 'roam') return;
-  if (app.ridingBike) {
-    dismountBike();
-    return;
-  }
-  const near = bikeManager.findNearestParked(app.player.x, app.player.y, 3.8);
-  if (!near) {
-    hud.toast('附近 3.8m 内没有可骑的 7MA · 按 B 可一键召唤', { tone: 'warn' });
-    return;
-  }
-  const bike = bikeManager.mountBike(near.bike, { sound: true });
-  if (bike) {
-    startRiding(bike);
-    hud.toast('7MA 扫码解锁成功 · W 加速，A/D 转向，Shift 冲刺', { tone: 'success' });
-  }
-}
-
-function handleSummonAction() {
-  if (!app.ready) return;
-  if (controller.mode !== 'roam') {
-    hud.toast('请先返回地面漫游，再召唤 7MA', { tone: 'warn' });
-    return;
-  }
-  if (app.ridingBike) {
-    dismountBike();
-    return;
-  }
-  const near = bikeManager.findNearestParked(app.player.x, app.player.y, 3.8);
-  let bike = null;
-  if (near) bike = bikeManager.mountBike(near.bike, { sound: true });
-  else bike = bikeManager.summonNear(app.player.x, app.player.y, controller.yaw);
-  if (!bike) {
-    hud.toast('身边没有找到安全空地，无法召唤 7MA', { tone: 'warn' });
-    return;
-  }
-  startRiding(bike);
-  hud.toast(near ? '已跨上附近的 7MA 小蓝车' : '已在你身边安全空地召唤 7MA · 已自动跨上车', { tone: 'success' });
-}
-
-function teleportTo({ x, y, label = '已抵达安全落点', siteId = null } = {}) {
-  if (!app.ready || !collision || !elevation) return false;
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-  if (controller.mode === 'indoor') exitIndoor({ announce: false });
-  if (controller.mode === 'aerial') exitAerial({ announce: false });
-  const safe = collision.findNearestSafeGround(x, y, 1.5);
-  if (!safe) {
-    hud.toast('该坐标附近找不到安全落点，请改选道路或广场', { tone: 'warn' });
-    return false;
-  }
-  const z = elevation.sample(safe.x, safe.y);
-
-  if (app.ridingBike) {
-    Object.assign(app.bikeState, {
-      x: safe.x, y: safe.y, z,
-      speed: 0, vz: 0, lean: 0, steer: 0,
-      onGround: true, jumpCount: 0, boosting: false, braking: false,
-    });
-    Object.assign(app.player, {
-      x: safe.x, y: safe.y, z,
-      heading: app.bikeState.heading, vx: 0, vy: 0, vz: 0,
-      onGround: true, jumpCount: 0, actualSpeed: 0,
-    });
-    bikeManager.syncRiding(app.bikeState);
-  } else {
-    Object.assign(app.player, {
-      x: safe.x, y: safe.y, z,
-      vx: 0, vy: 0, vz: 0,
-      heading: controller.yaw, onGround: true, jumpCount: 0, actualSpeed: 0,
-    });
-  }
-  app.mountBlend = 1;
-  app.nearbyBike = null;
-  controller.autoCooldown = 0;
-  hud.setBikePrompt(false);
-  lastPromptVisible = false;
-  bikeManager.setSelected(null);
-  effects.spawnBeam(safe.x, safe.y, z, 1.2);
-  effects.spawnJumpBurst(safe.x, safe.y, z + 0.12, 0x72f4ff, true);
-  app.currentZone = index.zoneFor(safe.x, safe.y);
-  hud.updateZone(app.currentZone);
-  app.teleportCount++;
-  hud.toast(`青金光柱传送 · ${label}`, { tone: 'success' });
-  return true;
-}
-
-function enterBuilding(key, opts = {}) {
-  if (!app.ready) return false;
-  const access = index.getIndoorAccess(key);
-  if (!access) {
-    hud.toast('该建筑暂未开放室内视点，可先传送到楼外', { tone: 'warn' });
-    return false;
-  }
-  const parked = parkBikeForModeChange();
-  if (app.photoHidden) exitPhotoMode();
-  hud.setOutfitPopover(false);
-  clearInputState();
-
-  let level = access.kind === 'rooms' ? access.defaultLevel : 1;
-  let room = 1;
-  let stopIndex = access.kind === 'stops' ? (access.defaultStop ?? 0) : 0;
-  if (opts.level != null) level = Number(opts.level);
-  if (opts.room != null) room = Number(opts.room);
-  if (access.kind === 'stops' && opts.stopName) {
-    const found = access.stops.findIndex(s => s.name === opts.stopName || (opts.focus && s.focus === opts.focus));
-    if (found >= 0) stopIndex = found;
-  }
-  const view = index.getIndoorView(key, { level, room, stopIndex });
-  if (!view) return false;
-  app.indoor = { key, level: view.level, room: view.room, stopIndex: view.stopIndex };
-  app.currentIndoorView = view;
-  applyIndoorView(view);
-  hud.toast(`进入室内视点 · ${view.buildingName}${parked ? ' · 7MA 已稳停在原地' : ''}`, { tone: 'success' });
-  return true;
-}
-
-function applyIndoorView(view) {
-  controller.setIndoorView(view);
-  app.mode = 'indoor';
-  app.viewMode = 'third';
-  app.currentIndoorView = view;
-  hud.setAerialMode(false);
-  hud.setRiding(false);
-  hud.setIndoorMode(true, view);
-  app.currentZone = `室内 · ${view.buildingName}`;
-  hud.updateZone(app.currentZone);
-  hud.setBikePrompt(false);
-  hud.setFirstPerson('third');
-  lastPromptVisible = false;
   avatar.setFirstPerson(true);
-  bikeManager.setSelected(null);
+  hud.setInteractPrompt(null);
+  hud.updateVehicleHUD({
+    speedKmh: 0,
+    title: rec.name,
+    sub: '<kbd>F</kbd> 下车 · <kbd>R</kbd> 喇叭 · 限速 45',
+  });
 }
 
-function changeIndoor(control) {
-  if (control === 'back') {
-    exitIndoor();
+function startShuttleRiding(bus) {
+  shuttleManager.board(bus);
+  app.vehicleKind = 'shuttle';
+  avatar.setFirstPerson(true);
+  hud.setInteractPrompt(null);
+  const st = shuttleManager.getRidingStatus();
+  hud.updateVehicleHUD({
+    speedKmh: st?.speedKmh ?? 0,
+    title: st?.busName ?? '小白通勤车',
+    sub: `下一站：${st?.nextStop ?? '环校线'} · <kbd>F</kbd> 下车`,
+  });
+  hud.toast(`已登上${bus.name}，沿环校路线观光中 · 按 F 下车`, { tone: 'success' });
+}
+
+function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
+  if (!app.vehicleKind) return false;
+  if (app.vehicleKind === 'shuttle') {
+    const res = shuttleManager.alight();
+    if (res) {
+      app.player.x = res.exitPos.x;
+      app.player.y = res.exitPos.y;
+      app.player.z = res.exitPos.z;
+      app.player.onGround = true;
+      app.player.jumpCount = 0;
+    }
+    app.vehicleKind = null;
+    avatar.setFirstPerson(controller.viewMode === 'first');
+    hud.updateVehicleHUD(null);
+    if (announce) hud.toast('已从小白下车');
+    return true;
+  }
+
+  const prevKind = app.vehicleKind;
+  if (prevKind === 'bike') vehicleManager.syncActive(app.bikeState);
+  else if (prevKind === 'car') vehicleManager.syncActive(app.carState);
+
+  const exited = vehicleManager.exitActive({ sound: prevKind === 'bike', immediateReturn });
+  app.vehicleKind = null;
+  if (exited?.exitPos) {
+    app.player.x = exited.exitPos.x;
+    app.player.y = exited.exitPos.y;
+    app.player.z = exited.exitPos.z;
+    app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
+    app.player.onGround = true; app.player.jumpCount = 0; app.player.actualSpeed = 0;
+  }
+  avatar.setFirstPerson(controller.viewMode === 'first' && controller.firstBlend > 0.42);
+  hud.updateVehicleHUD(null);
+  if (announce) {
+    hud.toast(prevKind === 'car' ? '已停车熄火 · 远离后自动归位' : '已落锁停放 · 远离或 25 秒后自动归位');
+  }
+  return true;
+}
+
+function handleSummonBike() {
+  if (!app.ready) return;
+  if (app.mode === 'indoor-roam') {
+    hud.toast('室内无法召唤单车，请先离开建筑', { tone: 'warn' });
     return;
   }
-  if (!app.indoor || controller.mode !== 'indoor' || !app.currentIndoorView) return;
-  const { key } = app.indoor;
-  const access = index.getIndoorAccess(key);
-  const current = app.currentIndoorView;
-  if (!access) return;
-  let next = {};
-  if (access.kind === 'rooms') {
-    if (control === 'levelUp' || control === 'levelDown') {
-      const idx = Math.max(0, access.levels.indexOf(current.level));
-      const delta = control === 'levelUp' ? 1 : -1;
-      const level = access.levels[clamp(idx + delta, 0, access.levels.length - 1)];
-      next = { level, room: 1 };
-    } else if (control === 'prev' || control === 'next') {
-      const delta = control === 'next' ? 1 : -1;
-      next = { level: current.level, room: clamp(current.room + delta, 1, current.roomCount) };
-    }
-  } else {
-    if (control === 'prev' || control === 'next') {
-      const delta = control === 'next' ? 1 : -1;
-      const count = current.stopCount;
-      next = { stopIndex: (current.stopIndex + delta + count) % count };
-    } else {
-      return;
-    }
+  if (app.vehicleKind === 'bike') {
+    exitCurrentVehicle();
+    return;
   }
-  const view = index.getIndoorView(key, next);
-  if (!view) return;
-  app.indoor = { key, level: view.level, room: view.room, stopIndex: view.stopIndex };
-  app.currentIndoorView = view;
-  applyIndoorView(view);
+  if (app.vehicleKind) exitCurrentVehicle({ announce: false });
+
+  const near = vehicleManager.findNearestInteractable(app.player.x, app.player.y, { bikeRange: 3.4, carRange: 0 });
+  const rec = near ? vehicleManager.enterCandidate(near) : vehicleManager.summonBikeNear(app.player.x, app.player.y, controller.yaw);
+  if (!rec) {
+    hud.toast('身边没有找到安全空地召唤 7MA', { tone: 'warn' });
+    return;
+  }
+  startBikeRiding(rec);
+  hud.toast(near ? `已骑上附近的${rec.name}` : '已在身边召唤 7MA 共享单车（巡航 18 / 冲刺 25 km/h）', { tone: 'success' });
+}
+
+function enterBuilding(siteId, floorIndex = null) {
+  if (!app.ready) return false;
+  const info = indoorManager.getBuildingFloors(siteId);
+  if (!info?.floors?.length) {
+    hud.toast('该建筑暂未开放室内漫游', { tone: 'warn' });
+    return false;
+  }
+  if (app.vehicleKind) exitCurrentVehicle({ announce: false });
+
+  const targetIdx = floorIndex != null
+    ? clamp(floorIndex, 0, info.floors.length - 1)
+    : info.defaultIndex;
+  const f = info.floors[targetIdx];
+  const ent = indoorManager.getEntranceBySiteId(siteId);
+  const returnPos = ent
+    ? { x: ent.x, y: ent.y, z: elevation.sample(ent.x, ent.y, 0), yaw: ent.facingYaw + Math.PI }
+    : { x: app.player.x, y: app.player.y, z: app.player.z, yaw: controller.yaw };
+
+  app.indoor = {
+    site: info.site,
+    floors: info.floors,
+    currentIndex: targetIdx,
+    returnPos: app.mode === 'indoor-roam' && app.indoor?.site?.id === siteId ? app.indoor.returnPos : returnPos,
+  };
+  app.mode = 'indoor-roam';
+  app.player.x = f.x;
+  app.player.y = f.y;
+  app.player.z = f.z;
+  app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
+  app.player.heading = f.yaw;
+  app.player.onGround = true; app.player.jumpCount = 0;
+  controller.setMode('indoor-roam');
+  controller.yaw = f.yaw;
+  controller.pitch = -0.08;
+  controller.zoomGoal = 4.2;
+
+  npcManager.setVisible(false);
+  hud.renderNpcBubbles([]);
+  hud.setInteractPrompt(null);
+  hud.updateVehicleHUD(null);
+  hud.setIndoorHUD(true, {
+    buildingName: info.site.name,
+    currentFloorName: f.name,
+    floors: info.floors,
+    currentIndex: targetIdx,
+  }, idx => switchIndoorFloor(idx));
+
+  app.currentZone = `室内 · ${info.site.name}`;
+  hud.updateStatus({ zone: app.currentZone });
+  hud.toast(`已进入 ${info.site.name} · 可用 WASD 自由走动`, { tone: 'success' });
+  return true;
+}
+
+function switchIndoorFloor(floorIdx) {
+  if (app.mode !== 'indoor-roam' || !app.indoor) return;
+  const idx = clamp(floorIdx, 0, app.indoor.floors.length - 1);
+  const f = app.indoor.floors[idx];
+  app.indoor.currentIndex = idx;
+  app.player.x = f.x;
+  app.player.y = f.y;
+  app.player.z = f.z;
+  app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
+  app.player.heading = f.yaw;
+  controller.yaw = f.yaw;
+  hud.setIndoorHUD(true, {
+    buildingName: app.indoor.site.name,
+    currentFloorName: f.name,
+    floors: app.indoor.floors,
+    currentIndex: idx,
+  }, i => switchIndoorFloor(i));
 }
 
 function exitIndoor({ announce = true } = {}) {
-  if (controller.mode !== 'indoor') return;
-  controller.returnToRoam();
+  if (app.mode !== 'indoor-roam') return;
+  const ret = app.indoor?.returnPos;
   app.mode = 'roam';
   app.indoor = null;
-  app.currentIndoorView = null;
-  hud.setIndoorMode(false);
-  app.currentZone = index.zoneFor(app.player.x, app.player.y);
-  hud.updateZone(app.currentZone);
-  hud.setFirstPerson(controller.viewMode);
-  avatar.setFirstPerson(controller.viewMode === 'first' && controller.firstBlend > 0.42);
-  clearInputState();
-  if (announce) hud.toast('已返回地面漫游');
-}
-
-function toggleAerial() {
-  if (!app.ready) return;
-  if (controller.mode === 'aerial') {
-    exitAerial({ announce: true });
-    return;
-  }
-  if (controller.mode === 'indoor') exitIndoor({ announce: false });
-  const parked = parkBikeForModeChange();
-  if (app.photoHidden) exitPhotoMode();
-  clearInputState();
-  controller.setMode('aerial');
-  app.mode = 'aerial';
-  app.viewMode = 'third';
-  hud.setIndoorMode(false);
-  hud.setRiding(false);
-  hud.setBikePrompt(false);
-  hud.setAerialMode(true);
-  hud.setFirstPerson('third');
-  hud.setOutfitPopover(false);
-  lastPromptVisible = false;
-  avatar.setFirstPerson(false);
-  hud.toast(parked ? '已切换航拍 · 7MA 稳停在原地' : '已切换航拍 · WASD 平移，Q/E 转向，滚轮缩放', { tone: 'success' });
-}
-
-function exitAerial({ announce = true } = {}) {
-  if (controller.mode !== 'aerial') return;
   controller.returnToRoam();
-  app.mode = 'roam';
-  app.viewMode = controller.viewMode;
-  hud.setAerialMode(false);
-  hud.setFirstPerson(controller.viewMode);
-  avatar.setFirstPerson(controller.viewMode === 'first' && controller.firstBlend > 0.42);
+  controller.zoomGoal = SPAWN_POINT.zoom;
+  if (ret) {
+    app.player.x = ret.x;
+    app.player.y = ret.y;
+    app.player.z = ret.z;
+    app.player.heading = ret.yaw ?? 0;
+    controller.yaw = ret.yaw ?? 0;
+  }
+  app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
+  app.player.onGround = true; app.player.jumpCount = 0;
+  npcManager.setVisible(true);
+  hud.setIndoorHUD(false);
+  app.currentZone = index.zoneFor(app.player.x, app.player.y);
+  hud.updateStatus({ zone: app.currentZone });
   clearInputState();
-  if (announce) hud.toast('已返回地面漫游');
+  if (announce) hud.toast('已离开建筑回到室外正门');
+}
+
+function teleportTo({ x, y, label = '安全落点', siteId = null } = {}) {
+  if (!app.ready || !collision || !elevation) return false;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  if (app.mode === 'indoor-roam') exitIndoor({ announce: false });
+
+  let safe = null;
+  let facingYaw = controller.yaw;
+  if (siteId) {
+    const site = index.byId.get(siteId);
+    if (site) {
+      safe = collision.findSafeEntranceForSite(site, 1.8);
+      if (safe?.facingYaw != null) facingYaw = safe.facingYaw;
+    }
+  }
+  if (!safe) safe = collision.findNearestSafeGround(x, y, 1.8);
+  if (!safe) {
+    hud.toast('未找到安全落点，请选择道路或广场', { tone: 'warn' });
+    return false;
+  }
+
+  const z = elevation.sample(safe.x, safe.y, 0);
+  if (app.vehicleKind === 'shuttle') exitCurrentVehicle({ announce: false });
+
+  if (app.vehicleKind === 'bike') {
+    Object.assign(app.bikeState, { x: safe.x, y: safe.y, z, speed: 0, vz: 0, lean: 0, steer: 0, onGround: true, jumpCount: 0 });
+    Object.assign(app.player, { x: safe.x, y: safe.y, z, heading: app.bikeState.heading, vx: 0, vy: 0, vz: 0, onGround: true, jumpCount: 0 });
+    vehicleManager.syncActive(app.bikeState);
+  } else if (app.vehicleKind === 'car') {
+    Object.assign(app.carState, { x: safe.x, y: safe.y, z, speed: 0, steer: 0 });
+    Object.assign(app.player, { x: safe.x, y: safe.y, z, heading: app.carState.heading, vx: 0, vy: 0, vz: 0, onGround: true, jumpCount: 0 });
+    vehicleManager.syncActive(app.carState);
+  } else {
+    Object.assign(app.player, { x: safe.x, y: safe.y, z, vx: 0, vy: 0, vz: 0, heading: facingYaw, onGround: true, jumpCount: 0, actualSpeed: 0 });
+    controller.yaw = facingYaw;
+  }
+
+  effects.spawnBeam(safe.x, safe.y, z, 1.15);
+  effects.spawnJumpBurst(safe.x, safe.y, z + 0.12, 0x72f4ff, true);
+  app.currentZone = index.zoneFor(safe.x, safe.y);
+  hud.updateStatus({ zone: app.currentZone });
+  app.teleportCount++;
+  hud.toast(`已传送至 ${label}`, { tone: 'success' });
+  return true;
 }
 
 function goHome() {
   if (!app.ready) return;
   closeOtherModals();
-  if (controller.mode === 'indoor') exitIndoor({ announce: false });
-  if (controller.mode === 'aerial') exitAerial({ announce: false });
+  if (app.mode === 'indoor-roam') exitIndoor({ announce: false });
+  if (app.vehicleKind) exitCurrentVehicle({ announce: false, immediateReturn: true });
   if (app.photoHidden) exitPhotoMode();
   controller.setRoamPose({ yaw: SPAWN_POINT.yaw, pitch: SPAWN_POINT.pitch, zoom: SPAWN_POINT.zoom });
-  app.mode = 'roam';
   app.viewMode = 'third';
   hud.setFirstPerson('third');
   avatar.setFirstPerson(false);
   clearInputState();
-  teleportTo({ x: SPAWN_POINT.x, y: SPAWN_POINT.y, label: '逸夫图书馆南广场' });
+  teleportTo({ x: SPAWN_POINT.x, y: SPAWN_POINT.y, label: SPAWN_POINT.label });
+}
+
+function computeInteractTarget() {
+  if (app.mode === 'indoor-roam' || app.vehicleKind || anyModalOpen()) return null;
+
+  // 优先级：1) 建筑正门  2) 运营中小白  3) 路面单车/汽车  4) 附近动态 NPC 搭话
+  const ent = indoorManager.findNearestEntrance(app.player.x, app.player.y, 4.6);
+  if (ent) return { kind: 'entrance', label: `进入 ${ent.entrance.name}`, payload: ent.entrance };
+
+  const bus = shuttleManager.findNearestBoardable(app.player.x, app.player.y, 6.2);
+  if (bus) return { kind: 'shuttle', label: `搭乘小白通勤车（下一站：${bus.nextStopName}）`, payload: bus.bus };
+
+  const veh = vehicleManager.findNearestInteractable(app.player.x, app.player.y, { bikeRange: 3.2, carRange: 4.2 });
+  if (veh) {
+    return {
+      kind: veh.kind,
+      label: veh.kind === 'car' ? `驾驶 ${veh.name}` : `骑走 ${veh.name}`,
+      payload: veh,
+    };
+  }
+
+  const talk = npcManager.findNearestTalkable(app.player.x, app.player.y, 3.0);
+  if (talk) return { kind: 'npc', label: '与同学打招呼', payload: talk.npc };
+
+  return null;
+}
+
+function handleInteractAction() {
+  if (!app.ready) return;
+  if (app.vehicleKind) {
+    exitCurrentVehicle();
+    return;
+  }
+  if (app.mode === 'indoor-roam') {
+    exitIndoor();
+    return;
+  }
+  const target = computeInteractTarget();
+  if (!target) {
+    hud.toast('附近没有可交互目标 · 按 B 可召唤 7MA 单车', { tone: 'warn', duration: 1800 });
+    return;
+  }
+  if (target.kind === 'entrance') {
+    enterBuilding(target.payload.siteId);
+  } else if (target.kind === 'shuttle') {
+    startShuttleRiding(target.payload);
+  } else if (target.kind === 'bike') {
+    const rec = vehicleManager.enterCandidate(target.payload);
+    if (rec) startBikeRiding(rec);
+  } else if (target.kind === 'car') {
+    const rec = vehicleManager.enterCandidate(target.payload);
+    if (rec) startCarDriving(rec);
+  } else if (target.kind === 'npc') {
+    const line = npcManager.interactWith(target.payload);
+    if (line) hud.toast(`同学：${line}`, { duration: 2800 });
+  }
 }
 
 function handleEscape() {
   if (settings?.isOpen) { settings.close(); return; }
   if (directory?.isOpen) { directory.close(); return; }
   if (fullMap?.isOpen) { fullMap.close(); return; }
-  if (controller?.mode === 'indoor') { exitIndoor(); return; }
+  if (app.mode === 'indoor-roam') { exitIndoor(); return; }
   if (app.photoHidden) { exitPhotoMode(); return; }
-  if (controller?.mode === 'aerial') { exitAerial(); return; }
-  if (hud && !hud.outfitPopover.hidden) { hud.setOutfitPopover(false); }
 }
 
 function handleAction(action) {
   switch (action) {
     case 'map': openMap(); break;
     case 'search': openSearch(); break;
-    case 'bike': handleSummonAction(); break;
-    case 'bike-interact': handleInteractAction(); break;
-    case 'aerial': toggleAerial(); break;
-    case 'outfit-menu': hud?.toggleOutfitPopover(); break;
-    case 'outfit-cycle': cycleOutfit(); break;
-    case 'time': cycleTime(); break;
+    case 'photo': togglePhotoMode(); break;
     case 'settings': openSettings(); break;
     case 'firstperson': toggleFirstPerson(); break;
-    case 'photo': togglePhotoMode(); break;
+    case 'bike': handleSummonBike(); break;
     case 'home': goHome(); break;
+    case 'interact': handleInteractAction(); break;
     default: break;
   }
-}
-
-function requestJump() {
-  if (!app.ready || anyModalOpen()) return;
-  if (controller.mode === 'roam') jumpQueued = true;
-  else if (controller.mode === 'aerial') hud.toast('航拍模式请用键盘 Space / C 升降');
 }
 
 function handleDoubleTap(code) {
@@ -633,16 +667,13 @@ function onKeyDown(e) {
     case 'Space':
       if (e.repeat) break;
       keys.add('Space');
-      if (controller.mode === 'roam') jumpQueued = true;
+      jumpQueued = true;
       e.preventDefault();
       break;
     case 'KeyQ': case 'KeyE':
     case 'ArrowLeft': case 'ArrowRight': case 'ArrowUp': case 'ArrowDown':
       keys.add(e.code);
       e.preventDefault();
-      break;
-    case 'KeyC':
-      if (!e.repeat && controller.mode === 'roam') cycleOutfit();
       break;
     case 'KeyV':
       if (!e.repeat) toggleFirstPerson();
@@ -651,19 +682,19 @@ function onKeyDown(e) {
       if (!e.repeat) handleInteractAction();
       break;
     case 'KeyB':
-      if (!e.repeat) handleSummonAction();
+      if (!e.repeat) handleSummonBike();
       break;
     case 'KeyR':
-      if (!e.repeat && app.ridingBike) bikeManager.playBell();
+      if (!e.repeat) {
+        if (app.vehicleKind === 'bike') vehicleManager.playBell();
+        else if (app.vehicleKind === 'car') vehicleManager.playHorn();
+      }
       break;
     case 'KeyM':
       if (!e.repeat) openMap();
       break;
     case 'Slash':
       if (!e.repeat) { e.preventDefault(); openSearch(); }
-      break;
-    case 'KeyG':
-      if (!e.repeat) toggleAerial();
       break;
     case 'KeyH':
       if (!e.repeat) togglePhotoMode();
@@ -689,12 +720,7 @@ function getControlInput() {
   const run = keys.has('ShiftLeft') || keys.has('ShiftRight') || doubleTapSprint;
   const turn = ((keys.has('KeyE') || keys.has('ArrowRight')) ? 1 : 0) - ((keys.has('KeyQ') || keys.has('ArrowLeft')) ? 1 : 0);
   const lookY = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
-  return {
-    forward, strafe, run, turn, lookY,
-    ascend: keys.has('Space') ? 1 : 0,
-    descend: (keys.has('KeyC') || keys.has('ControlLeft') || keys.has('ControlRight')) ? 1 : 0,
-    jumpPressed: jumpQueued,
-  };
+  return { forward, strafe, run, turn, lookY, jumpPressed: jumpQueued };
 }
 
 function bindCanvasEvents() {
@@ -702,10 +728,7 @@ function bindCanvasEvents() {
     if (e.button !== 0 || !app.ready || anyModalOpen()) return;
     e.preventDefault();
     try { canvas.focus({ preventScroll: true }); } catch { /* ignore */ }
-    pointerDrag = {
-      pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
-      lastX: e.clientX, lastY: e.clientY, moved: false,
-    };
+    pointerDrag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
     try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     controller.beginDrag();
     canvas.classList.add('is-dragging');
@@ -723,12 +746,10 @@ function bindCanvasEvents() {
 
   const endDrag = e => {
     if (!pointerDrag || pointerDrag.pointerId !== e.pointerId) return;
-    const drag = pointerDrag;
     pointerDrag = null;
     canvas.classList.remove('is-dragging');
     try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     controller.endDrag();
-    if (!drag.moved) handleCanvasClick(e);
   };
   canvas.addEventListener('pointerup', endDrag);
   canvas.addEventListener('pointercancel', endDrag);
@@ -738,20 +759,7 @@ function bindCanvasEvents() {
     e.preventDefault();
     controller.handleWheel(e.deltaY);
   }, { passive: false });
-
   canvas.addEventListener('contextmenu', e => e.preventDefault());
-}
-
-function handleCanvasClick(e) {
-  if (controller.mode !== 'aerial') return; // 地面漫游单击绝不瞬移
-  const rect = canvas.getBoundingClientRect();
-  const ndc = {
-    x: ((e.clientX - rect.left) / rect.width) * 2 - 1,
-    y: -((e.clientY - rect.top) / rect.height) * 2 + 1,
-  };
-  if (controller.setAerialTargetFromScreen(ndc, camera)) {
-    hud.toast('航拍目标已定位到点击区域');
-  }
 }
 
 function bindGlobalEvents() {
@@ -769,120 +777,150 @@ function tick(now, initial = false) {
   lastTime = now;
   app.frameCount++;
 
-  const input = getControlInput();
-  const mode = controller.mode;
-
-  if (mode === 'roam') {
-    if (app.ridingBike) {
-      stepBike(app.bikeState, {
-        forward: input.forward, steer: input.strafe, run: input.run, jumpPressed: input.jumpPressed,
-      }, dt, collision, elevation);
-      if (app.bikeState.jumped) {
-        effects.spawnJumpBurst(app.bikeState.x, app.bikeState.y, app.bikeState.z + 0.12, 0x83f4ff, false);
-      }
-      app.player.x = app.bikeState.x;
-      app.player.y = app.bikeState.y;
-      app.player.z = app.bikeState.z;
-      app.player.heading = app.bikeState.heading;
-      app.player.vx = Math.sin(app.bikeState.heading) * app.bikeState.speed;
-      app.player.vy = Math.cos(app.bikeState.heading) * app.bikeState.speed;
-      app.player.vz = app.bikeState.vz;
-      app.player.onGround = app.bikeState.onGround;
-      app.player.jumpCount = app.bikeState.jumpCount;
-      app.player.actualSpeed = Math.abs(app.bikeState.speed);
-      bikeManager.syncRiding(app.bikeState);
-      app.mountBlend = Math.min(1, app.mountBlend + dt / 0.26);
-    } else {
-      stepWalk(app.player, {
-        forward: input.forward, strafe: input.strafe, run: input.run,
-        yaw: controller.yaw, jumpPressed: input.jumpPressed,
-      }, dt, collision, elevation);
-      app.mountBlend = 1;
-      if (app.player.jumped) {
-        effects.spawnJumpBurst(app.player.x, app.player.y, app.player.z + 0.05,
-          app.player.doubleJumped ? 0x79f5ff : 0xd6f1ff, app.player.doubleJumped);
-      }
-    }
-    jumpQueued = false;
-
-    const riding = Boolean(app.ridingBike);
-    const groundZ = elevation.sample(app.player.x, app.player.y);
-    avatar.setTransform(app.player.x, app.player.y, app.player.z, app.player.heading, riding, riding ? app.bikeState.lean : 0);
-    avatar.setShadow(app.player.x, app.player.y, groundZ, Math.max(0, app.player.z - groundZ));
-    avatar.update(dt, {
-      speed: riding ? Math.abs(app.bikeState.speed) : app.player.actualSpeed,
-      moving: riding ? Math.abs(app.bikeState.speed) > 0.25 : app.player.actualSpeed > 0.25,
-      running: riding ? app.bikeState.boosting : app.player.run,
-      onGround: riding ? app.bikeState.onGround : app.player.onGround,
-      vz: riding ? app.bikeState.vz : app.player.vz,
-      jumpCount: riding ? app.bikeState.jumpCount : app.player.jumpCount,
-      riding,
-      steer: app.bikeState.steer,
-      crankAngle: app.bikeState.crankAngle,
-      mountBlend: app.mountBlend,
-    });
-
-    if (!riding) {
-      const near = bikeManager.findNearestParked(app.player.x, app.player.y, 3.8);
-      app.nearbyBike = near?.bike ?? null;
-      bikeManager.setSelected(near?.bike ?? null);
-    } else {
-      app.nearbyBike = null;
-      bikeManager.setSelected(null);
-    }
-  } else {
-    // 航拍保留地面角色；室内隐藏角色。二者都停止地面物理。
-    jumpQueued = false;
-    app.nearbyBike = null;
-    bikeManager.setSelected(null);
-    const groundZ = elevation.sample(app.player.x, app.player.y);
-    avatar.setTransform(app.player.x, app.player.y, app.player.z, app.player.heading, false);
-    avatar.setShadow(app.player.x, app.player.y, groundZ, Math.max(0, app.player.z - groundZ));
-    avatar.update(dt, { speed: 0, moving: false, running: false, onGround: true, riding: false });
+  // 更新校园时钟与小白环校运营
+  clock.step(dt);
+  shuttleManager.update(dt);
+  if (!clock.isShuttleOperating() && app.vehicleKind === 'shuttle') {
+    exitCurrentVehicle({ announce: false });
+    hud.toast('21:30 小白已收车', { tone: 'warn' });
   }
+
+  const input = getControlInput();
+  let speedNow = 0;
+  let vehicleHeading = undefined;
+
+  if (app.vehicleKind === 'shuttle') {
+    const st = shuttleManager.getRidingStatus();
+    if (st) {
+      app.player.x = st.x; app.player.y = st.y; app.player.z = st.z;
+      app.player.heading = st.heading;
+      speedNow = st.speedKmh / 3.6;
+      vehicleHeading = st.heading;
+      hud.updateVehicleHUD({
+        speedKmh: st.speedKmh,
+        title: st.busName,
+        sub: `${st.currentStop ? `已到站：${st.currentStop}` : `下一站：${st.nextStop}`} · <kbd>F</kbd> 下车`,
+      });
+    }
+  } else if (app.vehicleKind === 'bike') {
+    stepBike(app.bikeState, { forward: input.forward, steer: input.strafe, run: input.run, jumpPressed: input.jumpPressed }, dt, collision, elevation);
+    if (app.bikeState.jumped) effects.spawnJumpBurst(app.bikeState.x, app.bikeState.y, app.bikeState.z + 0.1, 0x83f4ff, false);
+    app.player.x = app.bikeState.x; app.player.y = app.bikeState.y; app.player.z = app.bikeState.z;
+    app.player.heading = app.bikeState.heading;
+    app.player.vx = Math.sin(app.bikeState.heading) * app.bikeState.speed;
+    app.player.vy = Math.cos(app.bikeState.heading) * app.bikeState.speed;
+    app.player.vz = app.bikeState.vz;
+    app.player.onGround = app.bikeState.onGround;
+    app.player.jumpCount = app.bikeState.jumpCount;
+    app.player.actualSpeed = Math.abs(app.bikeState.speed);
+    vehicleManager.syncActive(app.bikeState);
+    speedNow = app.player.actualSpeed;
+    vehicleHeading = app.bikeState.heading;
+    hud.updateVehicleHUD({
+      speedKmh: app.bikeState.speedKmh,
+      title: vehicleManager.activeVehicle?.name ?? '7MA 共享单车',
+      sub: `<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 冲刺 · <kbd>R</kbd> 铃`,
+    });
+  } else if (app.vehicleKind === 'car') {
+    stepCar(app.carState, { forward: input.forward, steer: input.strafe }, dt, collision, elevation);
+    app.player.x = app.carState.x; app.player.y = app.carState.y; app.player.z = app.carState.z;
+    app.player.heading = app.carState.heading;
+    app.player.vx = Math.sin(app.carState.heading) * app.carState.speed;
+    app.player.vy = Math.cos(app.carState.heading) * app.carState.speed;
+    app.player.vz = 0;
+    app.player.onGround = true;
+    app.player.actualSpeed = Math.abs(app.carState.speed);
+    vehicleManager.syncActive(app.carState);
+    speedNow = app.player.actualSpeed;
+    vehicleHeading = app.carState.heading;
+    hud.updateVehicleHUD({
+      speedKmh: app.carState.speedKmh,
+      title: vehicleManager.activeVehicle?.name ?? '校园汽车',
+      sub: `<kbd>F</kbd> 下车 · <kbd>R</kbd> 喇叭 · 限速 45`,
+    });
+  } else {
+    const walkOpts = app.mode === 'indoor-roam' && app.indoor
+      ? { indoorPolygon: app.indoor.site.polygon, floorZ: app.indoor.floors[app.indoor.currentIndex].z }
+      : {};
+    stepWalk(app.player, {
+      forward: input.forward, strafe: input.strafe, run: input.run, yaw: controller.yaw, jumpPressed: input.jumpPressed,
+    }, dt, collision, elevation, walkOpts);
+    if (app.player.jumped) {
+      effects.spawnJumpBurst(app.player.x, app.player.y, app.player.z + 0.05, app.player.doubleJumped ? 0x79f5ff : 0xd6f1ff, app.player.doubleJumped);
+    }
+    speedNow = app.player.actualSpeed;
+  }
+  jumpQueued = false;
+
+  const isRidingBike = app.vehicleKind === 'bike';
+  const hideAvatar = app.vehicleKind === 'car' || app.vehicleKind === 'shuttle' || controller.firstBlend > 0.45;
+  if (avatar.firstPersonHidden !== hideAvatar) avatar.setFirstPerson(hideAvatar);
+
+  const groundZ = app.mode === 'indoor-roam' && app.indoor
+    ? app.indoor.floors[app.indoor.currentIndex].z
+    : elevation.sample(app.player.x, app.player.y, app.player.z);
+  avatar.setTransform(app.player.x, app.player.y, app.player.z, app.player.heading, isRidingBike, isRidingBike ? app.bikeState.lean : 0);
+  avatar.setShadow(app.player.x, app.player.y, groundZ, Math.max(0, app.player.z - groundZ));
+  avatar.update(dt, {
+    speed: speedNow,
+    moving: speedNow > 0.2,
+    running: isRidingBike ? app.bikeState.boosting : app.player.run,
+    onGround: isRidingBike ? app.bikeState.onGround : app.player.onGround,
+    vz: isRidingBike ? app.bikeState.vz : app.player.vz,
+    jumpCount: isRidingBike ? app.bikeState.jumpCount : app.player.jumpCount,
+    riding: isRidingBike,
+    crankAngle: app.bikeState.crankAngle,
+  });
 
   controller.update(dt, {
     playerPos: app.player,
-    riding: Boolean(app.ridingBike),
-    bikeHeading: app.bikeState.heading,
-    bikeSpeed: Math.abs(app.bikeState.speed),
+    vehicle: app.vehicleKind,
+    vehicleHeading,
+    speed: speedNow,
     input,
   });
-  app.mode = controller.mode;
-
   if (app.viewMode !== controller.viewMode) {
     app.viewMode = controller.viewMode;
     hud.setFirstPerson(app.viewMode);
   }
-  const hideAvatar = app.mode === 'indoor' || (app.mode === 'roam' && controller.firstBlend > 0.42);
-  if (avatar.firstPersonHidden !== hideAvatar) avatar.setFirstPerson(hideAvatar);
 
-  if (app.ridingBike) hud.updateBikeHUD(app.bikeState);
-
-  const showPrompt = app.mode === 'roam' && !app.ridingBike && Boolean(app.nearbyBike) && !anyModalOpen();
-  if (showPrompt !== lastPromptVisible) {
-    lastPromptVisible = showPrompt;
-    hud.setBikePrompt(showPrompt);
-  }
-
-  if (app.mode !== 'indoor' && now >= nextZoneAt) {
-    nextZoneAt = now + 180;
-    const zone = index.zoneFor(app.player.x, app.player.y);
-    if (zone !== app.currentZone) {
-      app.currentZone = zone;
-      hud.updateZone(zone);
-    }
-  }
-
+  // 更新附近交互提示与载具选中光环/自动归位
+  currentInteract = computeInteractTarget();
+  hud.setInteractPrompt(currentInteract && !app.photoHidden ? currentInteract : null);
+  const vehCandidate = currentInteract && (currentInteract.kind === 'bike' || currentInteract.kind === 'car') ? currentInteract.payload : null;
+  vehicleManager.update(dt, app.player, vehCandidate);
+  indoorManager.update(now * 0.001);
   effects.update(dt);
-  bikeManager.update(dt, camera);
+
+  // 更新 50 名动态 NPC 与屏幕投影对话气泡
+  const bubbles = npcManager.update(
+    dt,
+    app.player,
+    camera,
+    canvas.clientWidth || window.innerWidth,
+    canvas.clientHeight || window.innerHeight,
+    app.mode === 'roam' && !app.photoHidden,
+  );
+  hud.renderNpcBubbles(app.mode === 'roam' && !app.photoHidden ? bubbles : []);
+
+  if (now >= nextStatusAt) {
+    nextStatusAt = now + 220;
+    if (app.mode === 'roam') app.currentZone = index.zoneFor(app.player.x, app.player.y);
+    hud.updateStatus({
+      clockText: clock.format(),
+      zone: app.currentZone,
+      operating: clock.isShuttleOperating(),
+    });
+  }
+
   renderer.present(camera, {
+    dt,
     dynamic: true,
-    indoor: app.mode === 'indoor',
-    aerial: app.mode === 'aerial',
+    indoor: app.mode === 'indoor-roam',
   });
 
   if (!app.photoHidden && app.mode === 'roam') {
+    minimap.setShuttles(shuttleManager.getMapMarkers());
     minimap.update(app.player, controller, initial);
   }
 }
@@ -898,45 +936,63 @@ function frame(now) {
 }
 
 function getPublicState() {
-  const ctrl = controller;
-  const mode = ctrl?.mode ?? app.mode;
-  const riding = Boolean(app.ridingBike);
-  const posSource = riding ? app.bikeState : app.player;
-  let yaw = ctrl?.yaw ?? SPAWN_POINT.yaw;
-  let pitch = ctrl?.pitch ?? SPAWN_POINT.pitch;
-  let zoom = ctrl?.zoomCurrent ?? SPAWN_POINT.zoom;
-  if (mode === 'aerial' && ctrl) {
-    yaw = ctrl.aerial.yaw;
-    pitch = ctrl.aerial.pitch;
-    zoom = ctrl.aerial.distance;
-  }
-  const velocity = riding
-    ? [Math.sin(app.bikeState.heading) * app.bikeState.speed, Math.cos(app.bikeState.heading) * app.bikeState.speed, app.bikeState.vz]
-    : [app.player.vx, app.player.vy, app.player.vz];
+  const pos = app.vehicleKind === 'bike' ? app.bikeState : app.vehicleKind === 'car' ? app.carState : app.player;
+  const speedKmh = app.vehicleKind === 'shuttle'
+    ? (shuttleManager?.getRidingStatus()?.speedKmh ?? 0)
+    : app.vehicleKind === 'bike'
+      ? Math.abs(app.bikeState.speed) * 3.6
+      : app.vehicleKind === 'car'
+        ? Math.abs(app.carState.speed) * 3.6
+        : Math.hypot(app.player.vx, app.player.vy) * 3.6;
+
   return {
     ready: app.ready,
-    mode,
-    viewMode: ctrl?.viewMode ?? app.viewMode,
-    position: [posSource.x, posSource.y, posSource.z],
-    velocity,
-    yaw,
-    pitch,
-    zoom,
-    onGround: riding ? app.bikeState.onGround : app.player.onGround,
-    jumpCount: riding ? app.bikeState.jumpCount : app.player.jumpCount,
-    ridingBike: riding,
-    speedKmh: riding ? Math.abs(app.bikeState.speed) * 3.6 : Math.hypot(app.player.vx, app.player.vy) * 3.6,
-    nearbyBike: Boolean(app.nearbyBike),
-    bikeStationCount: bikeManager?.stations.length ?? 0,
-    currentZone: app.currentZone,
+    mode: app.mode,
+    viewMode: controller?.viewMode ?? app.viewMode,
+    vehicle: app.vehicleKind,
+    ridingBike: app.vehicleKind === 'bike',
+    position: [pos.x, pos.y, pos.z],
+    velocity: [app.player.vx, app.player.vy, app.player.vz],
+    yaw: controller?.yaw ?? SPAWN_POINT.yaw,
+    pitch: controller?.pitch ?? SPAWN_POINT.pitch,
+    zoom: controller?.zoomCurrent ?? SPAWN_POINT.zoom,
+    onGround: app.vehicleKind === 'bike' ? app.bikeState.onGround : app.player.onGround,
+    jumpCount: app.vehicleKind === 'bike' ? app.bikeState.jumpCount : app.player.jumpCount,
+    speedKmh,
+    interactPrompt: currentInteract?.label ?? '',
+    clockMinutes: clock?.minutes ?? SHUTTLE_SCHEDULE.DEFAULT_MINUTES,
+    clockText: clock?.format() ?? '09:00',
+    shuttleOperating: shuttleManager?.isOperating() ?? false,
+    shuttleCount: shuttleManager?.buses.length ?? 0,
+    shuttlePositions: shuttleManager?.getMapMarkers() ?? [],
+    npcCount: npcManager?.npcs.length ?? 0,
+    activeBubbles: npcManager?.getActiveBubbles().length ?? 0,
+    indoorBuilding: app.indoor?.site?.id ?? null,
+    indoorFloor: app.indoor ? app.indoor.floors[app.indoor.currentIndex]?.label : null,
+    entranceCount: indoorManager?.entrances.length ?? 0,
     timeOfDay: app.timeOfDay,
+    weather: app.weather,
     activity: app.activity,
     outfit: app.outfit,
     fullMapOpen: fullMap?.isOpen ?? false,
+    lastMapOpenMs: fullMap?.lastOpenMs ?? 0,
     hudHidden: app.photoHidden,
+    bvhReady: Boolean(renderer?.bvhCollider?.ready),
     frameCount: app.frameCount,
     bootError: app.bootError,
     renderStats: renderer?.getStats?.() ?? null,
+    vehicleStats: vehicleManager?.getStats?.() ?? null,
+    inBuilding: Boolean(collision?.containsBuilding(pos.x, pos.y)),
+    nearestCar: (() => {
+      let best = null;
+      let bd = Infinity;
+      for (const c of renderer?.vehicleRegistry?.cars ?? []) {
+        if (c.occupied) continue;
+        const d = Math.hypot(c.x - app.player.x, c.y - app.player.y);
+        if (d < bd) { bd = d; best = { id: c.id, name: c.name, x: c.x, y: c.y, z: c.z, heading: c.heading, dist: d }; }
+      }
+      return best;
+    })(),
   };
 }
 
@@ -944,92 +1000,100 @@ async function boot() {
   canvas = $('campus-canvas');
   hud = new Hud({
     onAction: action => handleAction(action),
-    onOutfit: id => setOutfit(id),
-    onIndoorControl: control => changeIndoor(control),
-    onJump: () => requestJump(),
+    onIndoorExit: () => exitIndoor(),
+    onJump: () => { if (app.ready && !anyModalOpen()) jumpQueued = true; },
     onPhotoExit: () => exitPhotoMode(),
   });
-  hud.setProgress(0.012, '读取 Hi-CHD 资产清单');
+  hud.setProgress(0.02, '读取 Hi-CHD 资产清单');
   loader = new AssetLoader(null, (fraction, label) => hud.setProgress(fraction, label));
 
   core = await loader.loadCore();
-  hud.setProgress(0.185, '构建建筑碰撞、高程与室内索引');
+  hud.setProgress(0.18, '构建碰撞网、高程场与道路入口');
   await nextFrame();
 
   collision = createCollisionWorld(core.meta.data);
   elevation = createElevationField(core.meta.data);
   index = createCampusIndex(core.meta);
-  hud.setProgress(0.205, '搭建三维校园');
-  await nextFrame();
+  clock = new CampusClock(SHUTTLE_SCHEDULE.DEFAULT_MINUTES);
 
   renderer = new CampusRenderer(canvas, loader, core);
-  await renderer.init((fraction, label) => hud.setProgress(0.21 + fraction * 0.72, label));
-  hud.setProgress(0.94, '载入 7MA 小蓝车、方块人与 HUD');
+  await renderer.init((fraction, label) => hud.setProgress(0.2 + fraction * 0.68, label));
+  collision.attachBvh(renderer.bvhCollider);
+
+  hud.setProgress(0.90, '初始化 1.68m 角色、50 名 NPC 与小白环线');
   await nextFrame();
 
   camera = renderer.camera;
-  controller = new CameraController(camera, { elevation, bounds: index.mapModel.bounds });
+  controller = new CameraController(camera, { elevation, bvhCollider: renderer.bvhCollider });
   controller.setSensitivity(app.sensitivity);
   controller.setRoamPose({ yaw: SPAWN_POINT.yaw, pitch: SPAWN_POINT.pitch, zoom: SPAWN_POINT.zoom });
 
-  avatar = new BlockAvatar(renderer.scene);
-  bikeManager = new Bike7maManager(renderer.scene, collision, elevation);
+  avatar = new PlayerAvatar(renderer.scene);
+  vehicleManager = new VehicleManager(renderer, collision, elevation, {
+    onReturnNotice: msg => hud.toast(msg, { duration: 2200 }),
+  });
+  shuttleManager = new ShuttleManager(renderer, core.meta.data, collision, elevation, clock);
+  npcManager = new NpcManager(renderer.scene, core.meta.data, collision, elevation, { count: 50 });
+  indoorManager = new IndoorManager(renderer.scene, index, collision);
   effects = new TeleportEffectManager(renderer.scene);
 
+  hud.setProgress(0.95, '预渲染大地图离屏缓存');
+  await nextFrame();
+  baseCache = createMapBaseCache(index.mapModel, 2048);
+
   minimap = new Minimap($('minimap-canvas'), () => openMap());
-  minimap.setModel(index.mapModel, bikeManager.getStations());
+  minimap.setModel(index.mapModel);
+  minimap.setBaseCache(baseCache);
 
   fullMap = new FullMapModal({
     index,
     callbacks: {
       onTeleport: info => teleportTo(info),
-      onEnterIndoor: (key, opts) => enterBuilding(key, opts),
+      onEnterIndoor: key => enterBuilding(key),
       onClose: handleModalClosed,
     },
   });
+  fullMap.setBaseCache(baseCache);
+
   directory = new DirectoryModal({
     index,
     callbacks: {
       onTeleport: info => teleportTo(info),
-      onEnterIndoor: (key, opts) => enterBuilding(key, opts),
+      onEnterIndoor: key => enterBuilding(key),
       onOpenMap: siteId => openMap({ siteId }),
       onClose: handleModalClosed,
     },
   });
+
   settings = new SettingsModal({
     callbacks: {
       onTime: id => setTimeOfDay(id, { announce: true }),
+      onWeather: id => setWeather(id, { announce: true }),
+      onClockChange: mins => setClockMinutes(mins),
+      onClockSyncReal: () => syncRealClock(),
+      onOutfit: id => setOutfit(id, { announce: true }),
       onActivity: id => setActivity(id, { announce: true }),
       onQuality: id => setQuality(id, { announce: true }),
-      onSensitivity: value => setSensitivity(value, { announce: false }),
+      onSensitivity: value => setSensitivity(value),
       onTheme: id => setThemeSetting(id, { announce: true }),
       onClose: handleModalClosed,
     },
   });
-  syncMapStations();
+
   bindGlobalEvents();
 
-  const spawnSafe = collision.findNearestSafeGround(SPAWN_POINT.x, SPAWN_POINT.y, 1.5) ?? { x: SPAWN_POINT.x, y: SPAWN_POINT.y };
-  const spawnZ = elevation.sample(spawnSafe.x, spawnSafe.y);
-  app.player = createPlayerState(spawnSafe.x, spawnSafe.y, spawnZ, SPAWN_POINT.yaw);
-  app.mode = 'roam';
-  app.viewMode = 'third';
-
+  const spawnSafe = collision.findNearestSafeGround(SPAWN_POINT.x, SPAWN_POINT.y, 1.5) ?? SPAWN_POINT;
+  app.player = createPlayerState(spawnSafe.x, spawnSafe.y, elevation.sample(spawnSafe.x, spawnSafe.y, 0), SPAWN_POINT.yaw);
   renderer.setQuality(app.quality);
   renderer.setTimeOfDay(app.timeOfDay);
+  renderer.setWeather(app.weather);
   renderer.setActivity(activityPreset(app.activity).mask);
-  bikeManager.setNight(false);
+  vehicleManager.setNight(false);
   avatar.setOutfit(app.outfit);
-  hud.renderOutfits(app.outfit);
-  hud.setFirstPerson('third');
-  hud.setTimeLabel('白天');
-  settings.setState({
-    time: app.timeOfDay, activity: app.activity, quality: app.quality,
-    sensitivity: app.sensitivity, theme: app.themeSetting,
-  });
   applyTheme();
+  hud.setFirstPerson('third');
   app.currentZone = index.zoneFor(app.player.x, app.player.y);
-  hud.updateZone(app.currentZone);
+  hud.updateStatus({ clockText: clock.format(), zone: app.currentZone, operating: clock.isShuttleOperating() });
 
   booted = true;
   lastTime = performance.now();
@@ -1037,12 +1101,13 @@ async function boot() {
   app.ready = true;
   hud.setProgress(1, '已到达逸夫图书馆南广场');
   requestAnimationFrame(frame);
-  setTimeout(() => hud.finishLoading(), 70);
+  setTimeout(() => hud.finishLoading(), 60);
 }
 
 window.__hiChd = Object.freeze({
-  version: '0.1.0-alpha',
+  version: '0.2.0',
   getState: getPublicState,
+  teleportTo: (x, y, label = '测试定位') => teleportTo({ x, y, label }),
 });
 
 boot().catch(error => {

@@ -8,6 +8,7 @@ import {
   polygonCollision,
 } from '../../src/physics/collision.js';
 import { BIKE_STATIONS, SPAWN_POINT } from '../../src/world/constants.js';
+import { createCampusIndex } from '../../src/world/campusIndex.js';
 
 const meta = JSON.parse(gunzipSync(readFileSync(new URL('../../public/assets/meta.json.gz', import.meta.url))).toString('utf8'));
 
@@ -105,6 +106,25 @@ describe('安全落点与真实校园数据', () => {
       expect(world.isSafe(safe.x, safe.y, 1.5), station.name).toBe(true);
       expect(world.containsBuilding(safe.x, safe.y)).toBeNull();
       expect(world.containsWater(safe.x, safe.y)).toBeNull();
+    }
+  });
+
+  it('已补齐 D23A/D23B/SWIM 等遗漏建筑碰撞体，且重点建筑 findSafeEntranceForSite 均落在建筑外安全校道', () => {
+    const world = createCollisionWorld(meta.data);
+    const ids = new Set(world.colliders.filter(c => c.type === 'building').map(c => c.id));
+    expect(ids.has('D23A')).toBe(true);
+    expect(ids.has('D23B')).toBe(true);
+    expect(ids.has('SWIM')).toBe(true);
+
+    const idx = createCampusIndex(meta);
+    for (const sid of ['LIB', 'D21A', 'D21B', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'WMA']) {
+      const site = idx.byId.get(sid);
+      expect(site, sid).toBeTruthy();
+      const ent = world.findSafeEntranceForSite(site, 1.6);
+      expect(ent, sid).not.toBeNull();
+      expect(world.containsBuilding(ent.x, ent.y), sid).toBeNull();
+      expect(world.containsWater(ent.x, ent.y), sid).toBeNull();
+      expect(world.isInsideBoundary(ent.x, ent.y), sid).toBe(true);
     }
   });
 });

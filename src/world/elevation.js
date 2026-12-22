@@ -1,6 +1,6 @@
 /**
- * 地面 / 彩虹桥（霓远桥）/ 社区坡道 / 鸿渐园 21 号楼下沉商业街阶梯高程。
- * 所有公式均从原版自由漫游源码迁移，以保证视觉高程与建模一致。
+ * 高度敏感多层高程场：地面 (0) / 彩虹桥（霓远桥）/ 社区坡道 / 鸿渐园 21 号楼下沉商业街阶梯。
+ * 彻底修复桥下行走自动瞬移上彩虹桥的 bug：仅当角色当前高度已接近目标层时才会吸附。
  */
 
 function clamp(value, min, max) {
@@ -108,17 +108,45 @@ export class ElevationField {
     return null;
   }
 
-  /** 最终地面高度。阶梯/下沉广场可返回负高程，桥面与坡道为正值。 */
-  sample(x, y) {
+  /**
+   * 高度敏感地面高程采样。
+   * - 无参调用 `sample(x, y)` 默认 `currentZ = 0`，桥下地面绝不会误判到 +5.5m 桥面。
+   * - 行走/骑行/开车时传入当前 `z` 与可选 `{ prevZ, stepUp }`，上坡/上阶梯顺滑跟随，桥下直行保持 0。
+   */
+  sample(x, y, currentZ = 0, options = {}) {
+    const zRef = Number.isFinite(currentZ) ? currentZ : 0;
+    const prevZ = Number.isFinite(options.prevZ) ? options.prevZ : zRef;
+    const stepUp = Number.isFinite(options.stepUp) ? options.stepUp : 0.85;
+    const ceiling = Math.max(zRef, prevZ) + stepUp;
+
     const stair = this.stairElevation(x, y);
-    if (stair !== null) return stair;
     const community = this.communityElevation(x, y);
-    if (community !== null) return community;
-    return 0;
+
+    let best = 0;
+    let hasNegativeStair = false;
+
+    if (stair !== null) {
+      if (stair < 0 && zRef <= 0.65) {
+        best = stair;
+        hasNegativeStair = true;
+      } else if (stair <= ceiling && (stair <= 0.35 || Math.max(zRef, prevZ) >= stair - 1.15)) {
+        best = Math.max(best, stair);
+      }
+    }
+
+    if (community !== null && !hasNegativeStair) {
+      // 关键防瞬移规则：高架桥面（>0.35m）只有当角色已经在接近桥面高度时才能吸附。
+      const reachable = community <= ceiling && (community <= 0.35 || Math.max(zRef, prevZ) >= community - 1.15);
+      if (reachable) {
+        best = Math.max(best, community);
+      }
+    }
+
+    return best;
   }
 
-  groundAt(x, y) {
-    return this.sample(x, y);
+  groundAt(x, y, currentZ = 0, options = {}) {
+    return this.sample(x, y, currentZ, options);
   }
 }
 

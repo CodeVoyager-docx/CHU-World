@@ -5,6 +5,7 @@ export function createCanvasContextStub() {
     shadowColor: '', shadowBlur: 0, shadowOffsetY: 0, lineCap: 'butt', lineJoin: 'miter', globalAlpha: 1,
     save() {}, restore() {}, setTransform() {}, translate() {}, rotate() {}, scale() {},
     clearRect() {}, fillRect() {}, strokeRect() {}, beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
+    quadraticCurveTo() {}, bezierCurveTo() {}, ellipse() {}, drawImage() {},
     arc() {}, rect() {}, roundRect() {}, fill() {}, stroke() {}, fillText() {}, setLineDash() {},
     createRadialGradient() { return gradient; },
     createLinearGradient() { return gradient; },

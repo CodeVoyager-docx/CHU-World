@@ -1,13 +1,15 @@
 /**
- * Hi-CHD 校园渲染器（Three.js r160 / WebGL2）
+ * Hi-CHD v2 校园渲染器（Three.js r160 / WebGL2）
  * - 完整保留原版 48 块几何、paint/材质 ID、烘焙遮挡、4 时段、透明玻璃 pass、复色法线、南门校徽/花坛、彩虹桥流光
- * - 接入原版 tex-crowns Cycles 树冠图集 + woodland 3,885 棵远景林木（单次 draw call），近处平滑过渡到实体树叶
- * - 真正视锥球体裁剪（THREE.Frustum）+ 活动/观众席裁剪 + 6 级距离 LOD
- * - 新增同步昼夜的动态实体 Three.js 光源组（Directional + Z-up Hemisphere + Ambient）
- * - visibleRayFrame 严格使用 !options.dynamic 守卫，动态角色/7MA/光柱永不重影或冻结
+ * - 接入原版 tex-crowns Cycles 树冠图集 + woodland 远景林木
+ * - 过滤室外僵直静态路人（仅保留室内“阅读 · *”读者）
+ * - 捕获原版高精「共享单车/助力车」「SUV/两厢车/轿车」「双折门小白」模板与按实例隐显控制
+ * - 同步构建 three-mesh-bvh 3D 胶囊体与相机防穿墙碰撞树
+ * - 内置轻量晴朗 / 微雨 / 飘雪天气粒子层
  */
 import * as THREE from 'three';
 import { decodeChunk } from './assetLoader.js';
+import { BvhWorldCollider } from '../physics/bvhCollider.js';
 
 const TEXTURE_KEYS = ['wood', 'pave', 'road', 'grass', 'stone', 'wall', 'plaster', 'tile'];
 const QUALITY_INDEX = { low: 0, normal: 1, high: 2 };
@@ -16,7 +18,7 @@ const TIME_LIGHT_PRESETS = [
   { sun: 0xfff1d2, sunI: 2.55, rim: 0xd8ebff, rimI: 0.45, sky: 0xbddcff, ground: 0x7f705c, hemiI: 1.25, amb: 0xffffff, ambI: 0.62, fog: 0xaecbe0, near: 160, far: 1600 },
   { sun: 0xffb36b, sunI: 2.7, rim: 0xffd2a6, rimI: 0.55, sky: 0xffd8b8, ground: 0x68555e, hemiI: 1.08, amb: 0xffd8c0, ambI: 0.58, fog: 0xd5a78a, near: 130, far: 1300 },
   { sun: 0x8297d1, sunI: 1.35, rim: 0xaac4ff, rimI: 0.72, sky: 0x7488c4, ground: 0x454961, hemiI: 1.0, amb: 0x8fa6e0, ambI: 0.85, fog: 0x5c6680, near: 110, far: 1100 },
-  { sun: 0x86a3e0, sunI: 1.15, rim: 0xc2d8ff, rimI: 1.05, sky: 0x466399, ground: 0x2a2f42, hemiI: 1.1, amb: 0x90a8d8, ambI: 1.18, fog: 0x0f1a29, near: 95, far: 960 },
+  { sun: 0xa2bdf2, sunI: 1.45, rim: 0xdcebff, rimI: 1.55, sky: 0x5c7db8, ground: 0x3b445c, hemiI: 1.45, amb: 0xaec4ee, ambI: 1.55, fog: 0x0f1a29, near: 95, far: 960 },
 ];
 
 const CROWN_ROWS = {
@@ -48,8 +50,8 @@ const GROUP_RANGES = {
   roof: 575,
   yard: 146,
   car: 555,
-  bike: 114,
-  people: 224,
+  bike: 165,
+  people: 140,
   prop: 199,
   sign: 126,
 };
@@ -59,6 +61,16 @@ function tileSizeFor(group) {
   if (group === 'inside') return 72;
   if (['people', 'bike', 'car', 'weather', 'prop', 'sign', 'flower', 'aud0', 'aud1', 'aud2', 'seats'].includes(group)) return 96;
   return 260;
+}
+
+function isDriveableCarSpec(spec) {
+  if (spec.g !== 'car') return false;
+  return /^(城市越野车|两厢车|紧凑型轿车)/.test(spec.name || '');
+}
+
+function isRideableBikeSpec(spec) {
+  if (spec.g !== 'bike') return false;
+  return /^(共享单车|助力单车)/.test(spec.name || '');
 }
 
 function cameraCacheKey(camera, width, height) {
@@ -164,11 +176,23 @@ export class CampusRenderer {
     this.nodes = [];
     this.treeDeck = null;
     this._cards = { anchor: [], bounds: [], sampleTile: [], stretch: [] };
+    this.bvhCollider = new BvhWorldCollider();
+    this.vehicleRegistry = {
+      bikes: [],
+      cars: [],
+      bikeTemplates: new Map(),
+      carTemplates: new Map(),
+      shuttleTemplate: null,
+      shuttleNumberTemplate: null,
+      originalBikeCount: 0,
+      originalCarCount: 0,
+    };
     this.totalTriangles = 0;
     this.specCount = 0;
     this.quality = 'normal';
     this.timeOfDay = 'day';
     this.timeIndex = 0;
+    this.weather = 'clear';
     this.activityMask = 16 | 32;
     this.audience = false;
     this.frameCount = 0;
@@ -186,6 +210,7 @@ export class CampusRenderer {
     this._frustum = new THREE.Frustum();
     this._vpMatrix = new THREE.Matrix4();
     this._testSphere = new THREE.Sphere();
+    this._zeroMatrix = new Float32Array(16);
     this.lastStats = { drawCalls: 0, triangles: 0, visibleNodes: 0, reused: false };
 
     const gl = canvas.getContext('webgl2', {
@@ -218,11 +243,10 @@ export class CampusRenderer {
     this._initDynamicLights();
     this._initPipeline();
     this._initUniformsAndMaterials();
+    this._initWeather();
   }
 
   _initDynamicLights() {
-    // 原版静态网格均为自定义 ShaderMaterial，不读取 Three.js 光源。
-    // 此动态光源组只照亮主角、7MA 单车、停放点与传送光柱等标准材质实体。
     this.sunLight = new THREE.DirectionalLight(0xfff1d2, 2.55);
     this.sunLight.name = 'HiCHD Sun Light';
     this.sunLight.position.copy(this._sunDirection()).multiplyScalar(1000);
@@ -231,7 +255,6 @@ export class CampusRenderer {
 
     this.hemiLight = new THREE.HemisphereLight(0xbddcff, 0x7f705c, 1.25);
     this.hemiLight.name = 'HiCHD Hemisphere Z-Up';
-    // 关键：WebGL 场景 +Z 朝上；HemisphereLight 的方向取自 position，必须显式置于 +Z。
     this.hemiLight.position.set(0, 0, 1);
     this.scene.add(this.hemiLight);
 
@@ -239,7 +262,6 @@ export class CampusRenderer {
     this.ambientLight.name = 'HiCHD Ambient Fill';
     this.scene.add(this.ambientLight);
 
-    // 反向柔光背补灯，保证夜晚与背光视角下主角服装和 7MA 车身依旧立体清晰。
     this.rimLight = new THREE.DirectionalLight(0xd8ebff, 0.45);
     this.rimLight.name = 'HiCHD Back Rim Fill';
     this.rimLight.position.set(-550, 820, 620);
@@ -249,6 +271,80 @@ export class CampusRenderer {
 
   _sunDirection() {
     return new THREE.Vector3(0.477, -0.782, 1).normalize();
+  }
+
+  _initWeather() {
+    const count = 900;
+    const positions = new Float32Array(count * 3);
+    const seeds = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3] = (Math.random() - 0.5) * 64;
+      positions[i * 3 + 1] = (Math.random() - 0.5) * 64;
+      positions[i * 3 + 2] = Math.random() * 26;
+      seeds[i] = 0.65 + Math.random() * 0.7;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xd9efff,
+      size: 0.18,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.name = 'HiCHD Weather Particles';
+    pts.frustumCulled = false;
+    pts.visible = false;
+    pts.renderOrder = 80;
+    this.scene.add(pts);
+    this.weatherSystem = { points: pts, geo, mat, seeds, count };
+  }
+
+  setWeather(weather = 'clear') {
+    const valid = ['clear', 'rain', 'snow'].includes(weather) ? weather : 'clear';
+    this.weather = valid;
+    if (!this.weatherSystem) return valid;
+    const { points, mat } = this.weatherSystem;
+    if (valid === 'clear') {
+      points.visible = false;
+    } else if (valid === 'rain') {
+      points.visible = true;
+      mat.color.setHex(0xcbe8ff);
+      mat.size = 0.14;
+      mat.opacity = 0.58;
+    } else {
+      points.visible = true;
+      mat.color.setHex(0xffffff);
+      mat.size = 0.24;
+      mat.opacity = 0.84;
+    }
+    this._forceDynamic = true;
+    return valid;
+  }
+
+  _updateWeather(dt, camera) {
+    if (!this.weatherSystem || this.weather === 'clear' || !camera) return;
+    const { points, geo, seeds, count } = this.weatherSystem;
+    points.position.set(camera.position.x, camera.position.y, Math.max(0, camera.position.z - 8));
+    const arr = geo.attributes.position.array;
+    const fallSpeed = this.weather === 'rain' ? 18.0 : 2.6;
+    const driftX = this.weather === 'rain' ? -1.4 : 0.7;
+    const now = performance.now() * 0.001;
+    for (let i = 0; i < count; i++) {
+      const s = seeds[i];
+      arr[i * 3 + 2] -= fallSpeed * s * dt;
+      arr[i * 3] += (driftX + (this.weather === 'snow' ? Math.sin(now * 1.4 + i) * 0.8 : 0)) * dt;
+      if (arr[i * 3 + 2] < -4) {
+        arr[i * 3 + 2] = 22 + Math.random() * 6;
+        arr[i * 3] = (Math.random() - 0.5) * 64;
+        arr[i * 3 + 1] = (Math.random() - 0.5) * 64;
+      }
+      if (arr[i * 3] < -32) arr[i * 3] += 64;
+      if (arr[i * 3] > 32) arr[i * 3] -= 64;
+    }
+    geo.attributes.position.needsUpdate = true;
   }
 
   _initPipeline() {
@@ -354,7 +450,6 @@ export class CampusRenderer {
     this._applyQualityCapabilities();
     const useSamples = (this.supportedSamples[0] ?? 0) > 0;
 
-    // 与原版一致的材质族：完整着色器、基础透明/反射/静态变体、透明玻璃 pass 与树叶材质。
     this.materials = {
       full: [0, 1].map(i => new THREE.ShaderMaterial({
         uniforms: { ...this.uniforms, style: { value: i } },
@@ -654,6 +749,8 @@ export class CampusRenderer {
     }
     if (first !== this.meta.items.length) throw new Error('场景分块未完整加载');
     this._buildTreeDeck();
+    onProgress(0.96, '构建 three-mesh-bvh 3D 碰撞索引');
+    this.bvhCollider.build();
     this._ready = true;
     this._forceDynamic = true;
     onProgress(1, '准备进入校园');
@@ -754,11 +851,72 @@ export class CampusRenderer {
     this.scene.add(canopyMesh);
   }
 
+  /**
+   * 按实例控制静态车辆/单车显隐。隐藏时写零缩放矩阵，归位时还原 homeMatrix。
+   */
+  setStaticVehicleVisible(handle, visible) {
+    if (!handle?.mesh?.instanceMatrix) return;
+    const attr = handle.mesh.instanceMatrix;
+    const offset = handle.slotIndex * 16;
+    if (visible) {
+      attr.array.set(handle.homeMatrix, offset);
+    } else {
+      attr.array.set(this._zeroMatrix, offset);
+    }
+    attr.needsUpdate = true;
+    this._forceDynamic = true;
+  }
+
+  /**
+   * 用原版高精度载具模板生成单辆实时可操控模型（严格匹配原版 ShaderMaterial 与 spec.c）。
+   */
+  createLiveVehicleMesh(template, name = 'Live Vehicle') {
+    if (!template?.geometry || !template?.material) return null;
+    const mesh = new THREE.InstancedMesh(template.geometry, template.material, 1);
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    mesh.matrixAutoUpdate = false;
+    mesh.matrixWorldAutoUpdate = false;
+    const attr = new THREE.InstancedBufferAttribute(new Float32Array(16), 16);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    mesh.instanceMatrix = attr;
+    mesh.count = 1;
+    const c = template.center ?? [0, 0, 0];
+    const tmp = new THREE.Matrix4();
+    const qRot = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const posVec = new THREE.Vector3();
+    const scaleVec = new THREE.Vector3(1, 1, 1);
+    const localOffset = new THREE.Vector3(c[0], c[1], c[2]);
+    const rotatedOffset = new THREE.Vector3();
+
+    const setPose = (x, y, z, heading = 0, lean = 0, scale = 1) => {
+      euler.set(0, lean, -heading, 'ZXY');
+      qRot.setFromEuler(euler);
+      scaleVec.set(scale, scale, scale);
+      rotatedOffset.copy(localOffset).multiplyScalar(scale).applyQuaternion(qRot);
+      posVec.set(x + rotatedOffset.x, y + rotatedOffset.y, z + rotatedOffset.z);
+      tmp.compose(posVec, qRot, scaleVec);
+      attr.array.set(tmp.elements, 0);
+      attr.needsUpdate = true;
+    };
+
+    const setVisible = v => { mesh.visible = Boolean(v); };
+
+    return { mesh, setPose, setVisible, template };
+  }
+
   _addSpec(rawSpec, xyzIn, colorsIn, indIn, sharedBody = null) {
     let spec = rawSpec;
     let xyz = xyzIn;
     let colors = colorsIn;
     let ind = indIn;
+
+    // 1. 过滤室外全部僵直静态路人（仅保留室内“阅读 · *”读者）
+    if (spec.g === 'people' && !spec.name?.startsWith('阅读')) {
+      this.specCount++;
+      return;
+    }
 
     if (!sharedBody) {
       if (spec.g === 'flower' && spec.name?.startsWith('花坛简形 · ')) {
@@ -807,7 +965,6 @@ export class CampusRenderer {
     const paintAttr = new THREE.BufferAttribute(colors, 4, false);
     paintAttr.setUsage(THREE.StaticDrawUsage);
 
-    // 若包含平滑法线涂装(26/27)或复色变体，提前计算顶点法线。
     let needsNormals = Boolean(spec.repaint);
     if (!needsNormals && !normalAttr) {
       for (let i = 3; i < colors.length; i += 4) {
@@ -832,12 +989,65 @@ export class CampusRenderer {
       }
     }
 
+    const material = this._surfaceMaterial(colors, spec.g);
+
+    // 2. 捕获原版高精「双折门小白」校车模板，不渲染静止实例（交由 ShuttleManager 跑 4 辆活态小白）
+    if (spec.g === 'bus') {
+      const tplGeo = new THREE.BufferGeometry();
+      tplGeo.setAttribute('position', positionAttr);
+      tplGeo.setAttribute('paint', paintAttr);
+      if (normalAttr) tplGeo.setAttribute('normal', normalAttr);
+      tplGeo.setIndex(indexAttr);
+      tplGeo.setDrawRange(0, cutsArr[5] ?? ind.length);
+      const tpl = {
+        key: spec.name,
+        name: spec.name,
+        geometry: tplGeo,
+        material,
+        center: spec.c ? [...spec.c] : [0, 0, 0],
+        cuts: cutsArr,
+        radius: spec.r ?? 2.8,
+      };
+      if (spec.name?.includes('双折门小白')) {
+        this.vehicleRegistry.shuttleTemplate = tpl;
+      } else if (spec.name?.includes('主车编号')) {
+        this.vehicleRegistry.shuttleNumberTemplate = tpl;
+      }
+      return;
+    }
+
+    const isBike = isRideableBikeSpec(spec);
+    const isCar = isDriveableCarSpec(spec);
+    let liveTemplate = null;
+    if (isBike || isCar) {
+      const tplGeo = new THREE.BufferGeometry();
+      tplGeo.setAttribute('position', positionAttr);
+      tplGeo.setAttribute('paint', paintAttr);
+      if (normalAttr) tplGeo.setAttribute('normal', normalAttr);
+      tplGeo.setIndex(indexAttr);
+      tplGeo.setDrawRange(0, cutsArr[5] ?? ind.length);
+      liveTemplate = {
+        key: spec.name,
+        name: spec.name,
+        geometry: tplGeo,
+        material,
+        center: spec.c ? [...spec.c] : [0, 0, 0],
+        cuts: cutsArr,
+        radius: spec.r ?? (isCar ? 2.4 : 0.93),
+        isBlueBike: isBike && spec.name.includes('blue'),
+        isAssistBike: isBike && spec.name.startsWith('助力单车'),
+      };
+      if (isBike) this.vehicleRegistry.bikeTemplates.set(spec.name, liveTemplate);
+      if (isCar) this.vehicleRegistry.carTemplates.set(spec.name, liveTemplate);
+    }
+
     const tileSize = tileSizeFor(spec.g);
     const buckets = new Map();
     const identity = [0, 0, 0, 0, 1, 1, 1, 0, 0, 0];
     const c = spec.c ?? [0, 0, 0];
     const transforms = spec.t ?? [];
     const crownIndex = corona && spec.g === 'leaves' ? corona.names.indexOf(spec.name) : -1;
+    const allMatricesForBvh = [];
 
     for (let ti = 0; ti < transforms.length; ti++) {
       const arr = transforms[ti].length ? transforms[ti] : identity;
@@ -854,6 +1064,14 @@ export class CampusRenderer {
       const y = py + c[0] * sx * sn + c[1] * sy * cs;
       const z = pz + c[2] * sz;
 
+      const mat4 = new THREE.Matrix4().set(
+        sx * cs, -sy * sn, 0, x,
+        sx * sn, sy * cs, 0, y,
+        0, 0, sz, z,
+        0, 0, 0, 1,
+      );
+      allMatricesForBvh.push(mat4);
+
       if (crownIndex >= 0) {
         this._cards.anchor.push(px, py, pz);
         this._cards.bounds.push(x, y, z);
@@ -867,19 +1085,21 @@ export class CampusRenderer {
       if (!bucket) buckets.set(key, (bucket = { flag, entries: [] }));
       bucket.entries.push({
         x, y, z,
+        baseX: px, baseY: py, baseZ: pz,
+        heading: -a,
+        scale: (Math.abs(sx) + Math.abs(sy)) * 0.5,
         radius: Math.max(Math.abs(sx), Math.abs(sy), Math.abs(sz)) * (spec.r ?? 1),
-        m: new THREE.Matrix4().set(
-          sx * cs, -sy * sn, 0, x,
-          sx * sn, sy * cs, 0, y,
-          0, 0, sz, z,
-          0, 0, 0, 1,
-        ),
+        m: mat4,
       });
+    }
+
+    // 收集关键结构网格送入 three-mesh-bvh 构建 3D 胶囊体/防穿墙碰撞树
+    if (!sharedBody && allMatricesForBvh.length) {
+      this.bvhCollider.addSpecMesh(spec, xyz, ind, allMatricesForBvh);
     }
 
     if (!buckets.size) return;
     const minNonZeroLod = Math.max(0, cutsArr.findIndex(v => v > 0));
-    const material = this._surfaceMaterial(colors, spec.g);
     const panes = extractWindowIndices(ind, colors, cutsArr);
     const paneMat = panes ? this.materials.pane[spec.g === 'inside' ? 1 : 0] : null;
     const isGuest = spec.g?.startsWith('aud') || spec.g === 'cast';
@@ -903,7 +1123,7 @@ export class CampusRenderer {
       const matrices = new Float32Array(n * 16);
       for (let i = 0; i < n; i++) matrices.set(entries[i].m.elements, i * 16);
       const instanceAttr = new THREE.InstancedBufferAttribute(matrices, 16);
-      instanceAttr.setUsage(THREE.StaticDrawUsage);
+      instanceAttr.setUsage((isBike || isCar) ? THREE.DynamicDrawUsage : THREE.StaticDrawUsage);
 
       const mesh = new THREE.InstancedMesh(geometry, material, n);
       mesh.frustumCulled = false;
@@ -914,6 +1134,53 @@ export class CampusRenderer {
       mesh.count = n;
       mesh.visible = false;
       this.scene.add(mesh);
+
+      // 注册全校可骑原版单车与可开原版汽车句柄
+      if (isBike && liveTemplate) {
+        for (let i = 0; i < n; i++) {
+          const e = entries[i];
+          const idx = this.vehicleRegistry.originalBikeCount++;
+          this.vehicleRegistry.bikes.push({
+            id: `bike-${idx}`,
+            kind: 'bike',
+            name: liveTemplate.isBlueBike ? '7MA 共享单车' : (liveTemplate.isAssistBike ? '校园助力车' : '校园共享单车'),
+            isBlue: liveTemplate.isBlueBike,
+            isAssist: liveTemplate.isAssistBike,
+            templateKey: spec.name,
+            x: e.baseX,
+            y: e.baseY,
+            z: e.baseZ,
+            heading: e.heading,
+            scale: e.scale,
+            mesh,
+            slotIndex: i,
+            homeMatrix: new Float32Array(e.m.elements),
+            occupied: false,
+          });
+        }
+      } else if (isCar && liveTemplate) {
+        for (let i = 0; i < n; i++) {
+          const e = entries[i];
+          const idx = this.vehicleRegistry.originalCarCount++;
+          const label = spec.name.startsWith('城市越野车') ? '校园越野车'
+            : spec.name.startsWith('两厢车') ? '校园两厢车' : '校园轿车';
+          this.vehicleRegistry.cars.push({
+            id: `car-${idx}`,
+            kind: 'car',
+            name: label,
+            templateKey: spec.name,
+            x: e.baseX,
+            y: e.baseY,
+            z: e.baseZ,
+            heading: e.heading,
+            scale: e.scale,
+            mesh,
+            slotIndex: i,
+            homeMatrix: new Float32Array(e.m.elements),
+            occupied: false,
+          });
+        }
+      }
 
       let paneMesh = null;
       let paneGeo = null;
@@ -1038,13 +1305,6 @@ export class CampusRenderer {
     return this.quality;
   }
 
-  setViewportHint(width, height) {
-    if (this.canvas.clientWidth || this.canvas.clientHeight) return;
-    this._dimX = width;
-    this._dimY = height;
-  }
-
-  /** 静态帧重投影绕过：动态帧绝不能复用缓存。 */
   visibleRayFrame(camera, options = {}) {
     const key = cameraCacheKey(camera, this._rtW, this._rtH);
     const same = key === this._cacheKey;
@@ -1078,7 +1338,7 @@ export class CampusRenderer {
     } else if (g === 'inside') {
       if (!indoor && d > (high ? 58 : light ? 20 : 38)) return -1;
       if (indoor && d > 180) return -1;
-      lod = d < 6 ? 5 : d < 16 ? 4 : 3;
+      lod = d < 8 ? 5 : d < 20 ? 4 : 3;
     } else if (g === 'leaves') {
       lod = 5;
     } else if (g === 'roof') {
@@ -1236,6 +1496,7 @@ export class CampusRenderer {
       this.ledUniforms.uPointScale.value = Math.max(0.7, this._rtH / 720);
     }
     if (this.ledGroup) this.ledGroup.visible = this.timeIndex >= 2;
+    this._updateWeather(options.dt ?? 1 / 60, camera);
 
     if (this.visibleRayFrame(camera, options)) {
       this.presentedFrames++;
@@ -1281,16 +1542,13 @@ export class CampusRenderer {
       nodes: this.nodes.length,
       specs: this.specCount,
       hasTreeDeck: Boolean(this.treeDeck),
-      totalTriangles: this.totalTriangles,
+      bvh: this.bvhCollider.getStats(),
+      originalBikes: this.vehicleRegistry.originalBikeCount,
+      originalCars: this.vehicleRegistry.originalCarCount,
+      hasShuttleTemplate: Boolean(this.vehicleRegistry.shuttleTemplate),
       quality: this.quality,
       timeOfDay: this.timeOfDay,
-      activityMask: this.activityMask,
-      lightRig: {
-        directional: Boolean(this.sunLight?.isDirectionalLight),
-        hemisphere: Boolean(this.hemiLight?.isHemisphereLight),
-        hemispherePosition: this.hemiLight ? this.hemiLight.position.toArray() : null,
-        ambient: Boolean(this.ambientLight?.isAmbientLight),
-      },
+      weather: this.weather,
     };
   }
 }

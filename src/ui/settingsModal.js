@@ -1,24 +1,56 @@
-/** 设置面板：时段、活动彩蛋、画质、灵敏度、UI 主题、按键指南与原作者致谢。 */
-import { ACTIVITY_PRESETS, QUALITY_PRESETS, TIME_PRESETS, UI_THEMES } from '../world/constants.js';
+/** 设置面板：时段、天气、校园时钟（小白 08:00–21:30）、4 套主角穿搭、活动、画质、灵敏度与主题。 */
+import {
+  ACTIVITY_PRESETS, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, TIME_PRESETS, UI_THEMES, WEATHER_PRESETS,
+} from '../world/constants.js';
+
+const OUTFIT_SWATCHES = {
+  'changda-blue': 'linear-gradient(145deg,#2d78ff,#123d9e 62%,#f4f8ff)',
+  'autumn-knit': 'linear-gradient(145deg,#e2d1b6,#b86f43 65%,#54463c)',
+  'campus-sport': 'linear-gradient(145deg,#47b79a,#2f7363 65%,#f0f5f4)',
+  graduate: 'linear-gradient(145deg,#252a36,#11141c 65%,#f1c84b)',
+};
+
+function formatMinutes(m) {
+  const total = ((Math.floor(m) % 1440) + 1440) % 1440;
+  const h = String(Math.floor(total / 60)).padStart(2, '0');
+  const min = String(total % 60).padStart(2, '0');
+  const on = total >= SHUTTLE_SCHEDULE.OPEN_MINUTES && total < SHUTTLE_SCHEDULE.CLOSE_MINUTES;
+  return `${h}:${min} · ${on ? '小白运营中' : '已收车'}`;
+}
 
 export class SettingsModal {
   constructor(options = {}) {
     this.callbacks = options.callbacks ?? options;
     this.root = document.getElementById('settings-modal');
     this.timeEl = document.getElementById('settings-time');
+    this.weatherEl = document.getElementById('settings-weather');
+    this.clockSlider = document.getElementById('settings-clock-slider');
+    this.clockReadout = document.getElementById('settings-clock-readout');
+    this.clockSyncBtn = document.getElementById('settings-clock-sync');
+    this.outfitEl = document.getElementById('settings-outfit');
     this.activityEl = document.getElementById('settings-activity');
     this.qualityEl = document.getElementById('settings-quality');
     this.themeEl = document.getElementById('settings-theme');
     this.sensitivityEl = document.getElementById('settings-sensitivity');
     this.sensitivityValue = document.getElementById('settings-sensitivity-value');
     this.isOpen = false;
-    this.state = { time: 'day', activity: 'daily', quality: 'normal', sensitivity: 1, theme: 'light' };
+    this.state = {
+      time: 'day', weather: 'clear', clockMinutes: SHUTTLE_SCHEDULE.DEFAULT_MINUTES,
+      outfit: 'changda-blue', activity: 'daily', quality: 'normal', sensitivity: 1, theme: 'auto',
+    };
     this._renderStatic();
     this._bind();
   }
 
   _renderStatic() {
     this.timeEl.innerHTML = TIME_PRESETS.map(o => `<button type="button" data-time="${o.id}">${o.name}</button>`).join('');
+    this.weatherEl.innerHTML = WEATHER_PRESETS.map(o => `<button type="button" data-weather="${o.id}">${o.name}</button>`).join('');
+    this.outfitEl.innerHTML = OUTFIT_PRESETS.map(o => `
+      <button type="button" class="outfit-option" data-outfit="${o.id}">
+        <span class="outfit-swatch" style="background:${OUTFIT_SWATCHES[o.id]}"></span>
+        <span><strong>${o.name}</strong><small>${o.desc}</small></span>
+      </button>
+    `).join('');
     this.activityEl.innerHTML = ACTIVITY_PRESETS.map(o => `<button type="button" data-activity="${o.id}" title="${o.description}">${o.name}</button>`).join('');
     this.qualityEl.innerHTML = QUALITY_PRESETS.map(o => `<button type="button" data-quality="${o.id}">${o.name}</button>`).join('');
     this.themeEl.innerHTML = UI_THEMES.map(o => `<button type="button" data-theme="${o.id}">${o.name}</button>`).join('');
@@ -30,6 +62,14 @@ export class SettingsModal {
     this.timeEl.addEventListener('click', e => {
       const b = e.target.closest('[data-time]'); if (!b) return;
       this.state.time = b.dataset.time; this._render(); this.callbacks.onTime?.(this.state.time);
+    });
+    this.weatherEl.addEventListener('click', e => {
+      const b = e.target.closest('[data-weather]'); if (!b) return;
+      this.state.weather = b.dataset.weather; this._render(); this.callbacks.onWeather?.(this.state.weather);
+    });
+    this.outfitEl.addEventListener('click', e => {
+      const b = e.target.closest('[data-outfit]'); if (!b) return;
+      this.state.outfit = b.dataset.outfit; this._render(); this.callbacks.onOutfit?.(this.state.outfit);
     });
     this.activityEl.addEventListener('click', e => {
       const b = e.target.closest('[data-activity]'); if (!b) return;
@@ -43,6 +83,15 @@ export class SettingsModal {
       const b = e.target.closest('[data-theme]'); if (!b) return;
       this.state.theme = b.dataset.theme; this._render(); this.callbacks.onTheme?.(this.state.theme);
     });
+    this.clockSlider.addEventListener('input', () => {
+      const mins = Number(this.clockSlider.value);
+      this.state.clockMinutes = mins;
+      this.clockReadout.textContent = formatMinutes(mins);
+      this.callbacks.onClockChange?.(mins);
+    });
+    this.clockSyncBtn.addEventListener('click', () => {
+      this.callbacks.onClockSyncReal?.();
+    });
     this.sensitivityEl.addEventListener('input', () => {
       const v = Number(this.sensitivityEl.value);
       this.state.sensitivity = v;
@@ -53,9 +102,13 @@ export class SettingsModal {
 
   _render() {
     this.timeEl.querySelectorAll('[data-time]').forEach(b => b.classList.toggle('is-active', b.dataset.time === this.state.time));
+    this.weatherEl.querySelectorAll('[data-weather]').forEach(b => b.classList.toggle('is-active', b.dataset.weather === this.state.weather));
+    this.outfitEl.querySelectorAll('[data-outfit]').forEach(b => b.classList.toggle('is-active', b.dataset.outfit === this.state.outfit));
     this.activityEl.querySelectorAll('[data-activity]').forEach(b => b.classList.toggle('is-active', b.dataset.activity === this.state.activity));
     this.qualityEl.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('is-active', b.dataset.quality === this.state.quality));
     this.themeEl.querySelectorAll('[data-theme]').forEach(b => b.classList.toggle('is-active', b.dataset.theme === this.state.theme));
+    this.clockSlider.value = String(Math.floor(this.state.clockMinutes ?? 540));
+    this.clockReadout.textContent = formatMinutes(this.state.clockMinutes ?? 540);
     this.sensitivityEl.value = String(this.state.sensitivity ?? 1);
     this.sensitivityValue.textContent = `${Number(this.state.sensitivity ?? 1).toFixed(2)}×`;
   }

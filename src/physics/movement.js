@@ -1,43 +1,47 @@
 /**
- * 步行 / 奔跑 / 重力跳跃 / 二段跳物理，以及 7MA 单车动量骑行物理。
- * dt 始终钳制到 0.05s，避免切后台回来时穿透墙体。
+ * 步行 / 奔跑 / 重力跳跃 / 二段跳物理 + 校准后 7MA 单车动量物理（18/25 km/h）+ 汽车驾驶物理（<=45 km/h）。
+ * 全部高程采样传入当前高度 currentZ 与 prevZ，彻底杜绝桥下瞬移上彩虹桥。
  */
 
 export const PHYSICS = Object.freeze({
-  WALK_SPEED: 5.2,
-  RUN_SPEED: 8.8,
+  WALK_SPEED: 4.6,
+  RUN_SPEED: 7.4,
   WALK_ACCEL: 27,
   RUN_ACCEL: 36,
   WALK_DECEL: 34,
   AIR_ACCEL: 7.5,
-  JUMP_SPEED: 6.4,
+  JUMP_SPEED: 6.1,
   GRAVITY: -18.5,
-  BIKE_CRUISE_SPEED: 11.5,
-  BIKE_SPRINT_SPEED: 16.0,
-  BIKE_REVERSE_SPEED: 2.7,
-  BIKE_ACCEL: 5.9,
-  BIKE_SPRINT_ACCEL: 8.4,
-  BIKE_BRAKE: 16.5,
-  BIKE_HOP_SPEED: 4.2,
+  // 真实校园单车速度：巡航 18 km/h (5.0 m/s)、冲刺 25 km/h (7.0 m/s)
+  BIKE_CRUISE_SPEED: 5.0,
+  BIKE_SPRINT_SPEED: 7.0,
+  BIKE_REVERSE_SPEED: 1.8,
+  BIKE_ACCEL: 4.2,
+  BIKE_SPRINT_ACCEL: 5.8,
+  BIKE_BRAKE: 12.5,
+  BIKE_HOP_SPEED: 3.9,
   BIKE_GRAVITY: -16.0,
-  BIKE_RADIUS: 0.85,
-  PLAYER_RADIUS: 0.55,
+  BIKE_RADIUS: 0.72,
+  // 校内汽车限速：45 km/h (12.5 m/s)
+  CAR_MAX_SPEED: 12.5,
+  CAR_REVERSE_SPEED: 4.2,
+  CAR_ACCEL: 6.8,
+  CAR_BRAKE: 15.0,
+  CAR_RADIUS: 1.95,
+  PLAYER_RADIUS: 0.44,
 });
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
-
-function clamp01(value) {
+function clamp1(value) {
   return clamp(Number.isFinite(value) ? value : 0, -1, 1);
 }
-
 export function constrainDt(dt) {
   const n = Number(dt);
   if (!Number.isFinite(n) || n <= 0) return 0;
   return Math.min(0.05, n);
 }
-
 export function dampAngle(current, target, lambda, dt) {
   let delta = (target - current + Math.PI) % (Math.PI * 2);
   if (delta < 0) delta += Math.PI * 2;
@@ -83,21 +87,46 @@ export function createBikeState(x = 0, y = 0, z = 0, heading = 0) {
     waterHit: false,
     jumped: false,
     landed: false,
+    speedKmh: 0,
   };
 }
 
-function groundHeight(elevation, x, y) {
-  return typeof elevation === 'function' ? elevation(x, y) : elevation?.sample?.(x, y) ?? 0;
+export function createCarState(x = 0, y = 0, z = 0, heading = 0) {
+  return {
+    x, y, z,
+    speed: 0,
+    heading,
+    steer: 0,
+    braking: false,
+    wallHit: false,
+    boundaryHit: false,
+    waterHit: false,
+    speedKmh: 0,
+  };
 }
 
-function moveAgainstCollision(state, dx, dy, radius, collision) {
+function groundHeight(elevation, x, y, currentZ, prevZ) {
+  if (typeof elevation === 'function') return elevation(x, y, currentZ, { prevZ });
+  return elevation?.sample?.(x, y, currentZ, { prevZ }) ?? 0;
+}
+
+function moveAgainstCollision(state, dx, dy, radius, collision, options = {}) {
   const startX = state.x, startY = state.y;
   if (!collision) {
     state.x += dx;
     state.y += dy;
     return { hit: false, boundaryHit: false, waterHit: false, dx, dy };
   }
-  const result = collision.moveCircle(startX, startY, dx, dy, radius, ['building', 'water']);
+  if (options.indoorPolygon) {
+    const res = collision.constrainInsideBuilding(startX, startY, dx, dy, radius, options.indoorPolygon, 0.55);
+    state.x = res.x;
+    state.y = res.y;
+    state.collisionHit = res.hit;
+    state.boundaryHit = false;
+    state.waterHit = false;
+    return { ...res, boundaryHit: false, waterHit: false };
+  }
+  const result = collision.moveCircle(startX, startY, dx, dy, radius, ['building', 'water'], state.z ?? 0, options);
   state.x = result.x;
   state.y = result.y;
   state.collisionHit = result.hit;
@@ -106,16 +135,16 @@ function moveAgainstCollision(state, dx, dy, radius, collision) {
   return result;
 }
 
-/** 地面主角步进。输入：forward / strafe ∈ [-1,1], run, yaw, jumpPressed。 */
-export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, elevation = null) {
+/** 地面/室内主角步进。 */
+export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, elevation = null, options = {}) {
   const dt = constrainDt(dtRaw);
   state.jumped = false;
   state.doubleJumped = false;
   state.landed = false;
   if (!dt) return state;
 
-  let forward = clamp01(input.forward ?? 0);
-  let strafe = clamp01(input.strafe ?? 0);
+  let forward = clamp1(input.forward ?? 0);
+  let strafe = clamp1(input.strafe ?? 0);
   const inputMag = Math.hypot(forward, strafe);
   if (inputMag > 1) {
     forward /= inputMag;
@@ -124,7 +153,6 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
   const running = Boolean(input.run);
   const yaw = Number.isFinite(input.yaw) ? input.yaw : state.heading;
   const sy = Math.sin(yaw), cy = Math.cos(yaw);
-  // yaw=0 朝 +Y（北），右侧为 (cos yaw, -sin yaw)。
   const dirX = sy * forward + cy * strafe;
   const dirY = cy * forward - sy * strafe;
   const moving = Math.hypot(dirX, dirY) > 0.01;
@@ -132,9 +160,9 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
   const targetVx = dirX * maxSpeed;
   const targetVy = dirY * maxSpeed;
 
-  let accel;
-  if (state.onGround) accel = moving ? (running ? PHYSICS.RUN_ACCEL : PHYSICS.WALK_ACCEL) : PHYSICS.WALK_DECEL;
-  else accel = moving ? PHYSICS.AIR_ACCEL : 2.4;
+  const accel = state.onGround
+    ? (moving ? (running ? PHYSICS.RUN_ACCEL : PHYSICS.WALK_ACCEL) : PHYSICS.WALK_DECEL)
+    : (moving ? PHYSICS.AIR_ACCEL : 2.4);
   const maxDelta = accel * dt;
   const dvx = targetVx - state.vx;
   const dvy = targetVy - state.vy;
@@ -163,15 +191,17 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
     }
   }
 
-  const beforeX = state.x, beforeY = state.y;
-  const result = moveAgainstCollision(state, state.vx * dt, state.vy * dt, PHYSICS.PLAYER_RADIUS, collision);
+  const beforeX = state.x, beforeY = state.y, prevZ = state.z;
+  const result = moveAgainstCollision(state, state.vx * dt, state.vy * dt, PHYSICS.PLAYER_RADIUS, collision, options);
   if (result.hit) {
-    // 用实际切向位移同步速度，撞墙时自然沿墙滑行且不会累积穿透。
     state.vx = (state.x - beforeX) / dt;
     state.vy = (state.y - beforeY) / dt;
   }
 
-  const groundZ = groundHeight(elevation, state.x, state.y);
+  const groundZ = Number.isFinite(options.floorZ)
+    ? options.floorZ
+    : groundHeight(elevation, state.x, state.y, state.z, prevZ);
+
   if (state.onGround) {
     state.z = groundZ;
     state.vz = 0;
@@ -193,7 +223,7 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
   return state;
 }
 
-/** 7MA 动量骑行步进。输入：forward / steer ∈ [-1,1], run, jumpPressed。 */
+/** 7MA / 校园共享单车步进：巡航 18 km/h、冲刺 25 km/h。 */
 export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, elevation = null) {
   const dt = constrainDt(dtRaw);
   state.jumped = false;
@@ -201,8 +231,8 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
   state.wallHit = false;
   if (!dt) return state;
 
-  const forward = clamp01(input.forward ?? 0);
-  const steerInput = clamp01(input.steer ?? 0);
+  const forward = clamp1(input.forward ?? 0);
+  const steerInput = clamp1(input.steer ?? 0);
   const wantsSprint = Boolean(input.run);
   state.steer += (steerInput - state.steer) * (1 - Math.exp(-12 * dt));
   if (Math.abs(state.steer) < 0.002) state.steer = 0;
@@ -212,45 +242,36 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
   state.braking = forward < -0.05 && state.speed > 0.25;
 
   if (forward > 0.05) {
-    if (state.speed < 0) {
-      state.speed = Math.min(0, state.speed + PHYSICS.BIKE_BRAKE * dt);
-    } else {
+    if (state.speed < 0) state.speed = Math.min(0, state.speed + PHYSICS.BIKE_BRAKE * dt);
+    else {
       const accel = canSprint ? PHYSICS.BIKE_SPRINT_ACCEL : PHYSICS.BIKE_ACCEL;
       state.speed = Math.min(cap, state.speed + accel * dt);
     }
   } else if (forward < -0.05) {
-    if (state.speed > 0.25) {
-      state.speed = Math.max(0, state.speed - PHYSICS.BIKE_BRAKE * dt);
-    } else {
-      state.speed = Math.max(-PHYSICS.BIKE_REVERSE_SPEED, state.speed - 3.4 * dt);
-    }
+    if (state.speed > 0.25) state.speed = Math.max(0, state.speed - PHYSICS.BIKE_BRAKE * dt);
+    else state.speed = Math.max(-PHYSICS.BIKE_REVERSE_SPEED, state.speed - 2.8 * dt);
   } else {
-    // 松手自然滑行：滚阻 + 风阻，低速时轻柔停住。
-    const drag = (1.15 + 0.024 * state.speed * state.speed) * dt;
+    const drag = (1.1 + 0.045 * state.speed * state.speed) * dt;
     if (Math.abs(state.speed) <= drag) state.speed = 0;
     else state.speed -= Math.sign(state.speed) * drag;
   }
 
   if (!canSprint && state.speed > PHYSICS.BIKE_CRUISE_SPEED) {
-    state.speed = Math.max(PHYSICS.BIKE_CRUISE_SPEED, state.speed - 2.5 * dt);
+    state.speed = Math.max(PHYSICS.BIKE_CRUISE_SPEED, state.speed - 2.2 * dt);
   }
 
-  if (canSprint && Math.abs(state.speed) > 1.5) {
-    state.sprintEnergy = Math.max(0, state.sprintEnergy - 0.092 * dt);
-  } else {
-    state.sprintEnergy = Math.min(1, state.sprintEnergy + 0.115 * dt);
-  }
-  state.boosting = canSprint && state.speed > PHYSICS.BIKE_CRUISE_SPEED + 0.2;
+  if (canSprint && Math.abs(state.speed) > 1.2) state.sprintEnergy = Math.max(0, state.sprintEnergy - 0.1 * dt);
+  else state.sprintEnergy = Math.min(1, state.sprintEnergy + 0.13 * dt);
+  state.boosting = canSprint && state.speed > PHYSICS.BIKE_CRUISE_SPEED + 0.15;
 
   const absSpeed = Math.abs(state.speed);
   if (absSpeed > 0.12 && Math.abs(state.steer) > 0.001) {
     const speedRatio = clamp(absSpeed / PHYSICS.BIKE_SPRINT_SPEED, 0, 1);
-    const turnRate = (1.82 - 0.68 * speedRatio) * clamp(absSpeed / 2.2, 0.15, 1);
-    // yaw 增大为右转（+X），A/左转 steer<0 则减小。
+    const turnRate = (1.95 - 0.62 * speedRatio) * clamp(absSpeed / 1.8, 0.2, 1);
     state.heading += state.steer * turnRate * dt * Math.sign(state.speed);
   }
 
-  const targetLean = state.steer * clamp(absSpeed / PHYSICS.BIKE_SPRINT_SPEED, 0, 1) * 0.44;
+  const targetLean = state.steer * clamp(absSpeed / PHYSICS.BIKE_SPRINT_SPEED, 0, 1) * 0.34;
   state.lean += (targetLean - state.lean) * (1 - Math.exp(-8.5 * dt));
 
   if (input.jumpPressed && state.onGround) {
@@ -260,24 +281,22 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
     state.jumped = true;
   }
 
+  const prevZ = state.z;
   const dirX = Math.sin(state.heading);
   const dirY = Math.cos(state.heading);
-  const proposedX = dirX * state.speed * dt;
-  const proposedY = dirY * state.speed * dt;
-  const result = moveAgainstCollision(state, proposedX, proposedY, PHYSICS.BIKE_RADIUS, collision);
+  const result = moveAgainstCollision(state, dirX * state.speed * dt, dirY * state.speed * dt, PHYSICS.BIKE_RADIUS, collision, { height: 1.55 });
   if (result.hit) {
     state.wallHit = true;
     const progress = result.dx * dirX + result.dy * dirY;
     const intended = state.speed * dt;
-    if (Math.abs(intended) < 1e-8 || Math.sign(progress) !== Math.sign(intended) || Math.abs(progress) < 0.012) {
+    if (Math.abs(intended) < 1e-8 || Math.sign(progress) !== Math.sign(intended) || Math.abs(progress) < 0.008) {
       state.speed = 0;
     } else {
-      const retained = Math.max(0, Math.min(1, Math.abs(progress) / Math.abs(intended)));
-      state.speed *= retained;
+      state.speed *= Math.max(0, Math.min(1, Math.abs(progress) / Math.abs(intended)));
     }
   }
 
-  const groundZ = groundHeight(elevation, state.x, state.y);
+  const groundZ = groundHeight(elevation, state.x, state.y, state.z, prevZ);
   if (state.onGround) {
     state.z = groundZ;
     state.vz = 0;
@@ -293,9 +312,61 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
     }
   }
 
-  const cadence = state.speed === 0 ? 0 : state.speed / 0.42;
-  state.crankAngle += cadence * dt;
+  state.crankAngle += (state.speed === 0 ? 0 : state.speed / 0.42) * dt;
   state.wheelAngle += (state.speed / 0.34) * dt;
+  state.speedKmh = Math.abs(state.speed) * 3.6;
+  return state;
+}
+
+/** 校园汽车物理：阿克曼转向、校内限速 45 km/h、车宽防穿墙。 */
+export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, elevation = null) {
+  const dt = constrainDt(dtRaw);
+  state.wallHit = false;
+  if (!dt) return state;
+
+  const forward = clamp1(input.forward ?? 0);
+  const steerInput = clamp1(input.steer ?? 0);
+  state.steer += (steerInput - state.steer) * (1 - Math.exp(-8.5 * dt));
+  if (Math.abs(state.steer) < 0.002) state.steer = 0;
+
+  state.braking = forward < -0.05 && state.speed > 0.3;
+  if (forward > 0.05) {
+    if (state.speed < 0) state.speed = Math.min(0, state.speed + PHYSICS.CAR_BRAKE * dt);
+    else state.speed = Math.min(PHYSICS.CAR_MAX_SPEED, state.speed + PHYSICS.CAR_ACCEL * dt);
+  } else if (forward < -0.05) {
+    if (state.speed > 0.3) state.speed = Math.max(0, state.speed - PHYSICS.CAR_BRAKE * dt);
+    else state.speed = Math.max(-PHYSICS.CAR_REVERSE_SPEED, state.speed - 4.2 * dt);
+  } else {
+    const drag = (1.6 + 0.03 * state.speed * state.speed) * dt;
+    if (Math.abs(state.speed) <= drag) state.speed = 0;
+    else state.speed -= Math.sign(state.speed) * drag;
+  }
+
+  const absSpeed = Math.abs(state.speed);
+  if (absSpeed > 0.15 && Math.abs(state.steer) > 0.001) {
+    const turnScale = clamp(absSpeed / 3.2, 0.2, 1) * (1.28 - 0.34 * clamp(absSpeed / PHYSICS.CAR_MAX_SPEED, 0, 1));
+    state.heading += state.steer * turnScale * dt * Math.sign(state.speed);
+  }
+
+  const prevZ = state.z;
+  const dirX = Math.sin(state.heading);
+  const dirY = Math.cos(state.heading);
+  const result = moveAgainstCollision(state, dirX * state.speed * dt, dirY * state.speed * dt, PHYSICS.CAR_RADIUS, collision, {
+    height: 1.6,
+    useBvh: true,
+  });
+  if (result.hit) {
+    state.wallHit = true;
+    const progress = result.dx * dirX + result.dy * dirY;
+    const intended = state.speed * dt;
+    if (Math.abs(intended) < 1e-8 || Math.sign(progress) !== Math.sign(intended) || Math.abs(progress) < 0.01) {
+      state.speed = 0;
+    } else {
+      state.speed *= Math.max(0, Math.min(1, Math.abs(progress) / Math.abs(intended)));
+    }
+  }
+
+  state.z = groundHeight(elevation, state.x, state.y, state.z, prevZ);
   state.speedKmh = Math.abs(state.speed) * 3.6;
   return state;
 }
