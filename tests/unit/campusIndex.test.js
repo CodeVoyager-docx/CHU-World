@@ -29,23 +29,25 @@ describe('校园索引、搜索与室内视点', () => {
     expect(index.zoneFor(SPAWN_POINT.x, SPAWN_POINT.y)).toContain('逸夫图书馆');
   });
 
-  it('教学楼可切换楼层/房间，食堂可切换室内档口', () => {
-    const wmaAccess = index.getIndoorAccess('WMA');
-    expect(wmaAccess.kind).toBe('rooms');
-    expect(wmaAccess.levels).toContain(1);
-    const room = index.getIndoorView('WMA', { level: 1, room: 2 });
-    expect(room.eye.every(Number.isFinite)).toBe(true);
-    expect(room.room).toBe(2);
-    expect(room.label.length).toBeGreaterThan(1);
+  it('仅开放逸夫图书馆与四大食堂（5 栋）可进入室内', () => {
+    for (const id of ['LIB', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4']) {
+      expect(index.getIndoorAccess(id)).not.toBeNull();
+    }
+    expect(index.indoorAccess.size).toBe(5);
+    for (const blocked of ['WMA', 'WX2', 'D21A', 'D21B', 'B1202005649']) {
+      expect(index.getIndoorAccess(blocked)).toBeNull();
+    }
+    const dormHits = index.search('21 号公寓').filter(i => i.type === 'site');
+    expect(dormHits.length).toBeGreaterThan(0);
+    for (const item of dormHits) {
+      expect(item.indoor).toBe(false);
+      expect(item.subtitle).not.toContain('可进入室内');
+    }
 
     const food = index.getIndoorView('FOOD3', { stopIndex: 1 });
     expect(food).not.toBeNull();
     expect(food.buildingName).toContain('采芹苑');
     expect(food.eye.every(Number.isFinite)).toBe(true);
-
-    const shop = index.getIndoorView('B1202005649', { stopIndex: 2 });
-    expect(shop).not.toBeNull();
-    expect(shop.eye.every(Number.isFinite)).toBe(true);
   });
 
   it('地图分类筛选覆盖全部建筑，7MA 停放点单独提供', () => {

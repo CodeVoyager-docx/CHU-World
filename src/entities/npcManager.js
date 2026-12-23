@@ -119,6 +119,9 @@ export class NpcManager {
     this.rng = mulberry32(20261223);
     this._projVec = new THREE.Vector3();
     this._activeBubbles = [];
+    this.frameTick = 0;
+    this.visibleCount = 0;
+    this._outdoorVisible = true;
     this._spawnAll();
   }
 
@@ -255,7 +258,7 @@ export class NpcManager {
         best = npc;
       }
     }
-    return best ? { npc, distance: bestDist } : null;
+    return best ? { npc: best, distance: bestDist } : null;
   }
 
   /** 按 F 与 NPC 搭话：切换一句台词并触发挥手。 */
@@ -270,12 +273,52 @@ export class NpcManager {
 
   update(dt, playerPos, camera, viewportW = 1280, viewportH = 720, enabled = true) {
     this._activeBubbles.length = 0;
+    this.frameTick++;
     const candidates = [];
+    let visCount = 0;
 
-    for (const npc of this.npcs) {
+    for (let i = 0; i < this.npcs.length; i++) {
+      const npc = this.npcs[i];
       const dx = playerPos ? playerPos.x - npc.x : 999;
       const dy = playerPos ? playerPos.y - npc.y : 999;
       const distPlayer = Math.hypot(dx, dy);
+
+      // 90m 外彻底剔除渲染，仅每 4 帧低频推进路点（大幅压降 MacBook Air Draw Calls）
+      const inRange = distPlayer < 90;
+      npc.character.root.visible = this._outdoorVisible && inRange;
+      if (!inRange) {
+        if (npc.behavior === 'walk' && npc.route?.length >= 2 && (this.frameTick % 4) === (i % 4)) {
+          const stepDt = dt * 4;
+          if (npc.pauseTimer > 0) npc.pauseTimer = Math.max(0, npc.pauseTimer - stepDt);
+          else {
+            const target = npc.route[npc.routeIndex];
+            const tx = target[0] - npc.x;
+            const ty = target[1] - npc.y;
+            const dist = Math.hypot(tx, ty);
+            if (dist < 1.2) {
+              let nextIdx = npc.routeIndex + npc.routeDir;
+              if (nextIdx >= npc.route.length || nextIdx < 0) {
+                npc.routeDir *= -1;
+                nextIdx = Math.max(0, Math.min(npc.route.length - 1, npc.routeIndex + npc.routeDir));
+              }
+              npc.routeIndex = nextIdx;
+            } else {
+              const step = Math.min(dist, npc.speed * stepDt);
+              const nx = npc.x + (tx / dist) * step;
+              const ny = npc.y + (ty / dist) * step;
+              if (!this.collision || !this.collision.containsBuilding(nx, ny)) {
+                npc.x = nx;
+                npc.y = ny;
+                npc.heading = Math.atan2(tx, ty);
+              }
+            }
+          }
+        }
+        npc.nearPlayer = false;
+        continue;
+      }
+
+      if (this._outdoorVisible) visCount++;
       const near = enabled && distPlayer < 5.6;
       npc.nearPlayer = near;
 
@@ -323,7 +366,7 @@ export class NpcManager {
       npc.character.root.position.set(npc.x, npc.y, npc.z);
       npc.character.root.rotation.z = -npc.heading;
 
-      // 靠近时平滑转头注视玩家（GTA6 活态感）
+      // 靠近时平滑转头注视玩家
       if (near) {
         const angleToPlayer = Math.atan2(dx, dy);
         const rel = normalizeAngle(angleToPlayer - npc.heading);
@@ -332,17 +375,21 @@ export class NpcManager {
         npc.character.setLookYaw(0);
       }
 
-      npc.character.animate(dt, {
-        speed: speedNow,
-        moving: speedNow > 0.15,
-        running: false,
-        onGround: true,
-      });
+      // 42m~90m 中距动画每 3 帧更新一次
+      if (distPlayer <= 42 || (this.frameTick % 3) === (i % 3)) {
+        npc.character.animate(distPlayer <= 42 ? dt : dt * 3, {
+          speed: speedNow,
+          moving: speedNow > 0.15,
+          running: false,
+          onGround: true,
+        });
+      }
 
       if (near && camera && distPlayer < 5.5) {
         candidates.push({ npc, dist: distPlayer });
       }
     }
+    this.visibleCount = visCount;
 
     // 投影最多 2 个最近 NPC 的对话气泡到屏幕空间
     if (candidates.length && camera) {
@@ -362,6 +409,16 @@ export class NpcManager {
           dist,
         });
       }
+      // 双气泡防重叠错层避让：确保相邻聊天的两名 NPC 气泡互不遮挡截断
+      if (this._activeBubbles.length === 2) {
+        const b0 = this._activeBubbles[0];
+        const b1 = this._activeBubbles[1];
+        if (Math.abs(b1.x - b0.x) < 236 && Math.abs(b1.y - b0.y) < 58) {
+          const dir = b1.x >= b0.x ? 1 : -1;
+          b1.x = Math.max(124, Math.min(viewportW - 124, b1.x + dir * 28));
+          b1.y = Math.max(58, Math.min(b1.y, b0.y - 58));
+        }
+      }
     }
     return this._activeBubbles;
   }
@@ -371,9 +428,11 @@ export class NpcManager {
   }
 
   setVisible(visible) {
+    this._outdoorVisible = Boolean(visible);
     for (const npc of this.npcs) {
-      npc.character.root.visible = Boolean(visible);
+      npc.character.root.visible = this._outdoorVisible;
     }
+    if (!this._outdoorVisible) this.visibleCount = 0;
   }
 
   dispose() {

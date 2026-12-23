@@ -45,19 +45,25 @@ const CROWN_ROWS = {
 const GROUP_RANGES = {
   track: 186,
   bus: 650,
-  flower: 103,
-  weather: 81,
-  roof: 575,
-  yard: 146,
+  flower: 48,
+  weather: 26,
+  roof: 520,
+  yard: 70,
   car: 555,
-  bike: 165,
+  bike: 95,
   people: 140,
-  prop: 199,
+  prop: 115,
   sign: 126,
 };
 
+// 仅结构分组在 cuts[lod] 为 0 时向上兜底；细节分组严格尊重原版 cuts[lod] === 0 自动隐去
+const STRUCTURAL_GROUPS = new Set([
+  'wall', 'hero', 'floor', 'land', 'park', 'sport', 'outside', 'horizon', 'city',
+  'roof', 'terrace', 'court', 'basement', 'viaduct', 'emu',
+]);
+
 function tileSizeFor(group) {
-  if (group === 'leaves') return 48;
+  if (group === 'leaves') return 28;
   if (group === 'inside') return 72;
   if (['people', 'bike', 'car', 'weather', 'prop', 'sign', 'flower', 'aud0', 'aud1', 'aud2', 'seats'].includes(group)) return 96;
   return 260;
@@ -207,14 +213,20 @@ export class CampusRenderer {
     this._rtW = 0;
     this._rtH = 0;
     this._samples = 0;
+    this._adaptiveScale = 1.0;
+    this._ewmaFrameMs = 16.7;
+    this._slowTime = 0;
+    this._fastTime = 0;
+    this._adaptiveDropTrees = false;
+    this._lastPresentAt = 0;
     this._frustum = new THREE.Frustum();
     this._vpMatrix = new THREE.Matrix4();
     this._testSphere = new THREE.Sphere();
     this._zeroMatrix = new Float32Array(16);
-    this.lastStats = { drawCalls: 0, triangles: 0, visibleNodes: 0, reused: false };
+    this.lastStats = { drawCalls: 0, triangles: 0, visibleNodes: 0, reused: false, directForward: true };
 
     const gl = canvas.getContext('webgl2', {
-      alpha: false, antialias: false, depth: true, stencil: false,
+      alpha: false, antialias: true, depth: true, stencil: false,
       powerPreference: 'high-performance', preserveDrawingBuffer: false,
     });
     if (!gl) throw new Error('未能创建 WebGL 2 绘图环境，请使用支持 WebGL 2 的现代浏览器。');
@@ -224,7 +236,7 @@ export class CampusRenderer {
     const driver = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '') : '';
     this.isSoftware = /SwiftShader|llvmpipe|Software|Basic Render/i.test(driver);
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, context: gl, alpha: false, antialias: false, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({ canvas, context: gl, alpha: false, antialias: true, powerPreference: 'high-performance' });
     this.renderer.autoClear = false;
     this.renderer.info.autoReset = false;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -715,21 +727,21 @@ export class CampusRenderer {
 
   _applyQualityState() {
     const idx = QUALITY_INDEX[this.quality] ?? 1;
+    const crownDist = this.quality === 'low' ? 0 : this.quality === 'high' ? 22 : (this._adaptiveDropTrees ? 0 : 9);
     if (this.uniforms) {
       this.uniforms.performance.value = idx;
-      this.uniforms.nearTrees.value = this.quality === 'low' ? 0 : this.quality === 'high' ? 41 : 26;
+      this.uniforms.nearTrees.value = crownDist;
     }
     if (this.postUniforms) {
-      this.postUniforms.quality.value = this.quality === 'low' ? 0 : idx;
+      this.postUniforms.quality.value = this.quality === 'high' ? idx : 0;
       this.postUniforms.edgeBoost.value = 0;
     }
-    const nextSamples = this.quality === 'low' ? 0 : this.quality === 'high'
-      ? (this.supportedSamples[0] ?? 0)
-      : (this.supportedSamples[this.supportedSamples.length - 1] ?? 0);
+    const nextSamples = this.quality === 'high' ? (this.supportedSamples[0] ?? 0) : 0;
     this._pendingSamples = nextSamples;
-    if (this.uniforms) this.uniforms.haveSamples.value = nextSamples > 0 ? 1 : 0;
-    if (this.materials?.leaves) this.materials.leaves.alphaToCoverage = nextSamples > 0;
-    if (this.treeDeck?.material) this.treeDeck.material.alphaToCoverage = nextSamples > 0;
+    const useAlphaCov = this.quality !== 'low';
+    if (this.uniforms) this.uniforms.haveSamples.value = useAlphaCov ? 1 : 0;
+    if (this.materials?.leaves) this.materials.leaves.alphaToCoverage = useAlphaCov;
+    if (this.treeDeck?.material) this.treeDeck.material.alphaToCoverage = useAlphaCov;
     this._forceDynamic = true;
   }
 
@@ -1224,12 +1236,15 @@ export class CampusRenderer {
     const cssW = Math.max(2, Math.floor(this.canvas.clientWidth || window.innerWidth || 1280));
     const cssH = Math.max(2, Math.floor(this.canvas.clientHeight || window.innerHeight || 720));
     const dpr = window.devicePixelRatio || 1;
-    const maxScale = this.quality === 'low' ? 0.72 : this.quality === 'high' ? 1.3 : 1.0;
-    const maxPixels = this.quality === 'low' ? 680_000 : this.quality === 'high' ? 3_200_000 : 1_850_000;
+    const baseScale = this.quality === 'low' ? 0.72 : this.quality === 'high' ? 1.25 : 1.0;
+    const maxScale = baseScale * this._adaptiveScale;
+    const basePixels = this.quality === 'low' ? 640_000 : this.quality === 'high' ? 2_600_000 : 1_350_000;
+    const maxPixels = Math.round(basePixels * this._adaptiveScale * this._adaptiveScale);
     const ratio = Math.max(0.4, Math.min(dpr, maxScale, Math.sqrt(maxPixels / (cssW * cssH))));
     const rw = Math.max(2, Math.round(cssW * ratio));
     const rh = Math.max(2, Math.round(cssH * ratio));
-    const samples = this._pendingSamples ?? 0;
+    const usePost = this.quality === 'high';
+    const samples = usePost ? (this._pendingSamples ?? 0) : 0;
     const changed = rw !== this._rtW || rh !== this._rtH || samples !== this._samples || cssW !== this._dimX || cssH !== this._dimY;
     if (!changed) return false;
 
@@ -1238,11 +1253,13 @@ export class CampusRenderer {
     this._rtW = rw;
     this._rtH = rh;
     this._samples = samples;
-    if (this.sceneTarget.samples !== samples) {
-      this.sceneTarget.samples = samples;
-      this.sceneTarget.dispose();
+    if (usePost) {
+      if (this.sceneTarget.samples !== samples) {
+        this.sceneTarget.samples = samples;
+        this.sceneTarget.dispose();
+      }
+      this.sceneTarget.setSize(rw, rh);
     }
-    this.sceneTarget.setSize(rw, rh);
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(cssW, cssH, false);
     this.postUniforms.px.value.set(1 / rw, 1 / rh);
@@ -1319,16 +1336,30 @@ export class CampusRenderer {
     const d = dist / scale;
     let lod = 5;
     if (g === 'wall' || g === 'floor' || g === 'hero') {
+      if (g === 'wall' && !high && eye.z < 50 && d > 540) return -1;
       const effective = Math.max(dist, centerDist * 0.378) / scale;
-      lod = effective < 16 ? 5 : effective < 62 ? 4 : effective < 152 ? 3 : effective < 386 ? 2 : effective < 951 ? 1 : 0;
-      if (g === 'hero' && d < 360) lod = Math.min(5, lod + 1);
-      if (g === 'floor' && !indoor && d > 36) lod = Math.min(lod, d < 90 ? 2 : 0);
+      if (high) {
+        lod = effective < 16 ? 5 : effective < 62 ? 4 : effective < 152 ? 3 : effective < 386 ? 2 : effective < 951 ? 1 : 0;
+      } else {
+        lod = effective < 12 ? 5 : effective < 48 ? 4 : effective < 124 ? 3 : effective < 320 ? 2 : effective < 820 ? 1 : 0;
+      }
+      if (g === 'hero' && d < 320) lod = Math.min(5, lod + 1);
+      if (g === 'floor' && !indoor) {
+        if (!high && d > 110) return -1;
+        if (d > 32) lod = Math.min(lod, d < 80 ? 2 : 0);
+      }
       if (light && d > 114) lod = Math.max(0, lod - 1);
     } else if (g === 'land') {
-      lod = eye.z > 450 ? 1 : light ? 2 : 3;
+      lod = eye.z > 450 ? 1 : light ? 1 : high ? 3 : 2;
     } else if (g === 'park' || g === 'sport') {
-      lod = d < 23 && eye.z < 59 ? 5 : d < 85 && eye.z < 130 ? 4 : d < 160 ? 3 : d < 510 ? 2 : 1;
-      if (light && d > 36) lod = Math.max(1, lod - 1);
+      const eff = Math.max(dist, centerDist * 0.35) / scale;
+      lod = eff < 23 && eye.z < 59 ? 5 : eff < 85 && eye.z < 130 ? 4 : eff < 160 ? 3 : eff < 510 ? 2 : 1;
+      if (!high && eff > 180) lod = Math.min(lod, 1);
+      if (g === 'sport' && !high && centerDist > 260) lod = Math.min(lod, 1);
+      if (light && eff > 36) lod = Math.max(1, lod - 1);
+    } else if (g === 'weather') {
+      if (light || d > (high ? 45 : 22)) return -1;
+      lod = d < 8 ? 5 : 4;
     } else if (g === 'horizon' || g === 'outside') {
       if (light && eye.z < 276 && node.spec.name?.includes('雾中')) return -1;
       lod = eye.z < 55 && d < 93 && high ? 1 : 0;
@@ -1336,14 +1367,21 @@ export class CampusRenderer {
       if (d > (light ? 925 : 2110)) return -1;
       lod = d < 520 ? 1 : 0;
     } else if (g === 'inside') {
-      if (!indoor && d > (high ? 58 : light ? 20 : 38)) return -1;
-      if (indoor && d > 180) return -1;
-      lod = d < 8 ? 5 : d < 20 ? 4 : 3;
+      if (!indoor) {
+        if (!high || d > 12) return -1;
+        return 1;
+      }
+      if (d > 160) return -1;
+      lod = d < 10 ? 5 : d < 24 ? 4 : 3;
     } else if (g === 'leaves') {
-      lod = 5;
+      lod = high ? (d < 10 ? 5 : 4) : (d < 6 ? 4 : 3);
+    } else if (g === 'yard' || g === 'flower') {
+      const max = high ? 105 : light ? 40 : 68;
+      if (d > max) return -1;
+      lod = d < 9 ? (high ? 4 : 3) : d < 24 ? 2 : d < 46 ? 1 : 0;
     } else if (g === 'roof') {
-      if (d > 575) return -1;
-      lod = d > 390 ? 0 : d > 228 ? 1 : d > 134 ? 2 : d > 65 ? 3 : d > 29 ? 4 : 5;
+      if (d > 520) return -1;
+      lod = d > 360 ? 0 : d > 210 ? 1 : d > 120 ? 2 : d > 58 ? 3 : d > 24 ? 4 : 5;
     } else if (g === 'terrace' || g === 'court') {
       lod = d < 42 ? 5 : d < 92 ? 4 : d < 185 ? 3 : d < 445 ? 2 : d < 840 ? 1 : 0;
     } else if (g === 'basement') {
@@ -1374,7 +1412,7 @@ export class CampusRenderer {
     const light = this.quality === 'low';
     const scale = high ? 1.45 : light ? 0.72 : 1.0;
     const indoor = Boolean(options.indoor);
-    const crownLimit = light ? 0 : high ? 41 : 26;
+    const crownLimit = light ? 0 : high ? 22 : (this._adaptiveDropTrees ? 0 : 9);
     this.uniforms.nearTrees.value = crownLimit;
 
     this._vpMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -1412,7 +1450,7 @@ export class CampusRenderer {
       const dz = eye.z - node.cz;
       const centerDist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       const dist = Math.max(0.01, centerDist - node.radius);
-      if (g === 'leaves' && dist > crownLimit + 6) {
+      if (g === 'leaves' && dist > crownLimit + 2) {
         node.mesh.visible = false;
         continue;
       }
@@ -1431,7 +1469,7 @@ export class CampusRenderer {
         if (node.paneMesh) node.paneMesh.visible = false;
         continue;
       }
-      const useLod = Math.max(lod, node.minNonZeroLod);
+      const useLod = STRUCTURAL_GROUPS.has(g) ? Math.max(lod, node.minNonZeroLod) : lod;
       const cut = node.cuts[useLod] ?? 0;
       if (!cut) {
         node.mesh.visible = false;
@@ -1445,7 +1483,7 @@ export class CampusRenderer {
 
       if (node.paneMesh && node.paneCuts) {
         const paneCut = node.paneCuts[useLod] ?? 0;
-        const showPane = paneCut > 0 && (indoor || dist < 135);
+        const showPane = paneCut > 0 && (indoor || dist < (high ? 135 : 85));
         node.paneMesh.visible = showPane;
         if (showPane) {
           node.paneGeo.setDrawRange(0, paneCut);
@@ -1498,23 +1536,61 @@ export class CampusRenderer {
     if (this.ledGroup) this.ledGroup.visible = this.timeIndex >= 2;
     this._updateWeather(options.dt ?? 1 / 60, camera);
 
-    if (this.visibleRayFrame(camera, options)) {
+    const usePost = this.quality === 'high';
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this._lastPresentAt > 0) {
+      const frameDelta = Math.min(200, Math.max(1, nowMs - this._lastPresentAt));
+      this._ewmaFrameMs = this._ewmaFrameMs * 0.92 + frameDelta * 0.08;
+      if (this.quality === 'normal') {
+        const dtSec = frameDelta * 0.001;
+        if (this._ewmaFrameMs > 28) {
+          this._slowTime += dtSec;
+          this._fastTime = 0;
+          if (this._slowTime > 1.5) {
+            this._adaptiveScale = Math.max(0.78, this._adaptiveScale - dtSec * 0.08);
+            this._adaptiveDropTrees = true;
+          }
+        } else if (this._ewmaFrameMs < 17) {
+          this._fastTime += dtSec;
+          this._slowTime = 0;
+          if (this._fastTime > 3.0 && this._adaptiveScale < 1.0) {
+            this._adaptiveScale = Math.min(1.0, this._adaptiveScale + dtSec * 0.05);
+            if (this._adaptiveScale >= 0.96) this._adaptiveDropTrees = false;
+          }
+        }
+      }
+    }
+    this._lastPresentAt = nowMs;
+
+    if (usePost && this.visibleRayFrame(camera, options)) {
       this.presentedFrames++;
       this.lastStats.reused = true;
       this.lastStats.drawCalls = 1;
+      this.lastStats.directForward = false;
       this._resolveToScreen();
       return this.lastStats;
     }
 
     this._updateCulling(camera, options);
     this.renderer.info.reset();
-    this.renderer.setRenderTarget(this.sceneTarget);
-    this.renderer.setClearColor(0x8fb3cf, 1);
-    this.renderer.clear(true, true, true);
-    this.renderer.render(this.scene, camera);
-    const calls = this.renderer.info.render.calls;
-    this._resolveToScreen();
-    this.lastStats.drawCalls = calls;
+    if (usePost) {
+      this.renderer.setRenderTarget(this.sceneTarget);
+      this.renderer.setClearColor(0x8fb3cf, 1);
+      this.renderer.clear(true, true, true);
+      this.renderer.render(this.scene, camera);
+      const calls = this.renderer.info.render.calls;
+      this._resolveToScreen();
+      this.lastStats.drawCalls = calls;
+      this.lastStats.directForward = false;
+    } else {
+      // 直出单 Pass 前向渲染（对齐 HiBUAA 丝滑架构，跳过离屏 MSAA 与 17-tap SSAO）
+      this.renderer.setRenderTarget(null);
+      this.renderer.setClearColor(0x8fb3cf, 1);
+      this.renderer.clear(true, true, true);
+      this.renderer.render(this.scene, camera);
+      this.lastStats.drawCalls = this.renderer.info.render.calls;
+      this.lastStats.directForward = true;
+    }
     this.lastStats.reused = false;
     this._cacheKey = cameraCacheKey(camera, this._rtW, this._rtH);
     this._cacheValid = true;
@@ -1549,6 +1625,9 @@ export class CampusRenderer {
       quality: this.quality,
       timeOfDay: this.timeOfDay,
       weather: this.weather,
+      fps: Math.round(1000 / Math.max(1, this._ewmaFrameMs)),
+      adaptiveScale: Number(this._adaptiveScale.toFixed(2)),
+      directForward: Boolean(this.lastStats.directForward),
     };
   }
 }

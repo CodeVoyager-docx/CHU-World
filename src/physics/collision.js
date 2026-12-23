@@ -409,8 +409,9 @@ export class CollisionWorld {
     let normal = [0, 0];
     const hits = [];
 
+    const subOpts = options.useBvh === false ? options : { ...options, useBvh: false };
     for (let i = 0; i < steps; i++) {
-      const res = this.resolvePoint(cx + stepX, cy + stepY, radius, types, footZ, options);
+      const res = this.resolvePoint(cx + stepX, cy + stepY, radius, types, footZ, subOpts);
       cx = res.x; cy = res.y;
       if (res.hit) {
         hit = true;
@@ -420,6 +421,16 @@ export class CollisionWorld {
         obstacleHit ||= res.obstacleHit;
         normal = res.normal;
         if (hits.length < 24) hits.push(...res.hits.slice(0, 24 - hits.length));
+      }
+    }
+    // 仅在子步结束的最终落点执行一次 BVH 胶囊体精细推离，避免每帧重复查询 5~10 次
+    if (this.bvh?.ready && options.useBvh !== false && footZ > -2 && footZ < 20) {
+      const bvhRes = this.bvh.resolveCapsule(cx, cy, footZ, Math.min(radius, 0.55), options.height ?? 1.65);
+      if (bvhRes.hit && !this.containsBuilding(bvhRes.x, bvhRes.y)) {
+        cx = bvhRes.x;
+        cy = bvhRes.y;
+        hit = true;
+        buildingHit = true;
       }
     }
     return {
@@ -453,9 +464,16 @@ export class CollisionWorld {
     // 越出轮廓：尝试沿 X 或 Y 单轴滑动
     if (pointInPolygon(x + dx, y, poly)) return { x: x + dx, y, dx, dy: 0, hit: true };
     if (pointInPolygon(x, y + dy, poly)) return { x, y: y + dy, dx: 0, dy, hit: true };
-    // 若起点已在轮廓外，则保留原地
+    // 若起点已在轮廓内，则停在原地
     if (pointInPolygon(x, y, poly)) return { x, y, dx: 0, dy: 0, hit: true };
-    return { x: targetX, y: targetY, dx, dy, hit: false };
+    // 若起点意外落在轮廓外：强行拉回最近边界内侧，绝不放行自由穿墙
+    const nearOut = closestPointOnPolygon(x, y, poly);
+    const [ix, iy] = edgeOutwardNormal(x, y, poly, nearOut);
+    const safeDist = Math.max(radius, inset);
+    const rx = nearOut.x - ix * safeDist;
+    const ry = nearOut.y - iy * safeDist;
+    if (pointInPolygon(rx, ry, poly)) return { x: rx, y: ry, dx: rx - x, dy: ry - y, hit: true };
+    return { x: nearOut.x, y: nearOut.y, dx: nearOut.x - x, dy: nearOut.y - y, hit: true };
   }
 
   isSafe(x, y, margin = 1.5, options = {}) {
@@ -674,6 +692,12 @@ export function createCollisionWorld(metaOrData, options = {}) {
       buildings.push({ id: sid, name: '南门校名墙', polygon: splitBoxPolygon(site.x, site.y, 14, 2.2) });
     }
   }
+
+  // 逸夫图书馆正面大台阶两侧花岗岩护栏/侧墙，防止从台阶或二层平台边缘横向悬空跌落
+  buildings.push(
+    { id: 'LIB_STAIR_W', name: '逸夫图书馆台阶西护栏', polygon: toPolygon([[-14.25, 70.4], [-13.5, 70.4], [-13.5, 85.6], [-14.25, 85.6]]) },
+    { id: 'LIB_STAIR_E', name: '逸夫图书馆台阶东护栏', polygon: toPolygon([[7.5, 70.4], [8.25, 70.4], [8.25, 85.6], [7.5, 85.6]]) },
+  );
 
   const roadPoints = sampleRoadPoints(features, 4.5);
   return new CollisionWorld({ buildings, waters, boundary, roadPoints, ...options });

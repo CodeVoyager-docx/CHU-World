@@ -1,163 +1,301 @@
 /**
- * Hi-CHD v2 精致微圆角潮玩学生角色模型（精确 1.68m 真实校园身高）。
- * 彻底告别生硬方块砖头人：
- * - 圆润胶囊肢体 + 分层立体发型（短碎发/高马尾/齐肩发/偏分）
- * - 256×256 Canvas 绘制柔和五官表情贴图（高光亮瞳、自然微笑、微红腮红）
- * - 4 套长大主题学院穿搭 + 主角/全校 50 名动态 NPC 同源复用
- * - 支持待机呼吸、步行摆臂、奔跑前倾、跳跃/二段跳、骑单车蹬踏、乘车/挥手、头部注视转头
+ * Hi-CHD v3 HiBUAA 同款可爱方正像素风学生角色（精确 1.68m 真实校园身高，脚底 z = 0，面朝 +Y）。
+ * - 极简高性能：全校主角 + 50 名 NPC 共享模块级单位 BoxGeometry / PlaneGeometry，单人仅 ~10 个 Mesh
+ * - 清晰像素五官：独立 +Y 正面 32×32 NearestFilter 贴图，眼睛永远清晰亮晶晶（昼夜均可见）
+ * - 4 款立体像素发型（short / side / ponytail / bob）与 4 套长大主题穿搭（含毕业学士服）
+ * - 保留完整动画与对外 API：呼吸、摆臂行走、奔跑、跳跃/二段跳、骑车蹬踏、乘车坐姿、挥手、头部注视
  */
 import * as THREE from 'three';
 import { OUTFIT_PRESETS } from '../world/constants.js';
 
 const OUTFIT_CONFIGS = {
   'changda-blue': {
-    top: 0x2664dc, accent: 0xf4f7fb, inner: 0xffffff, pants: 0x334158, shoes: 0xf2f4f8, sole: 0x2c3e5e,
-    skin: 0xf6d0b4, hair: 0x382d29, hairStyle: 'short', backpack: 0x244da8, scarf: 0x5c96ff,
-    cap: 0x2a3242, trim: 0x3b82f6, tassel: 0xf2c94c,
+    top: 0x2664dc, accent: 0xf4f7fb, inner: 0xffffff, pants: 0x334158, shoes: 0xf2f4f8, sole: 0x243a62,
+    skin: 0xf8d7be, hair: 0x2d2420, hairStyle: 'short', backpack: 0x21499e, scarf: 0x5c96ff,
+    cap: 0x2a3242, trim: 0x3b82f6, tassel: 0xf5cc4e,
     hasHood: true, hasBackpack: true, hasScarf: false, hasGown: false, hasCap: false, hasBadge: true,
+    pattern: 'varsity',
   },
   'autumn-knit': {
     top: 0xdccbb2, accent: 0xb76f43, inner: 0xfaf7f2, pants: 0x4f443b, shoes: 0xf4efe8, sole: 0x7c5c43,
-    skin: 0xf7d2b8, hair: 0x443025, hairStyle: 'side', backpack: 0x8d5b3e, scarf: 0xb85c38,
-    cap: 0x26211d, trim: 0xb85c38, tassel: 0xf2c94c,
+    skin: 0xf8d9c0, hair: 0x433025, hairStyle: 'side', backpack: 0x8d5b3e, scarf: 0xb85c38,
+    cap: 0x26211d, trim: 0xb85c38, tassel: 0xf5cc4e,
     hasHood: false, hasBackpack: true, hasScarf: true, hasGown: false, hasCap: false, hasBadge: false,
+    pattern: 'knit',
   },
   'campus-sport': {
-    top: 0x3da68b, accent: 0xeef3f2, inner: 0xf8faf9, pants: 0x313b47, shoes: 0xf6f8f8, sole: 0x2b7a66,
-    skin: 0xf4cfb2, hair: 0x2b2421, hairStyle: 'ponytail', backpack: 0x2c4b4e, scarf: 0x52c4a6,
-    cap: 0x223333, trim: 0x3da68b, tassel: 0xf2c94c,
+    top: 0x39a48a, accent: 0xf2f6f5, inner: 0xf8faf9, pants: 0x2e3945, shoes: 0xf6f8f8, sole: 0x257460,
+    skin: 0xf6d4ba, hair: 0x28211e, hairStyle: 'ponytail', backpack: 0x2b4a4d, scarf: 0x52c4a6,
+    cap: 0x223333, trim: 0x39a48a, tassel: 0xf5cc4e,
     hasHood: true, hasBackpack: true, hasScarf: false, hasGown: false, hasCap: false, hasBadge: false,
+    pattern: 'sport',
   },
   graduate: {
-    top: 0x3b4860, accent: 0x4b93ff, inner: 0xf8fafd, pants: 0x313c52, shoes: 0x2d3648, sole: 0x222938,
-    skin: 0xf5cfb3, hair: 0x4b3b34, hairStyle: 'short', backpack: 0x313c52, scarf: 0x4b93ff,
+    top: 0x3b4860, accent: 0x4b93ff, inner: 0xf8fafd, pants: 0x313c52, shoes: 0x2d3648, sole: 0x1f2634,
+    skin: 0xf7d6bd, hair: 0x3d302a, hairStyle: 'short', backpack: 0x313c52, scarf: 0x4b93ff,
     cap: 0x37435a, trim: 0x52a0ff, tassel: 0xf8d45c,
     hasHood: false, hasBackpack: false, hasScarf: false, hasGown: true, hasCap: true, hasBadge: false,
+    pattern: 'gown',
   },
 };
 
+// 全校共享单位几何体（禁止在单角色 dispose() 中销毁！）
+const SHARED_BOX = new THREE.BoxGeometry(1, 1, 1);
+const SHARED_PLANE = new THREE.PlaneGeometry(1, 1);
+
 const faceTextureCache = new Map();
-const badgeTextureCache = new Map();
+const torsoTextureCache = new Map();
 let sharedShadowTexture = null;
 
 function damp(current, target, lambda, dt) {
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
 
+function hexToCss(hex) {
+  return `#${(hex >>> 0).toString(16).padStart(6, '0')}`;
+}
+
+function shadeHex(hex, factor) {
+  const r = Math.min(255, Math.max(0, Math.round(((hex >> 16) & 255) * factor)));
+  const g = Math.min(255, Math.max(0, Math.round(((hex >> 8) & 255) * factor)));
+  const b = Math.min(255, Math.max(0, Math.round((hex & 255) * factor)));
+  return `#${((r << 16) | (g << 8) | b).toString(16).padStart(6, '0')}`;
+}
+
 function makeMat(color, opts = {}) {
   return new THREE.MeshStandardMaterial({
     color,
-    roughness: opts.roughness ?? 0.72,
-    metalness: opts.metalness ?? 0.03,
+    roughness: opts.roughness ?? 0.78,
+    metalness: opts.metalness ?? 0.02,
     emissive: opts.emissive ?? 0x000000,
     emissiveIntensity: opts.emissiveIntensity ?? 0,
   });
 }
 
-function createFaceTexture(mood = 'smile', skinHex = 0xf6d0b4) {
-  const key = `${mood}-${skinHex}`;
+function configurePixelTex(canvas) {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * 32×32 HiBUAA 风格清晰可爱像素正脸贴图（仅使用 fillRect/clearRect，兼容测试 mock）。
+ * 坐标系：Canvas (0,0) 为左上，经 PlaneGeometry 旋转 (π/2, 0, π) 后严格映射至头顶 +Z、正前 +Y。
+ */
+function createPixelFaceTexture(skinHex = 0xf8d7be, hairHex = 0x2d2420, mood = 'smile') {
+  const key = `pxface-${skinHex}-${hairHex}-${mood}`;
   if (faceTextureCache.has(key)) return faceTextureCache.get(key);
   if (typeof document === 'undefined') return null;
 
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = 32;
+  canvas.height = 32;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  ctx.clearRect(0, 0, 256, 256);
+  ctx.clearRect(0, 0, 32, 32);
 
-  // 柔和腮红
-  for (const cx of [74, 182]) {
-    const blush = ctx.createRadialGradient(cx, 152, 2, cx, 152, 26);
-    blush.addColorStop(0, 'rgba(244, 128, 122, 0.42)');
-    blush.addColorStop(1, 'rgba(244, 128, 122, 0)');
-    ctx.fillStyle = blush;
-    ctx.beginPath();
-    ctx.arc(cx, 152, 26, 0, Math.PI * 2);
-    ctx.fill();
-  }
+  // 肤色底色（与头方块无缝融合）
+  ctx.fillStyle = hexToCss(skinHex);
+  ctx.fillRect(0, 0, 32, 32);
 
-  // 柔和眉毛
-  ctx.strokeStyle = '#3b2e28';
-  ctx.lineWidth = 5;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(74, 98);
-  ctx.quadraticCurveTo(92, 90, 108, 97);
-  ctx.moveTo(148, 97);
-  ctx.quadraticCurveTo(164, 90, 182, 98);
-  ctx.stroke();
+  // 顶部淡淡刘海阴影与碎发边缘（严格停在 y <= 8，绝不遮眼睛）
+  ctx.fillStyle = shadeHex(skinHex, 0.90);
+  ctx.fillRect(0, 5, 32, 2);
 
-  // 灵动亮瞳（深暖棕 + 白色星点高光）
-  for (const cx of [91, 165]) {
-    ctx.fillStyle = '#241c1a';
-    ctx.beginPath();
-    ctx.ellipse(cx, 124, 12.5, 16.5, 0, 0, Math.PI * 2);
-    ctx.fill();
+  const hairCss = hexToCss(hairHex);
+  const hairDark = shadeHex(hairHex, 0.78);
+  ctx.fillStyle = hairCss;
+  ctx.fillRect(0, 0, 32, 5);
+  // 碎刘海小齿
+  ctx.fillRect(0, 5, 4, 4);
+  ctx.fillRect(4, 5, 3, 2);
+  ctx.fillRect(10, 5, 5, 2);
+  ctx.fillRect(17, 5, 4, 3);
+  ctx.fillRect(24, 5, 4, 2);
+  ctx.fillRect(28, 5, 4, 4);
+  // 鬓角发丝
+  ctx.fillStyle = hairDark;
+  ctx.fillRect(0, 8, 2, 11);
+  ctx.fillRect(30, 8, 2, 11);
 
-    // 瞳孔下方暖色反光弧
-    ctx.fillStyle = 'rgba(138, 98, 82, 0.55)';
-    ctx.beginPath();
-    ctx.ellipse(cx, 132, 7.5, 5.5, 0, 0, Math.PI * 2);
-    ctx.fill();
+  // 柔和眉毛（y = 10..11）
+  ctx.fillStyle = shadeHex(hairHex, 0.85);
+  ctx.fillRect(7, 10, 5, 2);
+  ctx.fillRect(20, 10, 5, 2);
 
-    // 主高光
+  // 清晰可爱的 HiBUAA 像素大眼（左 x=7..11, 右 x=20..24, y=13..18）
+  for (const ex of [7, 20]) {
+    // 眼眶微亮白边底
+    ctx.fillStyle = '#fffdfa';
+    ctx.fillRect(ex - 1, 13, 7, 6);
+    // 深墨棕瞳孔
+    ctx.fillStyle = '#201916';
+    ctx.fillRect(ex, 13, 5, 6);
+    // 上睫毛加深
+    ctx.fillStyle = '#120e0d';
+    ctx.fillRect(ex - 1, 12, 7, 2);
+    // 下部暖棕反光
+    ctx.fillStyle = '#6f4c3b';
+    ctx.fillRect(ex + 1, 17, 3, 1);
+    // 左上晶亮高光（2×2）
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(cx - 4.5, 117.5, 4.4, 0, Math.PI * 2);
-    ctx.fill();
-    // 副高光
-    ctx.beginPath();
-    ctx.arc(cx + 4.2, 127.5, 2.0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillRect(ex + 1, 14, 2, 2);
+    // 右下副高光（1×1）
+    ctx.fillRect(ex + 4, 17, 1, 1);
   }
 
-  // 小巧鼻头高光
-  ctx.fillStyle = 'rgba(220, 158, 132, 0.42)';
-  ctx.beginPath();
-  ctx.ellipse(128, 144, 5, 3.5, 0, 0, Math.PI * 2);
-  ctx.fill();
+  // 可爱淡粉腮红（x=4..6 / 25..27, y=19..20）
+  ctx.fillStyle = 'rgba(244, 132, 132, 0.48)';
+  ctx.fillRect(4, 19, 3, 2);
+  ctx.fillRect(25, 19, 3, 2);
 
-  // 微笑嘴巴
-  ctx.strokeStyle = '#9c4e48';
-  ctx.lineWidth = 4.6;
-  ctx.beginPath();
+  // 柔和像素鼻子高光
+  ctx.fillStyle = shadeHex(skinHex, 0.88);
+  ctx.fillRect(15, 20, 2, 1);
+
+  // 暖笑像素嘴
+  ctx.fillStyle = '#a84f49';
   if (mood === 'cheer') {
-    ctx.arc(128, 160, 14, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.fillRect(13, 23, 6, 3);
+    ctx.fillStyle = '#e58882';
+    ctx.fillRect(14, 24, 4, 2);
   } else {
-    ctx.moveTo(113, 166);
-    ctx.quadraticCurveTo(128, 178, 143, 166);
+    ctx.fillRect(13, 23, 1, 1);
+    ctx.fillRect(14, 24, 4, 1);
+    ctx.fillRect(18, 23, 1, 1);
   }
-  ctx.stroke();
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  const tex = configurePixelTex(canvas);
   faceTextureCache.set(key, tex);
   return tex;
 }
 
-function createChestBadgeTexture(text = 'CHD') {
-  if (badgeTextureCache.has(text)) return badgeTextureCache.get(text);
+/** 32×32 像素衣身贴图（正/背面区分细节，含蓝白棒球服/针织衫/运动服/学士服）。 */
+function createPixelTorsoTexture(cfg, side = 'front') {
+  const key = `pxtorso-${cfg.pattern}-${cfg.top}-${cfg.accent}-${cfg.inner}-${cfg.trim}-${side}`;
+  if (torsoTextureCache.has(key)) return torsoTextureCache.get(key);
   if (typeof document === 'undefined') return null;
+
   const canvas = document.createElement('canvas');
-  canvas.width = 160;
-  canvas.height = 80;
+  canvas.width = 32;
+  canvas.height = 32;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  ctx.fillStyle = 'rgba(248, 251, 255, 0.94)';
-  ctx.beginPath();
-  ctx.roundRect(10, 10, 140, 60, 20);
-  ctx.fill();
-  ctx.fillStyle = '#1d56cc';
-  ctx.font = '800 34px -apple-system, "PingFang SC", Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, 80, 42);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  badgeTextureCache.set(text, tex);
+
+  const top = hexToCss(cfg.top);
+  const topDark = shadeHex(cfg.top, 0.84);
+  const topLight = shadeHex(cfg.top, 1.12);
+  const accent = hexToCss(cfg.accent);
+  const inner = hexToCss(cfg.inner);
+  const trim = hexToCss(cfg.trim);
+
+  ctx.fillStyle = top;
+  ctx.fillRect(0, 0, 32, 32);
+
+  // 两侧衣身明暗立体边
+  ctx.fillStyle = topDark;
+  ctx.fillRect(0, 0, 2, 32);
+  ctx.fillRect(30, 0, 2, 32);
+  ctx.fillRect(0, 29, 32, 3);
+
+  if (cfg.pattern === 'gown') {
+    // 毕业学士服：白衬衫领 + 工学蓝垂布 + 中央拉链门襟
+    ctx.fillStyle = topDark;
+    ctx.fillRect(15, 0, 2, 32);
+    if (side === 'front') {
+      ctx.fillStyle = inner;
+      ctx.fillRect(11, 0, 10, 7);
+      ctx.fillStyle = '#d62828';
+      ctx.fillRect(15, 2, 2, 5); // 小领带
+      ctx.fillStyle = trim;
+      ctx.fillRect(8, 0, 3, 24);
+      ctx.fillRect(21, 0, 3, 24);
+      ctx.fillRect(10, 7, 12, 2);
+      // 垂布亮边
+      ctx.fillStyle = '#8cc2ff';
+      ctx.fillRect(8, 0, 1, 24);
+      ctx.fillRect(23, 0, 1, 24);
+    } else {
+      ctx.fillStyle = trim;
+      ctx.fillRect(8, 0, 16, 11);
+      ctx.fillStyle = '#8cc2ff';
+      ctx.fillRect(8, 10, 16, 2);
+    }
+  } else if (cfg.pattern === 'knit') {
+    // 渭水秋日针织衫：竖纹织法 + 内搭白领 + 菱格
+    ctx.fillStyle = topLight;
+    for (let x = 4; x < 28; x += 6) ctx.fillRect(x, 4, 2, 24);
+    ctx.fillStyle = topDark;
+    ctx.fillRect(0, 26, 32, 3);
+    if (side === 'front') {
+      ctx.fillStyle = inner;
+      ctx.fillRect(10, 0, 12, 5);
+      ctx.fillStyle = accent;
+      ctx.fillRect(10, 5, 12, 2);
+      // 小口袋
+      ctx.fillStyle = topDark;
+      ctx.fillRect(19, 14, 6, 6);
+      ctx.fillStyle = accent;
+      ctx.fillRect(19, 14, 6, 1);
+    }
+  } else if (cfg.pattern === 'sport') {
+    // 春日运动夹克：斜拼白条 + 拉链 + 胸口条纹
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 12, 32, 4);
+    ctx.fillStyle = topDark;
+    ctx.fillRect(0, 26, 32, 3);
+    if (side === 'front') {
+      ctx.fillStyle = inner;
+      ctx.fillRect(11, 0, 10, 4);
+      ctx.fillStyle = '#dce6e3';
+      ctx.fillRect(15, 4, 2, 28);
+      ctx.fillStyle = topLight;
+      ctx.fillRect(5, 8, 6, 2);
+    }
+  } else {
+    // 长大蓝学院卫衣/棒球服：白领 + 白色下摆罗纹 + 正面拉链/口袋 + 胸口 CHD 像素徽标
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 26, 32, 3);
+    ctx.fillStyle = '#184299';
+    ctx.fillRect(0, 29, 32, 3);
+    if (side === 'front') {
+      // 白内搭 V 领
+      ctx.fillStyle = inner;
+      ctx.fillRect(10, 0, 12, 4);
+      ctx.fillRect(12, 4, 8, 2);
+      // 中央明线/拉链
+      ctx.fillStyle = accent;
+      ctx.fillRect(15, 6, 2, 20);
+      // 左胸白色校徽方块
+      ctx.fillStyle = '#f8fbff';
+      ctx.fillRect(20, 9, 7, 5);
+      ctx.fillStyle = '#1d56cc';
+      ctx.fillRect(21, 10, 1, 3);
+      ctx.fillRect(23, 10, 1, 3);
+      ctx.fillRect(25, 10, 1, 3);
+      // 袋鼠兜
+      ctx.fillStyle = topDark;
+      ctx.fillRect(6, 19, 8, 5);
+      ctx.fillRect(18, 19, 8, 5);
+      ctx.fillStyle = topLight;
+      ctx.fillRect(6, 19, 8, 1);
+      ctx.fillRect(18, 19, 8, 1);
+    } else {
+      // 背面简洁白横条
+      ctx.fillStyle = accent;
+      ctx.fillRect(8, 10, 16, 2);
+      ctx.fillStyle = topLight;
+      ctx.fillRect(10, 14, 12, 2);
+    }
+  }
+
+  const tex = configurePixelTex(canvas);
+  torsoTextureCache.set(key, tex);
   return tex;
 }
 
@@ -165,346 +303,297 @@ function getSoftShadowTexture() {
   if (sharedShadowTexture) return sharedShadowTexture;
   if (typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = 64;
+  canvas.height = 64;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const g = ctx.createRadialGradient(64, 64, 6, 64, 64, 58);
-  g.addColorStop(0, 'rgba(18, 26, 40, 0.50)');
-  g.addColorStop(0.55, 'rgba(18, 26, 40, 0.22)');
-  g.addColorStop(1, 'rgba(18, 26, 40, 0)');
+  ctx.clearRect(0, 0, 64, 64);
+  const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 28);
+  g.addColorStop(0, 'rgba(12, 20, 36, 0.78)');
+  g.addColorStop(0.55, 'rgba(12, 20, 36, 0.40)');
+  g.addColorStop(1, 'rgba(12, 20, 36, 0)');
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 128, 128);
+  ctx.fillRect(0, 0, 64, 64);
   sharedShadowTexture = new THREE.CanvasTexture(canvas);
   sharedShadowTexture.colorSpace = THREE.SRGBColorSpace;
   return sharedShadowTexture;
 }
 
-function makeCapsule(radius, length, mat) {
-  const geo = new THREE.CapsuleGeometry(radius, length, 6, 12);
-  // Three.js 胶囊体默认沿 Y 轴，旋至 Z-up
-  geo.rotateX(Math.PI / 2);
-  return new THREE.Mesh(geo, mat);
+function makeBox(w, d, h, mat) {
+  const m = new THREE.Mesh(SHARED_BOX, mat);
+  m.scale.set(w, d, h);
+  return m;
 }
 
 /**
- * 构建单个高颜值微圆角潮玩学生实例（精确 1.68m 高，脚底 z = 0，面朝 +Y）。
+ * 构建单个 HiBUAA 风格可爱方正像素学生实例（精确 1.68m 高，脚底严丝合缝贴合 z = 0，面朝 +Y）。
  */
 export function createStylizedCharacter(initialConfig = {}) {
   const cfg = { ...OUTFIT_CONFIGS['changda-blue'], ...initialConfig };
   const mats = {
-    top: makeMat(cfg.top, { roughness: 0.68, emissive: cfg.top, emissiveIntensity: 0.22 }),
-    accent: makeMat(cfg.accent, { roughness: 0.68 }),
-    inner: makeMat(cfg.inner, { roughness: 0.78 }),
-    pants: makeMat(cfg.pants, { roughness: 0.74, emissive: cfg.pants, emissiveIntensity: 0.16 }),
-    shoes: makeMat(cfg.shoes, { roughness: 0.56 }),
-    sole: makeMat(cfg.sole, { roughness: 0.7 }),
-    skin: makeMat(cfg.skin, { roughness: 0.70, emissive: cfg.skin, emissiveIntensity: 0.12 }),
-    hair: makeMat(cfg.hair, { roughness: 0.70, emissive: cfg.hair, emissiveIntensity: 0.26 }),
-    backpack: makeMat(cfg.backpack, { roughness: 0.68, emissive: cfg.backpack, emissiveIntensity: 0.16 }),
-    scarf: makeMat(cfg.scarf, { roughness: 0.80 }),
-    cap: makeMat(cfg.cap, { roughness: 0.62, emissive: cfg.cap, emissiveIntensity: 0.24 }),
-    trim: makeMat(cfg.trim, { roughness: 0.56 }),
-    tassel: makeMat(cfg.tassel, { roughness: 0.38, metalness: 0.25, emissive: cfg.tassel, emissiveIntensity: 0.12 }),
+    top: makeMat(cfg.top, { roughness: 0.78, emissive: cfg.top, emissiveIntensity: 0.24 }),
+    accent: makeMat(cfg.accent, { roughness: 0.78 }),
+    inner: makeMat(cfg.inner, { roughness: 0.80 }),
+    pants: makeMat(cfg.pants, { roughness: 0.80, emissive: cfg.pants, emissiveIntensity: 0.16 }),
+    shoes: makeMat(cfg.shoes, { roughness: 0.70 }),
+    sole: makeMat(cfg.sole, { roughness: 0.82 }),
+    skin: makeMat(cfg.skin, { roughness: 0.76, emissive: cfg.skin, emissiveIntensity: 0.18 }),
+    hair: makeMat(cfg.hair, { roughness: 0.82, emissive: cfg.hair, emissiveIntensity: 0.28 }),
+    backpack: makeMat(cfg.backpack, { roughness: 0.78, emissive: cfg.backpack, emissiveIntensity: 0.18 }),
+    scarf: makeMat(cfg.scarf, { roughness: 0.86 }),
+    cap: makeMat(cfg.cap, { roughness: 0.68, emissive: cfg.cap, emissiveIntensity: 0.42 }),
+    trim: makeMat(cfg.trim, { roughness: 0.65 }),
+    tassel: makeMat(cfg.tassel, { roughness: 0.35, metalness: 0.18, emissive: cfg.tassel, emissiveIntensity: 0.68 }),
+    face: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: createPixelFaceTexture(cfg.skin, cfg.hair, 'smile'),
+      transparent: true,
+      roughness: 0.72,
+      emissive: 0xffffff,
+      emissiveMap: createPixelFaceTexture(cfg.skin, cfg.hair, 'smile'),
+      emissiveIntensity: 0.42,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
+    torsoFront: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: createPixelTorsoTexture(cfg, 'front'),
+      roughness: 0.78,
+      emissive: 0xffffff,
+      emissiveMap: createPixelTorsoTexture(cfg, 'front'),
+      emissiveIntensity: 0.24,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
+    torsoBack: new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: createPixelTorsoTexture(cfg, 'back'),
+      roughness: 0.78,
+      emissive: 0xffffff,
+      emissiveMap: createPixelTorsoTexture(cfg, 'back'),
+      emissiveIntensity: 0.20,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+    }),
   };
 
   const root = new THREE.Group();
-  root.name = 'HiCHD 潮玩学生';
+  root.name = 'HiCHD 像素学生';
   const visual = new THREE.Group();
   root.add(visual);
 
-  // 1. 双腿与双色运动鞋（髋关节 z = 0.74m，总腿长 0.74m -> 脚底严格贴合 z = 0）
+  // 1. 双腿与方正像素鞋（髋部 z = 0.66，腿长 0.66 -> 脚底严格贴合 z = 0.000）
   const legL = new THREE.Group();
   const legR = new THREE.Group();
-  legL.position.set(-0.105, 0, 0.74);
-  legR.position.set(0.105, 0, 0.74);
+  legL.position.set(-0.095, 0, 0.66);
+  legR.position.set(0.095, 0, 0.66);
   visual.add(legL, legR);
 
   const knees = [];
-  for (const [leg] of [[legL], [legR]]) {
-    const thigh = makeCapsule(0.082, 0.20, mats.pants);
+  for (const leg of [legL, legR]) {
+    const thigh = makeBox(0.165, 0.18, 0.34, mats.pants);
     thigh.position.set(0, 0, -0.17);
     leg.add(thigh);
 
     const knee = new THREE.Group();
-    knee.position.set(0, 0, -0.35);
+    knee.position.set(0, 0, -0.34);
     leg.add(knee);
     knees.push(knee);
-    // 圆润膝盖连接球，消除胶囊屈膝缝隙
-    const kneeJoint = new THREE.Mesh(new THREE.SphereGeometry(0.078, 10, 8), mats.pants);
-    knee.add(kneeJoint);
 
-    const shin = makeCapsule(0.072, 0.19, mats.pants);
-    shin.position.set(0, 0, -0.16);
+    const shin = makeBox(0.16, 0.175, 0.21, mats.pants);
+    shin.position.set(0, 0, -0.105);
     knee.add(shin);
 
-    // 双色运动鞋（厚底 + 圆润鞋面）
-    const shoeUpper = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), mats.shoes);
-    shoeUpper.scale.set(0.88, 1.38, 0.58);
-    shoeUpper.position.set(0, 0.045, -0.33);
+    // 简洁方正运动鞋（鞋面 + 贴地深色鞋底，严格收在 z = -0.32m 即世界 z = 0）
+    const shoeUpper = makeBox(0.168, 0.21, 0.075, mats.shoes);
+    shoeUpper.position.set(0, 0.02, -0.2475);
     knee.add(shoeUpper);
 
-    const shoeSole = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.092, 0.045, 12), mats.sole);
-    shoeSole.rotation.x = Math.PI / 2;
-    shoeSole.scale.set(0.95, 1.38, 1);
-    shoeSole.position.set(0, 0.042, -0.365);
+    const shoeSole = makeBox(0.172, 0.216, 0.035, mats.sole);
+    shoeSole.position.set(0, 0.02, -0.3025);
     knee.add(shoeSole);
   }
   const [kneeL, kneeR] = knees;
 
-  // 2. 躯干（微收圆角上身，底座 z = 0.74m）
+  // 2. 躯干（0.38 × 0.22 × 0.54，基准 z = 0.66 -> 顶 z = 1.20）
   const upperBody = new THREE.Group();
-  upperBody.position.set(0, 0, 0.74);
+  upperBody.position.set(0, 0, 0.66);
   visual.add(upperBody);
 
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.185, 0.19, 8, 16), mats.top);
-  torso.geometry.rotateX(Math.PI / 2);
-  torso.scale.set(1.06, 0.76, 1.0);
-  torso.position.set(0, 0, 0.25);
+  const torso = makeBox(0.38, 0.22, 0.54, mats.top);
+  torso.position.set(0, 0, 0.27);
   upperBody.add(torso);
 
-  // 白色内搭圆领
-  const collar = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.025, 8, 16), mats.inner);
-  collar.position.set(0, 0.01, 0.455);
-  upperBody.add(collar);
+  // 正/背 32×32 像素衣身贴面（'ZXY' 顺序确保 +Y 法线朝正前、顶部 +Z、不倒立不镜像）
+  const torsoFront = new THREE.Mesh(SHARED_PLANE, mats.torsoFront);
+  torsoFront.scale.set(0.38, 0.54, 1);
+  torsoFront.rotation.set(Math.PI / 2, 0, Math.PI, 'ZXY');
+  torsoFront.position.set(0, 0.1115, 0.27);
+  upperBody.add(torsoFront);
 
-  // 连帽帽兜 + 抽绳
-  const hoodGroup = new THREE.Group();
-  const hoodBack = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), mats.top);
-  hoodBack.scale.set(1.12, 0.78, 0.56);
-  hoodBack.position.set(0, -0.095, 0.465);
-  const drawL = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.14, 6), mats.accent);
-  drawL.rotation.x = Math.PI / 2;
-  drawL.position.set(-0.045, 0.142, 0.36);
-  const drawR = drawL.clone();
-  drawR.position.x = 0.045;
-  hoodGroup.add(hoodBack, drawL, drawR);
-  upperBody.add(hoodGroup);
+  const torsoBack = new THREE.Mesh(SHARED_PLANE, mats.torsoBack);
+  torsoBack.scale.set(0.38, 0.54, 1);
+  torsoBack.rotation.set(Math.PI / 2, 0, 0);
+  torsoBack.position.set(0, -0.1115, 0.27);
+  upperBody.add(torsoBack);
 
-  // 围巾（秋日针织穿搭专属）
+  // 围巾（秋日针织）
   const scarfGroup = new THREE.Group();
-  const scarfRing = new THREE.Mesh(new THREE.TorusGeometry(0.125, 0.042, 8, 18), mats.scarf);
-  scarfRing.position.set(0, 0.01, 0.455);
-  const scarfTail = new THREE.Mesh(new THREE.CapsuleGeometry(0.036, 0.16, 4, 8), mats.scarf);
-  scarfTail.geometry.rotateX(Math.PI / 2);
-  scarfTail.position.set(0.065, 0.14, 0.34);
-  scarfTail.rotation.x = -0.15;
-  scarfGroup.add(scarfRing, scarfTail);
+  const scarfCollar = makeBox(0.42, 0.26, 0.09, mats.scarf);
+  scarfCollar.position.set(0, 0, 0.53);
+  const scarfTail = makeBox(0.10, 0.05, 0.24, mats.scarf);
+  scarfTail.position.set(0.08, 0.135, 0.39);
+  scarfGroup.add(scarfCollar, scarfTail);
   upperBody.add(scarfGroup);
 
-  // 胸口精致 CHD 徽章
-  const badgeTex = createChestBadgeTexture('CHD');
-  const badgeMat = new THREE.MeshBasicMaterial({ map: badgeTex, transparent: true, depthWrite: false });
-  const badge = new THREE.Mesh(new THREE.PlaneGeometry(0.17, 0.085), badgeMat);
-  badge.rotation.x = Math.PI / 2;
-  badge.position.set(0.06, 0.148, 0.31);
-  // 翻转朝向 +Y 正前方
-  badge.rotation.set(Math.PI / 2, Math.PI, 0);
-  badge.scale.x = -1;
-  upperBody.add(badge);
-
-  // 圆润双肩包（带弧顶、前袋拉链与同色系精致装饰）
+  // 像素双肩包（背侧 -Y，带小口袋和亮色拉链线）
   const backpackGroup = new THREE.Group();
-  const packBody = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.135, 0.31), mats.backpack);
-  packBody.position.set(0, -0.175, 0.255);
-  const packTop = new THREE.Mesh(new THREE.CylinderGeometry(0.067, 0.067, 0.28, 12), mats.backpack);
-  packTop.rotation.z = Math.PI / 2;
-  packTop.position.set(0, -0.175, 0.41);
-  const packPocket = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.04, 0.14), mats.backpack);
-  packPocket.position.set(0, -0.245, 0.195);
-  const packZip = new THREE.Mesh(new THREE.BoxGeometry(0.21, 0.012, 0.016), mats.accent);
-  packZip.position.set(0, -0.266, 0.248);
-  backpackGroup.add(packBody, packTop, packPocket, packZip);
+  const packMain = makeBox(0.30, 0.12, 0.34, mats.backpack);
+  packMain.position.set(0, -0.17, 0.29);
+  const packZip = makeBox(0.24, 0.015, 0.025, mats.accent);
+  packZip.position.set(0, -0.236, 0.25);
+  backpackGroup.add(packMain, packZip);
   upperBody.add(backpackGroup);
 
-  // 学士袍（毕业穿搭专属）
+  // 学士袍下摆（毕业穿搭专属）
   const gownGroup = new THREE.Group();
-  const gownSkirt = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.29, 0.72, 16), mats.top);
-  gownSkirt.rotation.x = Math.PI / 2;
-  gownSkirt.position.set(0, 0, -0.10);
-  const stoleL = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.025, 0.56), mats.trim);
-  stoleL.position.set(-0.085, 0.145, 0.18);
-  const stoleR = stoleL.clone();
-  stoleR.position.x = 0.085;
-  const collarTrim = new THREE.Mesh(new THREE.TorusGeometry(0.145, 0.03, 8, 18), mats.trim);
-  collarTrim.position.set(0, 0, 0.44);
-  gownGroup.add(gownSkirt, stoleL, stoleR, collarTrim);
+  const gownSkirt = makeBox(0.44, 0.26, 0.44, mats.top);
+  gownSkirt.position.set(0, 0, -0.16);
+  const gownTrimL = makeBox(0.06, 0.025, 0.42, mats.trim);
+  gownTrimL.position.set(-0.085, 0.132, 0.29);
+  const gownTrimR = gownTrimL.clone();
+  gownTrimR.position.x = 0.085;
+  gownGroup.add(gownSkirt, gownTrimL, gownTrimR);
   upperBody.add(gownGroup);
 
-  // 3. 双臂与手掌
+  // 3. 双臂（肩部 x = ±0.26, z = 0.52，上下段共用 SHARED_BOX）
   const armL = new THREE.Group();
   const armR = new THREE.Group();
-  armL.position.set(-0.235, 0, 0.41);
-  armR.position.set(0.235, 0, 0.41);
+  armL.position.set(-0.26, 0, 0.52);
+  armR.position.set(0.26, 0, 0.52);
   upperBody.add(armL, armR);
 
   const elbows = [];
-  for (const [arm] of [[armL], [armR]]) {
-    const upperArm = makeCapsule(0.062, 0.15, mats.top);
-    upperArm.position.set(0, 0, -0.11);
+  for (const arm of [armL, armR]) {
+    const upperArm = makeBox(0.135, 0.16, 0.26, mats.top);
+    upperArm.position.set(0, 0, -0.13);
     arm.add(upperArm);
 
     const elbow = new THREE.Group();
-    elbow.position.set(0, 0, -0.23);
+    elbow.position.set(0, 0, -0.26);
     arm.add(elbow);
     elbows.push(elbow);
-    // 圆润肩/肘连接球，消除挥臂关节缝隙
-    const elbowJoint = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), mats.top);
-    elbow.add(elbowJoint);
 
-    const forearm = makeCapsule(0.056, 0.14, mats.top);
-    forearm.position.set(0, 0, -0.105);
+    const forearm = makeBox(0.13, 0.155, 0.16, mats.accent);
+    forearm.position.set(0, 0, -0.08);
     elbow.add(forearm);
 
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.05, 0.04, 10), mats.accent);
-    cuff.rotation.x = Math.PI / 2;
-    cuff.position.set(0, 0, -0.19);
-    elbow.add(cuff);
-
-    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.056, 10, 10), mats.skin);
-    hand.position.set(0, 0, -0.235);
+    const hand = makeBox(0.125, 0.145, 0.09, mats.skin);
+    hand.position.set(0, 0, -0.205);
     elbow.add(hand);
   }
   const [elbowL, elbowR] = elbows;
 
-  // 4. 头部（微圆角潮玩大眼表情，头顶精确落于 ~1.68m）
+  // 4. HiBUAA 方正可爱像素头部（基准 z = 0.56 -> 世界 z = 1.22 .. 1.66，顶发 +0.02 = 精确 1.68m）
   const head = new THREE.Group();
-  head.position.set(0, 0, 0.51);
+  head.position.set(0, 0, 0.56);
   upperBody.add(head);
 
-  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.064, 0.09, 10), mats.skin);
-  neck.rotation.x = Math.PI / 2;
-  neck.position.set(0, 0, 0.01);
-  head.add(neck);
-
-  // 微圆润潮玩头颅（宽略大于深，侧面柔和）
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.205, 22, 18), mats.skin);
-  skull.scale.set(1.04, 0.94, 0.98);
-  skull.position.set(0, 0, 0.215);
+  const skull = makeBox(0.44, 0.44, 0.44, mats.skin);
+  skull.position.set(0, 0, 0.22);
   head.add(skull);
 
-  // 可爱小耳朵
-  for (const side of [-1, 1]) {
-    const ear = new THREE.Mesh(new THREE.SphereGeometry(0.046, 10, 8), mats.skin);
-    ear.scale.set(0.6, 0.85, 1.0);
-    ear.position.set(side * 0.212, -0.015, 0.205);
-    head.add(ear);
-  }
-
-  // 高清五官贴图曲面（微微贴合前脸曲面）
-  const faceTex = createFaceTexture('smile', cfg.skin);
-  const faceGeo = new THREE.SphereGeometry(0.2085, 20, 16, Math.PI * 0.24, Math.PI * 0.52, Math.PI * 0.22, Math.PI * 0.56);
-  // SphereGeometry 默认以 -Z/+X 展开；旋转使弧面正对 +Y 脸部
-  faceGeo.rotateY(-Math.PI / 2);
-  faceGeo.rotateX(Math.PI / 2);
-  const faceMat = new THREE.MeshBasicMaterial({ map: faceTex, transparent: true, depthWrite: false });
-  const faceOverlay = new THREE.Mesh(faceGeo, faceMat);
-  faceOverlay.scale.set(1.04, 0.94, 0.98);
-  faceOverlay.position.set(0, 0.002, 0.215);
+  // 关键修复：独立正面 +Y 的 32×32 清晰像素脸（'ZXY' 顺序 -> 法线 +Y，顶部 +Z，不倒立不镜像）
+  const faceOverlay = new THREE.Mesh(SHARED_PLANE, mats.face);
+  faceOverlay.scale.set(0.44, 0.44, 1);
+  faceOverlay.rotation.set(Math.PI / 2, 0, Math.PI, 'ZXY');
+  faceOverlay.position.set(0, 0.222, 0.22);
+  faceOverlay.name = '像素正脸';
   head.add(faceOverlay);
 
-  // 4 种分层立体发型容器
+  // 4 款立体 3D 像素发型（前额刘海下沿严格留在 z >= 0.34，绝不遮挡像素大眼）
   const hairGroups = {};
   const buildHair = () => {
-    const baseCap = () => {
-      const cap = new THREE.Mesh(
-        new THREE.SphereGeometry(0.218, 18, 14, 0, Math.PI * 2, 0, Math.PI * 0.58),
-        mats.hair,
-      );
-      cap.rotation.x = Math.PI / 2 - 0.16;
-      cap.scale.set(1.04, 1.02, 0.96);
-      cap.position.set(0, -0.02, 0.232);
-      return cap;
+    const addBaseHair = group => {
+      const topCap = makeBox(0.47, 0.47, 0.10, mats.hair);
+      topCap.position.set(0, -0.005, 0.43);
+      const backHair = makeBox(0.47, 0.11, 0.38, mats.hair);
+      backHair.position.set(0, -0.195, 0.21);
+      const sideL = makeBox(0.055, 0.34, 0.28, mats.hair);
+      sideL.position.set(-0.215, -0.04, 0.26);
+      const sideR = makeBox(0.055, 0.34, 0.28, mats.hair);
+      sideR.position.set(0.215, -0.04, 0.26);
+      group.add(topCap, backHair, sideL, sideR);
     };
 
-    // short: 少年碎刘海短发
+    // short: 利落少年像素碎发
     const short = new THREE.Group();
-    short.add(baseCap());
-    for (const [bx, by, bz, rz] of [[-0.10, 0.165, 0.345, 0.25], [0.0, 0.185, 0.355, -0.05], [0.105, 0.16, 0.34, -0.3]]) {
-      const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.068, 10, 8), mats.hair);
-      tuft.scale.set(1.05, 0.62, 0.72);
-      tuft.position.set(bx, by, bz);
-      tuft.rotation.z = rz;
-      short.add(tuft);
-    }
-    const napeShort = new THREE.Mesh(new THREE.SphereGeometry(0.185, 14, 10), mats.hair);
-    napeShort.scale.set(1.02, 0.62, 0.85);
-    napeShort.position.set(0, -0.115, 0.18);
-    short.add(napeShort);
+    addBaseHair(short);
+    const bangS1 = makeBox(0.16, 0.045, 0.06, mats.hair);
+    bangS1.position.set(-0.12, 0.22, 0.39);
+    const bangS2 = makeBox(0.16, 0.045, 0.05, mats.hair);
+    bangS2.position.set(0.12, 0.22, 0.395);
+    short.add(bangS1, bangS2);
     head.add(short);
     hairGroups.short = short;
 
-    // side: 偏分微卷发
+    // side: 偏分学长/学姐像素发
     const side = new THREE.Group();
-    side.add(baseCap());
-    const waveL = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), mats.hair);
-    waveL.scale.set(1.2, 0.68, 0.76);
-    waveL.position.set(-0.085, 0.165, 0.355);
-    const waveR = new THREE.Mesh(new THREE.SphereGeometry(0.085, 12, 10), mats.hair);
-    waveR.scale.set(1.1, 0.65, 0.72);
-    waveR.position.set(0.10, 0.155, 0.35);
-    const sideL = makeCapsule(0.055, 0.14, mats.hair);
-    sideL.position.set(-0.185, 0.01, 0.19);
-    const sideR = makeCapsule(0.055, 0.14, mats.hair);
-    sideR.position.set(0.185, 0.01, 0.19);
-    const napeSide = new THREE.Mesh(new THREE.SphereGeometry(0.195, 14, 10), mats.hair);
-    napeSide.scale.set(1.04, 0.68, 0.92);
-    napeSide.position.set(0, -0.12, 0.175);
-    side.add(waveL, waveR, sideL, sideR, napeSide);
+    addBaseHair(side);
+    const bangL = makeBox(0.24, 0.05, 0.07, mats.hair);
+    bangL.position.set(-0.08, 0.22, 0.39);
+    const bangR = makeBox(0.14, 0.045, 0.05, mats.hair);
+    bangR.position.set(0.14, 0.22, 0.40);
+    side.add(bangL, bangR);
     head.add(side);
     hairGroups.side = side;
 
-    // ponytail: 元气高马尾
+    // ponytail: 元气像素高马尾
     const ponytail = new THREE.Group();
-    ponytail.add(baseCap());
-    const bang = new THREE.Mesh(new THREE.SphereGeometry(0.10, 12, 8), mats.hair);
-    bang.scale.set(1.65, 0.52, 0.62);
-    bang.position.set(0, 0.168, 0.352);
-    const tie = new THREE.Mesh(new THREE.TorusGeometry(0.048, 0.015, 6, 12), mats.accent);
-    tie.rotation.x = Math.PI / 2 - 0.5;
-    tie.position.set(0, -0.22, 0.31);
-    const tail = makeCapsule(0.068, 0.18, mats.hair);
-    tail.rotation.x = 0.55;
-    tail.position.set(0, -0.28, 0.21);
-    ponytail.add(bang, tie, tail);
+    addBaseHair(ponytail);
+    const bangP = makeBox(0.38, 0.045, 0.06, mats.hair);
+    bangP.position.set(0, 0.22, 0.395);
+    const tie = makeBox(0.14, 0.06, 0.06, mats.accent);
+    tie.position.set(0, -0.265, 0.33);
+    const tail = makeBox(0.14, 0.12, 0.26, mats.hair);
+    tail.position.set(0, -0.32, 0.20);
+    tail.rotation.x = 0.26;
+    ponytail.add(bangP, tie, tail);
     head.add(ponytail);
     hairGroups.ponytail = ponytail;
 
-    // bob: 柔顺齐肩短发
+    // bob: 乖巧齐肩短发
     const bob = new THREE.Group();
-    bob.add(baseCap());
-    const bangB = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 8), mats.hair);
-    bangB.scale.set(1.75, 0.52, 0.62);
-    bangB.position.set(0, 0.165, 0.348);
-    const bobBack = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.23, 0.27, 14), mats.hair);
-    bobBack.rotation.x = Math.PI / 2;
-    bobBack.scale.set(1.04, 0.72, 1.0);
-    bobBack.position.set(0, -0.08, 0.12);
-    bob.add(bangB, bobBack);
+    addBaseHair(bob);
+    const bangB = makeBox(0.40, 0.045, 0.06, mats.hair);
+    bangB.position.set(0, 0.22, 0.395);
+    const backLow = makeBox(0.48, 0.13, 0.18, mats.hair);
+    backLow.position.set(0, -0.19, 0.06);
+    bob.add(bangB, backLow);
     head.add(bob);
     hairGroups.bob = bob;
   };
   buildHair();
 
-  // 学士帽与动态金流苏
+  // 学士帽与动态金色像素流苏（graduation 专属）
   const gradGroup = new THREE.Group();
-  gradGroup.position.set(0, -0.015, 0.405);
-  const capCrown = new THREE.Mesh(new THREE.CylinderGeometry(0.175, 0.19, 0.10, 16), mats.cap);
-  capCrown.rotation.x = Math.PI / 2;
-  const board = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.032), mats.cap);
+  gradGroup.position.set(0, 0, 0.465);
+  const capCrown = makeBox(0.36, 0.36, 0.07, mats.cap);
+  const board = makeBox(0.54, 0.54, 0.036, mats.cap);
   board.rotation.z = Math.PI / 4;
-  board.position.z = 0.055;
-  const button = new THREE.Mesh(new THREE.SphereGeometry(0.025, 8, 6), mats.tassel);
-  button.position.z = 0.078;
+  board.position.z = 0.045;
+  const button = makeBox(0.055, 0.055, 0.03, mats.tassel);
+  button.position.z = 0.072;
   const tasselPivot = new THREE.Group();
-  tasselPivot.position.set(0.19, 0.08, 0.06);
-  const tasselCord = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 0.24, 6), mats.tassel);
-  tasselCord.rotation.x = Math.PI / 2;
-  tasselCord.position.z = -0.12;
-  const tasselTip = new THREE.Mesh(new THREE.ConeGeometry(0.034, 0.085, 8), mats.tassel);
-  tasselTip.rotation.x = Math.PI / 2;
-  tasselTip.position.z = -0.255;
-  tasselPivot.add(tasselCord, tasselTip);
+  tasselPivot.position.set(0.28, 0.20, 0.048);
+  const tasselCordTop = makeBox(0.26, 0.032, 0.026, mats.tassel);
+  tasselCordTop.position.set(-0.14, -0.09, 0.028);
+  tasselCordTop.rotation.z = 0.62;
+  const tasselCord = makeBox(0.036, 0.036, 0.25, mats.tassel);
+  tasselCord.position.z = -0.115;
+  const tasselTip = makeBox(0.082, 0.082, 0.095, mats.tassel);
+  tasselTip.position.z = -0.26;
+  tasselPivot.add(tasselCordTop, tasselCord, tasselTip);
   gradGroup.add(capCrown, board, button, tasselPivot);
   head.add(gradGroup);
 
@@ -529,13 +618,31 @@ export function createStylizedCharacter(initialConfig = {}) {
     mats.cap.emissive.setHex(p.cap);
     mats.trim.color.setHex(p.trim);
     mats.tassel.color.setHex(p.tassel);
+    mats.tassel.emissive.setHex(p.tassel);
 
-    hoodGroup.visible = Boolean(p.hasHood);
+    const fTex = createPixelFaceTexture(p.skin, p.hair, p.mood || 'smile');
+    if (fTex) {
+      mats.face.map = fTex;
+      mats.face.emissiveMap = fTex;
+      mats.face.needsUpdate = true;
+    }
+    const tfTex = createPixelTorsoTexture(p, 'front');
+    if (tfTex) {
+      mats.torsoFront.map = tfTex;
+      mats.torsoFront.emissiveMap = tfTex;
+      mats.torsoFront.needsUpdate = true;
+    }
+    const tbTex = createPixelTorsoTexture(p, 'back');
+    if (tbTex) {
+      mats.torsoBack.map = tbTex;
+      mats.torsoBack.emissiveMap = tbTex;
+      mats.torsoBack.needsUpdate = true;
+    }
+
     scarfGroup.visible = Boolean(p.hasScarf);
     backpackGroup.visible = Boolean(p.hasBackpack);
     gownGroup.visible = Boolean(p.hasGown);
     gradGroup.visible = Boolean(p.hasCap);
-    badge.visible = Boolean(p.hasBadge);
 
     const style = hairGroups[p.hairStyle] ? p.hairStyle : 'short';
     for (const [k, g] of Object.entries(hairGroups)) g.visible = k === style;
@@ -563,65 +670,58 @@ export function createStylizedCharacter(initialConfig = {}) {
     const jumpCount = anim.jumpCount ?? 0;
 
     let legLTarget = 0, legRTarget = 0, kneeLTarget = 0, kneeRTarget = 0;
-    let armLTarget = 0, armRTarget = 0, elbowLTarget = 0.12, elbowRTarget = 0.12;
-    let armZTarget = 0.08, bodyLean = 0, bodyBob = 0;
-    let stretch = 1;
+    let armLTarget = 0, armRTarget = 0, elbowLTarget = 0.06, elbowRTarget = 0.06;
+    let armZTarget = 0.05, bodyLean = 0, bodyBob = 0;
 
     if (seated) {
-      legLTarget = legRTarget = 1.35;
-      kneeLTarget = kneeRTarget = -1.35;
-      armLTarget = armRTarget = 0.45;
-      elbowLTarget = elbowRTarget = 0.85;
-      armZTarget = 0.14;
-      bodyLean = 0;
-      bodyBob = -0.14;
+      legLTarget = legRTarget = 1.32;
+      kneeLTarget = kneeRTarget = -1.32;
+      armLTarget = armRTarget = 0.42;
+      elbowLTarget = elbowRTarget = 0.72;
+      bodyBob = -0.10;
     } else if (riding) {
       const crank = anim.crankAngle ?? 0;
-      legLTarget = 0.72 + Math.sin(crank) * 0.30;
-      legRTarget = 0.72 - Math.sin(crank) * 0.30;
-      kneeLTarget = -(0.92 + 0.25 * Math.max(0, Math.sin(crank)));
-      kneeRTarget = -(0.92 + 0.25 * Math.max(0, -Math.sin(crank)));
-      armLTarget = armRTarget = 1.15;
-      elbowLTarget = elbowRTarget = 0.22;
-      armZTarget = 0.14;
-      bodyLean = -0.16 - Math.min(0.08, speed * 0.009);
-      bodyBob = Math.sin(state.time * 2.8) * 0.006;
+      legLTarget = 0.68 + Math.sin(crank) * 0.28;
+      legRTarget = 0.68 - Math.sin(crank) * 0.28;
+      kneeLTarget = -(0.86 + 0.22 * Math.max(0, Math.sin(crank)));
+      kneeRTarget = -(0.86 + 0.22 * Math.max(0, -Math.sin(crank)));
+      armLTarget = armRTarget = 1.08;
+      elbowLTarget = elbowRTarget = 0.16;
+      bodyLean = -0.14 - Math.min(0.08, speed * 0.008);
+      bodyBob = Math.sin(state.time * 2.8) * 0.005;
     } else if (airborne) {
-      const tuck = jumpCount >= 2 ? 0.68 : 0.48;
+      const tuck = jumpCount >= 2 ? 0.56 : 0.38;
       legLTarget = tuck;
-      legRTarget = tuck * 0.75;
-      kneeLTarget = kneeRTarget = jumpCount >= 2 ? -1.18 : -0.92;
-      armLTarget = armRTarget = -0.34;
-      elbowLTarget = elbowRTarget = 0.38;
-      armZTarget = 0.62;
-      bodyLean = jumpCount >= 2 ? -0.1 : -0.04;
-      stretch = 1 + Math.max(-0.03, Math.min(0.06, (anim.vz ?? 0) * 0.01));
+      legRTarget = tuck * 0.72;
+      kneeLTarget = kneeRTarget = jumpCount >= 2 ? -0.95 : -0.72;
+      armLTarget = armRTarget = -0.32;
+      armZTarget = 0.45;
+      bodyLean = jumpCount >= 2 ? -0.08 : -0.03;
     } else if (moving) {
-      state.phase += dt * speed * (running ? 1.45 : 1.92);
+      state.phase += dt * speed * (running ? 1.5 : 2.05);
       const motion = Math.min(1, speed / (running ? 7.2 : 4.6));
-      const swing = (running ? 0.85 : 0.56) * motion;
+      const swing = (running ? 0.82 : 0.54) * motion;
       const s = Math.sin(state.phase);
       legLTarget = s * swing;
       legRTarget = -s * swing;
-      kneeLTarget = -Math.max(0, -s) * (running ? 0.98 : 0.48) * motion;
-      kneeRTarget = -Math.max(0, s) * (running ? 0.98 : 0.48) * motion;
-      armLTarget = -s * swing * 0.72;
-      armRTarget = s * swing * 0.72;
-      elbowLTarget = elbowRTarget = running ? 0.78 : 0.26;
-      armZTarget = 0.08;
-      bodyLean = -(running ? 0.14 : 0.05) * motion;
-      bodyBob = Math.abs(Math.sin(state.phase * 2)) * (running ? 0.042 : 0.022) - 0.012;
+      kneeLTarget = -Math.max(0, -s) * (running ? 0.72 : 0.32) * motion;
+      kneeRTarget = -Math.max(0, s) * (running ? 0.72 : 0.32) * motion;
+      armLTarget = -s * swing * 0.76;
+      armRTarget = s * swing * 0.76;
+      elbowLTarget = elbowRTarget = running ? 0.58 : 0.16;
+      bodyLean = -(running ? 0.11 : 0.04) * motion;
+      bodyBob = Math.abs(Math.sin(state.phase * 2)) * (running ? 0.032 : 0.018);
     } else {
-      bodyBob = Math.sin(state.time * 2.1) * 0.01;
-      armLTarget = Math.sin(state.time * 1.45) * 0.03;
-      armRTarget = -Math.sin(state.time * 1.45) * 0.03;
+      bodyBob = Math.sin(state.time * 2.1) * 0.008;
+      armLTarget = Math.sin(state.time * 1.45) * 0.025;
+      armRTarget = -Math.sin(state.time * 1.45) * 0.025;
       if (state.waveTimer > 0) {
         armRTarget = 2.15 + Math.sin(state.time * 14) * 0.28;
-        elbowRTarget = 0.35;
+        elbowRTarget = 0.22;
       }
     }
 
-    const rate = riding ? 12 : airborne ? 13 : 15;
+    const rate = riding ? 12 : airborne ? 13 : 16;
     legL.rotation.x = damp(legL.rotation.x, legLTarget, rate, dt);
     legR.rotation.x = damp(legR.rotation.x, legRTarget, rate, dt);
     kneeL.rotation.x = damp(kneeL.rotation.x, kneeLTarget, rate, dt);
@@ -633,16 +733,10 @@ export function createStylizedCharacter(initialConfig = {}) {
     elbowL.rotation.x = damp(elbowL.rotation.x, elbowLTarget, rate, dt);
     elbowR.rotation.x = damp(elbowR.rotation.x, elbowRTarget, rate, dt);
     upperBody.rotation.x = damp(upperBody.rotation.x, bodyLean, 10, dt);
-    upperBody.position.z = 0.74 + bodyBob;
+    upperBody.position.z = 0.66 + bodyBob;
 
-    // 头部平滑注视
     state.lookYaw = damp(state.lookYaw, state.targetLookYaw, 7.5, dt);
     head.rotation.z = -state.lookYaw;
-
-    visual.scale.z = damp(visual.scale.z, stretch, 14, dt);
-    const inv = 1 / Math.sqrt(Math.max(0.5, visual.scale.z));
-    visual.scale.x = damp(visual.scale.x, inv, 14, dt);
-    visual.scale.y = damp(visual.scale.y, inv, 14, dt);
 
     if (gradGroup.visible) {
       tasselPivot.rotation.y = Math.sin(state.time * 3.1) * 0.12 + (moving ? Math.sin(state.phase) * 0.12 : 0);
@@ -651,12 +745,8 @@ export function createStylizedCharacter(initialConfig = {}) {
   };
 
   const dispose = () => {
-    root.traverse(obj => {
-      if (obj.geometry) obj.geometry.dispose();
-    });
+    // 绝不 dispose 共享几何体 SHARED_BOX / SHARED_PLANE 及全局缓存贴图
     for (const m of Object.values(mats)) m.dispose();
-    faceMat.dispose();
-    badgeMat.dispose();
   };
 
   return {
@@ -687,7 +777,7 @@ export function createStylizedCharacter(initialConfig = {}) {
   };
 }
 
-/** 主角封装（带柔和接触阴影盘与 4 套长大穿搭预设）。 */
+/** 主角封装（带贴地柔和接触阴影与 4 套长大穿搭预设）。 */
 export class PlayerAvatar {
   constructor(scene) {
     this.scene = scene;
@@ -705,14 +795,14 @@ export class PlayerAvatar {
     scene.add(this.root);
 
     this.shadow = new THREE.Mesh(
-      new THREE.PlaneGeometry(1.05, 1.05),
+      new THREE.PlaneGeometry(0.96, 0.96),
       new THREE.MeshBasicMaterial({
         map: getSoftShadowTexture(),
         transparent: true,
-        opacity: 0.54,
+        opacity: 0.68,
         depthWrite: false,
         polygonOffset: true,
-        polygonOffsetFactor: -2,
+        polygonOffsetFactor: -3,
       }),
     );
     this.shadow.renderOrder = 4;
@@ -755,9 +845,11 @@ export class PlayerAvatar {
   setShadow(x, y, groundZ, height = 0) {
     if (this.firstPersonHidden) return;
     const s = Math.max(0.55, Math.min(1, 1 - height * 0.07));
-    this.shadow.position.set(x, y, groundZ + 0.032);
+    // 广场底层铺装实际位于 z≈0.11~0.13m，低海拔地面阴影略抬升以免被铺装盖住
+    const shadowZ = groundZ < 0.05 ? groundZ + 0.145 : groundZ + 0.035;
+    this.shadow.position.set(x, y, shadowZ);
     this.shadow.scale.set(s, s, 1);
-    this.shadow.material.opacity = 0.54 * Math.max(0.28, 1 - height * 0.09);
+    this.shadow.material.opacity = 0.68 * Math.max(0.25, 1 - height * 0.09);
   }
 
   update(dt, anim = {}) {
@@ -772,4 +864,4 @@ export class PlayerAvatar {
   }
 }
 
-export { OUTFIT_CONFIGS };
+export { OUTFIT_CONFIGS, SHARED_BOX, SHARED_PLANE, createPixelFaceTexture };

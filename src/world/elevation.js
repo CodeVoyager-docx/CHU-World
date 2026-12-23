@@ -109,8 +109,24 @@ export class ElevationField {
   }
 
   /**
+   * 逸夫图书馆正面大台阶（实测原版 Item 0 三维网格）：
+   * - 台阶 X 范围：[-13.50, 7.50]，Y 范围：[70.42, 81.15]，共 23 级离散踏步
+   * - 每级踏宽 0.46652m、踏高 0.16875m，从 z=0.31m 阶梯升至 z=4.36m
+   * - 二层入口大平台：x∈[-13.6, 7.6], y∈[81.15, 87.2]，恒定 z=4.36m（北侧由建筑外墙 y≈83.8~85.6 封口）
+   */
+  libraryStairElevation(x, y) {
+    if (x < -13.6 || x > 7.6 || y < 69.95 || y > 87.2) return null;
+    if (y < 70.42) return 0.31;
+    if (y < 81.15) {
+      const stepIdx = Math.min(23, Math.floor((y - 70.42) / 0.46652) + 1);
+      return 0.31 + stepIdx * 0.16875;
+    }
+    return 4.36;
+  }
+
+  /**
    * 高度敏感地面高程采样。
-   * - 无参调用 `sample(x, y)` 默认 `currentZ = 0`，桥下地面绝不会误判到 +5.5m 桥面。
+   * - 无参调用 `sample(x, y)` 默认 `currentZ = 0`，桥下/平台下地面绝不会误判到高层。
    * - 行走/骑行/开车时传入当前 `z` 与可选 `{ prevZ, stepUp }`，上坡/上阶梯顺滑跟随，桥下直行保持 0。
    */
   sample(x, y, currentZ = 0, options = {}) {
@@ -121,6 +137,7 @@ export class ElevationField {
 
     const stair = this.stairElevation(x, y);
     const community = this.communityElevation(x, y);
+    const libStair = this.libraryStairElevation(x, y);
 
     let best = 0;
     let hasNegativeStair = false;
@@ -139,6 +156,13 @@ export class ElevationField {
       const reachable = community <= ceiling && (community <= 0.35 || Math.max(zRef, prevZ) >= community - 1.15);
       if (reachable) {
         best = Math.max(best, community);
+      }
+    }
+
+    if (libStair !== null && !hasNegativeStair) {
+      const reachable = libStair <= ceiling && (libStair <= 0.45 || Math.max(zRef, prevZ) >= libStair - 1.15);
+      if (reachable) {
+        best = Math.max(best, libStair);
       }
     }
 

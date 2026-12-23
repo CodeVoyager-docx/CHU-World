@@ -1,8 +1,8 @@
 /** 全局常量：坐标单位均为米，+X 东、+Y 北、+Z 上。 */
 
 export const SPAWN_POINT = Object.freeze({
-  x: -3.0,
-  y: 28.0,
+  x: -0.6,
+  y: 26.5,
   z: 0.0,
   yaw: 0.0,
   pitch: -0.14,
@@ -50,11 +50,11 @@ export const SHUTTLE_SCHEDULE = Object.freeze({
   BUS_COUNT: 4,
 });
 
-/** 优先支持门口 [F] 进入 + 室内自由行走的核心建筑清单 */
-export const PRIORITY_ENTERABLE_IDS = Object.freeze([
-  'LIB', 'D21A', 'D21B', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4',
-  'WMA', 'WMB', 'WMC', 'WMD', 'WME', 'WX1', 'WX2', 'WX3', 'WX4', 'WH1', 'WH2',
+/** 允许进入室内漫游的建筑白名单（仅逸夫图书馆与四大食堂） */
+export const ENTERABLE_IDS = Object.freeze([
+  'LIB', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4',
 ]);
+export const ENTERABLE_ID_SET = new Set(ENTERABLE_IDS);
 
 export const OUTFIT_PRESETS = Object.freeze([
   { id: 'changda-blue', name: '长大蓝卫衣', desc: '长安蓝连帽卫衣 · 青春百搭' },

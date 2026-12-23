@@ -52,7 +52,14 @@ describe('动态 NPC 生态', () => {
       expect(movedAny).toBe(true);
 
       const oldLine = walker.line;
-      const nextLine = mgr.interactWith(walker);
+      const talkHit = mgr.findNearestTalkable(walker.x + 1.2, walker.y, 3.0);
+      expect(talkHit).not.toBeNull();
+      expect(talkHit.npc).toBeTruthy();
+      expect(typeof talkHit.npc.id).toBe('string');
+      expect(talkHit.distance).toBeLessThanOrEqual(3.0);
+      expect(mgr.findNearestTalkable(5000, 5000, 3.0)).toBeNull();
+
+      const nextLine = mgr.interactWith(talkHit.npc);
       expect(typeof nextLine).toBe('string');
       expect(nextLine.length).toBeGreaterThan(4);
       expect(nextLine === oldLine || nextLine !== oldLine).toBe(true);

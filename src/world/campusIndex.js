@@ -1,7 +1,7 @@
 /**
  * 校园索引：129 处信息点、489 组 GeoJSON、建筑/室内视点、搜索别名与大地图绘制数据。
  */
-import { BIKE_STATIONS, MAP_FILTERS, SITE_BOUNDARY_ID } from './constants.js';
+import { BIKE_STATIONS, ENTERABLE_ID_SET, MAP_FILTERS, SITE_BOUNDARY_ID } from './constants.js';
 import {
   normalizeRing,
   pointInPolygon,
@@ -162,6 +162,7 @@ export function buildCampusIndex(meta) {
   const indoorAccess = new Map();
   const stopsByBuilding = new Map();
   for (const site of sites) {
+    if (!ENTERABLE_ID_SET.has(site.id)) continue;
     const roomRows = roomsBySite.get(site.id) ?? [];
     const ownStops = stopsBySite.get(site.id) ?? [];
     const ownStalls = stalls.filter(s => s.key === site.id);
@@ -240,6 +241,7 @@ export function buildCampusIndex(meta) {
   // 室内视点（食堂楼层、图书馆阅览层、生活荟等）同样可被目录搜索。
   for (const stop of stops) {
     if (!stop.inside || !stop.key || !Array.isArray(stop.eye) || !Array.isArray(stop.target)) continue;
+    if (!indoorAccess.has(stop.key)) continue;
     const site = byId.get(stop.key);
     if (!site) continue;
     searchItems.push({
@@ -277,7 +279,7 @@ export function buildCampusIndex(meta) {
       site,
       stop: stall,
       aliases,
-      indoor: true,
+      indoor: indoorAccess.has(stall.key),
       searchText: norm(`${stall.name} ${stall.id} ${site.name} 食堂 餐厅 档口 ${stall.side ?? ''} ${stall.note ?? ''}`),
     });
   }
@@ -298,7 +300,7 @@ export function buildCampusIndex(meta) {
       site,
       stop: shop,
       aliases,
-      indoor: true,
+      indoor: indoorAccess.has(shop.key),
       searchText: norm(`${shop.name} ${shop.id} ${site.name} 1951 商业街 店铺 ${shop.side ?? ''} ${shop.note ?? ''}`),
     });
   }
@@ -419,6 +421,18 @@ export function buildCampusIndex(meta) {
         const room = clamp(Math.round(Number(opts.room) || 1), 1, roomCount);
         const row = rows[room - 1];
         const shot = roomShot(site, row, Boolean(opts.reverse));
+        // 根据房间真实局部坐标生成四面墙内框多边形，确保出生点严格位于框内，杜绝穿墙悬空于中庭
+        const isDorm = isDormSite(site);
+        const shared = ['west', 'grad', 'north', 'new23'].includes(row[2]);
+        const minX = isDorm ? -1.45 : -3.0;
+        const maxX = isDorm ? 1.45 : 3.0;
+        const minY = isDorm ? 0.35 : -5.6;
+        const maxY = isDorm ? (shared ? 5.15 : 4.25) : 4.2;
+        const p0 = roomPoint(row, minX, minY, 0);
+        const p1 = roomPoint(row, maxX, minY, 0);
+        const p2 = roomPoint(row, maxX, maxY, 0);
+        const p3 = roomPoint(row, minX, maxY, 0);
+        const roomPolygon = [[[p0[0], p0[1]], [p1[0], p1[1]], [p2[0], p2[1]], [p3[0], p3[1]]]];
         return {
           key,
           buildingName: site.name,
@@ -431,6 +445,7 @@ export function buildCampusIndex(meta) {
           levels,
           stopIndex: 0,
           stopCount: 0,
+          roomPolygon,
           ...shot,
         };
       }

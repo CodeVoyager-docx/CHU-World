@@ -14,6 +14,9 @@ export class Minimap {
     this.scale = 0.295;
     this.logical = 132;
     this._lastDraw = 0;
+    this._lastX = Infinity;
+    this._lastY = Infinity;
+    this._lastYaw = Infinity;
   }
 
   setModel(model, stations = null) {
@@ -65,11 +68,20 @@ export class Minimap {
 
   update(player, controller, force = false) {
     if (!this.model) return;
+    const yaw = controller?.yaw ?? player.heading ?? 0;
+    const now = performance.now();
+    const elapsed = now - this._lastDraw;
+    if (!force && elapsed < 90) return;
+    const moved = Math.hypot(player.x - this._lastX, player.y - this._lastY);
+    const turned = Math.abs(yaw - this._lastYaw);
+    if (!force && moved < 0.25 && turned < 0.02 && elapsed < 400) return;
+
     this.player.x = player.x;
     this.player.y = player.y;
-    this.player.yaw = controller?.yaw ?? player.heading ?? 0;
-    const now = performance.now();
-    if (!force && now - this._lastDraw < 48) return;
+    this.player.yaw = yaw;
+    this._lastX = player.x;
+    this._lastY = player.y;
+    this._lastYaw = yaw;
     this._lastDraw = now;
 
     const ctx = this.ctx;

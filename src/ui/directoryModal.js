@@ -190,15 +190,16 @@ export class DirectoryModal {
     }
     // 档口 / 店铺 / 室内视点（带所属建筑）
     const site = item.site;
+    const canEnter = Boolean(site && this.index.getIndoorAccess(site.id));
     this.detailEl.innerHTML = `
       <div class="detail-card">
         <span class="side-eyebrow">${escapeHtml(item.typeLabel || '室内点位')} · ${escapeHtml(site?.name || '')}</span>
         <h3>${escapeHtml(item.name)}</h3>
-        <p>${escapeHtml(item.subtitle || '')}。可传送到所属建筑，并直接进入该室内视点。</p>
-        <div class="map-side-tags"><span class="side-tag">${escapeHtml(item.typeLabel || '室内')}</span><span class="side-tag">三维内景</span></div>
+        <p>${escapeHtml(item.subtitle || '')}。${canEnter ? '可传送到所属建筑，并直接进入该室内视点。' : '可传送到所属建筑外侧查看。'}</p>
+        <div class="map-side-tags"><span class="side-tag">${escapeHtml(item.typeLabel || '点位')}</span>${canEnter ? '<span class="side-tag">三维内景</span>' : ''}</div>
         <div class="detail-actions">
           ${site ? '<button class="primary-button" data-dir-action="teleport-site" type="button">传送至楼外</button>' : ''}
-          <button class="secondary-button" data-dir-action="indoor-stop" type="button">进入该室内点位</button>
+          ${canEnter ? '<button class="secondary-button" data-dir-action="indoor-stop" type="button">进入该室内点位</button>' : ''}
           ${site ? '<button class="secondary-button" data-dir-action="map" type="button">在大地图查看</button>' : ''}
         </div>
       </div>`;
@@ -209,7 +210,8 @@ export class DirectoryModal {
     if (!item) return;
     if (item.type === 'station') this._runAction('teleport-station', item);
     else if (item.type === 'site') this._runAction('teleport-site', item);
-    else this._runAction('indoor-stop', item);
+    else if (item.site && this.index.getIndoorAccess(item.site.id)) this._runAction('indoor-stop', item);
+    else this._runAction('teleport-site', item);
   }
 
   _runAction(action, item) {
@@ -228,9 +230,15 @@ export class DirectoryModal {
       this.callbacks.onEnterIndoor?.(site.id);
     } else if (action === 'indoor-stop') {
       const buildingKey = item.buildingKey ?? item.site?.id;
-      if (!buildingKey) return;
+      if (!buildingKey || !this.index.getIndoorAccess(buildingKey)) return;
       this.close();
-      this.callbacks.onEnterIndoor?.(buildingKey, { stopName: item.stop?.name ?? item.name, focus: item.stop?.focus });
+      this.callbacks.onEnterIndoor?.(buildingKey, {
+        stopName: item.stop?.name ?? item.name,
+        level: item.stop?.level,
+        eye: item.stop?.eye,
+        target: item.stop?.target,
+        focus: item.stop?.focus,
+      });
     } else if (action === 'map' && site) {
       this.close();
       this.callbacks.onOpenMap?.(site.id);

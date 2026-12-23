@@ -28,14 +28,18 @@ describe('步行 / 跳跃 / 7MA 单车真实速度 / 校园汽车物理', () => 
     expect(p.jumpCount).toBe(0);
   });
 
-  it('7MA 单车速度校准为真实校园速度（巡航 ~18 km/h，冲刺 ~25 km/h）', () => {
+  it('7MA 单车提速优化：0.45s 起步破 14 km/h，巡航 ~22.3 km/h，冲刺 ~31.7 km/h', () => {
     const b = createBikeState(0, 0, 0, 0);
-    for (let i = 0; i < 150; i++) stepBike(b, { forward: 1, steer: 0, run: false }, 1 / 60);
-    expect(b.speedKmh).toBeCloseTo(18, 0);
+    // 0.45s（27 帧 @60fps）起步爆发加速测试
+    for (let i = 0; i < 27; i++) stepBike(b, { forward: 1, steer: 0, run: false }, 1 / 60);
+    expect(b.speedKmh).toBeGreaterThan(14);
+
+    for (let i = 0; i < 120; i++) stepBike(b, { forward: 1, steer: 0, run: false }, 1 / 60);
+    expect(b.speedKmh).toBeCloseTo(22.3, 0);
 
     for (let i = 0; i < 120; i++) stepBike(b, { forward: 1, steer: 0, run: true }, 1 / 60);
-    expect(b.speedKmh).toBeGreaterThan(23);
-    expect(b.speedKmh).toBeLessThanOrEqual(25.5);
+    expect(b.speedKmh).toBeGreaterThan(29);
+    expect(b.speedKmh).toBeLessThanOrEqual(32.5);
 
     stepBike(b, { forward: 1, steer: 1 }, 1 / 60);
     expect(b.lean).not.toBe(0);

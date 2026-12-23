@@ -2,7 +2,10 @@ node_modules/
 dist/
 .DS_Store
 自由漫游分享版.html
-自由漫游精简版.html
+3D资产：CHD渭水校区自由漫游.html
+基于3D资产：自由漫游分享版.html
+.workbuddy/
 public/assets/
 test-results/
 *.log
+.codegraph/

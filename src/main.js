@@ -20,8 +20,9 @@ import { DirectoryModal } from './ui/directoryModal.js';
 import { createMapBaseCache } from './ui/mapDrawing.js';
 import { Hud } from './ui/hud.js';
 import { SettingsModal } from './ui/settingsModal.js';
+import { pointInPolygon, toPolygon } from './physics/collision.js';
 import {
-  ACTIVITY_PRESETS, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, SPAWN_POINT, TIME_PRESETS, WEATHER_PRESETS,
+  ACTIVITY_PRESETS, ENTERABLE_ID_SET, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, SPAWN_POINT, TIME_PRESETS, WEATHER_PRESETS,
 } from './world/constants.js';
 
 const $ = id => document.getElementById(id);
@@ -54,10 +55,13 @@ let booted = false;
 let pointerDrag = null;
 let lastTime = 0;
 let nextStatusAt = 0;
+let nextInteractAt = 0;
+let lastTickErrLogAt = 0;
 let jumpQueued = false;
 let doubleTapSprint = false;
 let lastTap = null;
 let currentInteract = null;
+let doorCooldown = 0;
 const keys = new Set();
 
 const app = {
@@ -81,6 +85,7 @@ const app = {
   currentZone: '逸夫图书馆附近',
   teleportCount: 0,
   frameCount: 0,
+  tickErrorCount: 0,
   bootError: null,
 };
 
@@ -364,6 +369,15 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
   return true;
 }
 
+function playDoorTransition() {
+  const el = $('door-transition');
+  if (!el) return;
+  el.classList.remove('is-active');
+  void el.offsetWidth;
+  el.classList.add('is-active');
+  setTimeout(() => el.classList.remove('is-active'), 260);
+}
+
 function handleSummonBike() {
   if (!app.ready) return;
   if (app.mode === 'indoor-roam') {
@@ -383,26 +397,66 @@ function handleSummonBike() {
     return;
   }
   startBikeRiding(rec);
-  hud.toast(near ? `已骑上附近的${rec.name}` : '已在身边召唤 7MA 共享单车（巡航 18 / 冲刺 25 km/h）', { tone: 'success' });
+  hud.toast(near ? `已骑上附近的${rec.name}` : '已在身边召唤 7MA 共享单车（巡航 22 / 冲刺 32 km/h）', { tone: 'success' });
 }
 
-function enterBuilding(siteId, floorIndex = null) {
+function enterBuilding(siteId, floorOrOpts = null, { transition = false } = {}) {
   if (!app.ready) return false;
+  if (!ENTERABLE_ID_SET.has(siteId)) {
+    hud.toast('当前仅开放逸夫图书馆与四大食堂室内漫游', { tone: 'warn' });
+    return false;
+  }
   const info = indoorManager.getBuildingFloors(siteId);
   if (!info?.floors?.length) {
     hud.toast('该建筑暂未开放室内漫游', { tone: 'warn' });
     return false;
   }
   if (app.vehicleKind) exitCurrentVehicle({ announce: false });
+  if (transition) playDoorTransition();
 
-  const targetIdx = floorIndex != null
-    ? clamp(floorIndex, 0, info.floors.length - 1)
-    : info.defaultIndex;
+  const stopOpts = floorOrOpts && typeof floorOrOpts === 'object' ? floorOrOpts : null;
+  let targetIdx = info.defaultIndex;
+  if (typeof floorOrOpts === 'number' && Number.isFinite(floorOrOpts)) {
+    targetIdx = clamp(Math.floor(floorOrOpts), 0, info.floors.length - 1);
+  } else if (stopOpts) {
+    const lvl = Number(stopOpts.level);
+    if (Number.isFinite(lvl)) {
+      const match = info.floors.findIndex(fl => fl.level === lvl);
+      if (match >= 0) targetIdx = match;
+    } else if (stopOpts.stopName) {
+      const st = info.stops?.find(s => s.name === stopOpts.stopName);
+      if (st && Number.isFinite(Number(st.level))) {
+        const match = info.floors.findIndex(fl => fl.level === Number(st.level));
+        if (match >= 0) targetIdx = match;
+      }
+    }
+  }
   const f = info.floors[targetIdx];
+  const matchedStop = stopOpts?.stopName ? info.stops?.find(s => s.name === stopOpts.stopName) : null;
+  const eyeArr = Array.isArray(stopOpts?.eye) ? stopOpts.eye : matchedStop?.eye;
+  const targetArr = Array.isArray(stopOpts?.target) ? stopOpts.target : matchedStop?.target;
+  const walkPoly = toPolygon(f.walkPolygon ?? info.site.polygon);
+  let spawnX = f.x;
+  let spawnY = f.y;
+  let spawnYaw = f.yaw;
+  let floorLabelName = f.name;
+  if (Array.isArray(eyeArr) && eyeArr.length >= 2 && Number.isFinite(eyeArr[0]) && Number.isFinite(eyeArr[1])) {
+    if (!walkPoly || pointInPolygon(eyeArr[0], eyeArr[1], walkPoly)) {
+      spawnX = eyeArr[0];
+      spawnY = eyeArr[1];
+      if (Array.isArray(targetArr) && targetArr.length >= 2) {
+        spawnYaw = Math.atan2(targetArr[0] - spawnX, targetArr[1] - spawnY);
+      }
+      if (stopOpts?.stopName) floorLabelName = stopOpts.stopName;
+    }
+  }
+
   const ent = indoorManager.getEntranceBySiteId(siteId);
-  const returnPos = ent
-    ? { x: ent.x, y: ent.y, z: elevation.sample(ent.x, ent.y, 0), yaw: ent.facingYaw + Math.PI }
-    : { x: app.player.x, y: app.player.y, z: app.player.z, yaw: controller.yaw };
+  const returnPos = ent?.returnPos
+    ? { ...ent.returnPos }
+    : ent
+      ? { x: ent.x, y: ent.y, z: ent.z ?? elevation.sample(ent.x, ent.y, 0), yaw: (ent.facingYaw ?? 0) + Math.PI }
+      : { x: app.player.x, y: app.player.y, z: app.player.z, yaw: controller.yaw };
 
   app.indoor = {
     site: info.site,
@@ -411,16 +465,19 @@ function enterBuilding(siteId, floorIndex = null) {
     returnPos: app.mode === 'indoor-roam' && app.indoor?.site?.id === siteId ? app.indoor.returnPos : returnPos,
   };
   app.mode = 'indoor-roam';
-  app.player.x = f.x;
-  app.player.y = f.y;
+  doorCooldown = 1.8;
+  nextInteractAt = 0;
+  app.player.x = spawnX;
+  app.player.y = spawnY;
   app.player.z = f.z;
   app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
-  app.player.heading = f.yaw;
+  app.player.heading = spawnYaw;
   app.player.onGround = true; app.player.jumpCount = 0;
   controller.setMode('indoor-roam');
-  controller.yaw = f.yaw;
+  controller.yaw = spawnYaw;
   controller.pitch = -0.08;
-  controller.zoomGoal = 4.2;
+  controller.zoomGoal = 4.0;
+  indoorManager.setIndoorExitPortal(f, info.site.polygon);
 
   npcManager.setVisible(false);
   hud.renderNpcBubbles([]);
@@ -428,14 +485,14 @@ function enterBuilding(siteId, floorIndex = null) {
   hud.updateVehicleHUD(null);
   hud.setIndoorHUD(true, {
     buildingName: info.site.name,
-    currentFloorName: f.name,
+    currentFloorName: floorLabelName,
     floors: info.floors,
     currentIndex: targetIdx,
   }, idx => switchIndoorFloor(idx));
 
   app.currentZone = `室内 · ${info.site.name}`;
   hud.updateStatus({ zone: app.currentZone });
-  hud.toast(`已进入 ${info.site.name} · 可用 WASD 自由走动`, { tone: 'success' });
+  hud.toast(`已进入 ${info.site.name}${stopOpts?.stopName ? ` · ${stopOpts.stopName}` : ''} · 走到绿色门垫或按 Esc 离开`, { tone: 'success' });
   return true;
 }
 
@@ -444,12 +501,14 @@ function switchIndoorFloor(floorIdx) {
   const idx = clamp(floorIdx, 0, app.indoor.floors.length - 1);
   const f = app.indoor.floors[idx];
   app.indoor.currentIndex = idx;
+  doorCooldown = 1.2;
   app.player.x = f.x;
   app.player.y = f.y;
   app.player.z = f.z;
   app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
   app.player.heading = f.yaw;
   controller.yaw = f.yaw;
+  indoorManager.setIndoorExitPortal(f, app.indoor.site.polygon);
   hud.setIndoorHUD(true, {
     buildingName: app.indoor.site.name,
     currentFloorName: f.name,
@@ -458,11 +517,15 @@ function switchIndoorFloor(floorIdx) {
   }, i => switchIndoorFloor(i));
 }
 
-function exitIndoor({ announce = true } = {}) {
+function exitIndoor({ announce = true, transition = false } = {}) {
   if (app.mode !== 'indoor-roam') return;
+  if (transition) playDoorTransition();
   const ret = app.indoor?.returnPos;
   app.mode = 'roam';
   app.indoor = null;
+  doorCooldown = 1.8;
+  nextInteractAt = 0;
+  indoorManager.clearIndoorExitPortal();
   controller.returnToRoam();
   controller.zoomGoal = SPAWN_POINT.zoom;
   if (ret) {
@@ -479,7 +542,7 @@ function exitIndoor({ announce = true } = {}) {
   app.currentZone = index.zoneFor(app.player.x, app.player.y);
   hud.updateStatus({ zone: app.currentZone });
   clearInputState();
-  if (announce) hud.toast('已离开建筑回到室外正门');
+  if (announce) hud.toast('已回到室外正门');
 }
 
 function teleportTo({ x, y, label = '安全落点', siteId = null } = {}) {
@@ -523,6 +586,7 @@ function teleportTo({ x, y, label = '安全落点', siteId = null } = {}) {
   app.currentZone = index.zoneFor(safe.x, safe.y);
   hud.updateStatus({ zone: app.currentZone });
   app.teleportCount++;
+  nextInteractAt = 0;
   hud.toast(`已传送至 ${label}`, { tone: 'success' });
   return true;
 }
@@ -544,26 +608,43 @@ function goHome() {
 function computeInteractTarget() {
   if (app.mode === 'indoor-roam' || app.vehicleKind || anyModalOpen()) return null;
 
-  // 优先级：1) 建筑正门  2) 运营中小白  3) 路面单车/汽车  4) 附近动态 NPC 搭话
-  const ent = indoorManager.findNearestEntrance(app.player.x, app.player.y, 4.6);
-  if (ent) return { kind: 'entrance', label: `进入 ${ent.entrance.name}`, payload: ent.entrance };
+  // 建筑正门改为直接走过发光门垫自动进入，[F] 仅保留给载具与同学互动。
+  // 按有效距离择优（小白加 1.2m 权重避免远距离路过劫持近身搭话/骑车）。
+  const px = app.player.x;
+  const py = app.player.y;
+  const candidates = [];
 
-  const bus = shuttleManager.findNearestBoardable(app.player.x, app.player.y, 6.2);
-  if (bus) return { kind: 'shuttle', label: `搭乘小白通勤车（下一站：${bus.nextStopName}）`, payload: bus.bus };
-
-  const veh = vehicleManager.findNearestInteractable(app.player.x, app.player.y, { bikeRange: 3.2, carRange: 4.2 });
-  if (veh) {
-    return {
-      kind: veh.kind,
-      label: veh.kind === 'car' ? `驾驶 ${veh.name}` : `骑走 ${veh.name}`,
-      payload: veh,
-    };
+  const bus = shuttleManager.findNearestBoardable(px, py, 6.2);
+  if (bus) {
+    candidates.push({
+      score: (bus.distance ?? 5.0) + 1.2,
+      target: { kind: 'shuttle', label: `搭乘小白通勤车（下一站：${bus.nextStopName}）`, payload: bus.bus },
+    });
   }
 
-  const talk = npcManager.findNearestTalkable(app.player.x, app.player.y, 3.0);
-  if (talk) return { kind: 'npc', label: '与同学打招呼', payload: talk.npc };
+  const veh = vehicleManager.findNearestInteractable(px, py, { bikeRange: 3.2, carRange: 4.2 });
+  if (veh) {
+    candidates.push({
+      score: veh.distance ?? Math.hypot((veh.x ?? px) - px, (veh.y ?? py) - py),
+      target: {
+        kind: veh.kind,
+        label: veh.kind === 'car' ? `驾驶 ${veh.name}` : `骑走 ${veh.name}`,
+        payload: veh,
+      },
+    });
+  }
 
-  return null;
+  const talk = npcManager.findNearestTalkable(px, py, 3.0);
+  if (talk) {
+    candidates.push({
+      score: talk.distance ?? 3.0,
+      target: { kind: 'npc', label: '与同学打招呼', payload: talk.npc },
+    });
+  }
+
+  if (!candidates.length) return null;
+  candidates.sort((a, b) => a.score - b.score);
+  return candidates[0].target;
 }
 
 function handleInteractAction() {
@@ -578,12 +659,10 @@ function handleInteractAction() {
   }
   const target = computeInteractTarget();
   if (!target) {
-    hud.toast('附近没有可交互目标 · 按 B 可召唤 7MA 单车', { tone: 'warn', duration: 1800 });
+    hud.toast('附近没有可交互目标 · 走过建筑门垫可自动进出，按 B 召唤 7MA', { tone: 'warn', duration: 2000 });
     return;
   }
-  if (target.kind === 'entrance') {
-    enterBuilding(target.payload.siteId);
-  } else if (target.kind === 'shuttle') {
+  if (target.kind === 'shuttle') {
     startShuttleRiding(target.payload);
   } else if (target.kind === 'bike') {
     const rec = vehicleManager.enterCandidate(target.payload);
@@ -778,6 +857,7 @@ function tick(now, initial = false) {
   app.frameCount++;
 
   // 更新校园时钟与小白环校运营
+  if (doorCooldown > 0) doorCooldown = Math.max(0, doorCooldown - dt);
   clock.step(dt);
   shuttleManager.update(dt);
   if (!clock.isShuttleOperating() && app.vehicleKind === 'shuttle') {
@@ -839,8 +919,15 @@ function tick(now, initial = false) {
       sub: `<kbd>F</kbd> 下车 · <kbd>R</kbd> 喇叭 · 限速 45`,
     });
   } else {
-    const walkOpts = app.mode === 'indoor-roam' && app.indoor
-      ? { indoorPolygon: app.indoor.site.polygon, floorZ: app.indoor.floors[app.indoor.currentIndex].z }
+    const activeFloor = app.mode === 'indoor-roam' && app.indoor
+      ? app.indoor.floors[app.indoor.currentIndex]
+      : null;
+    const walkOpts = activeFloor
+      ? {
+          indoorPolygon: activeFloor.walkPolygon ?? app.indoor.site.polygon,
+          indoorInset: activeFloor.walkInset ?? 0.55,
+          floorZ: activeFloor.z,
+        }
       : {};
     stepWalk(app.player, {
       forward: input.forward, strafe: input.strafe, run: input.run, yaw: controller.yaw, jumpPressed: input.jumpPressed,
@@ -851,6 +938,20 @@ function tick(now, initial = false) {
     speedNow = app.player.actualSpeed;
   }
   jumpQueued = false;
+
+  // 走过门垫自动进门 / 走到室内绿色出门门垫自动出门（无需按 F）
+  if (doorCooldown <= 0 && !app.vehicleKind && !anyModalOpen()) {
+    if (app.mode === 'roam') {
+      const enterHit = indoorManager.checkAutoEnter(app.player, speedNow);
+      if (enterHit) {
+        enterBuilding(enterHit.siteId, null, { transition: true });
+      }
+    } else if (app.mode === 'indoor-roam') {
+      if (indoorManager.checkAutoExit(app.player, speedNow)) {
+        exitIndoor({ transition: true });
+      }
+    }
+  }
 
   const isRidingBike = app.vehicleKind === 'bike';
   const hideAvatar = app.vehicleKind === 'car' || app.vehicleKind === 'shuttle' || controller.firstBlend > 0.45;
@@ -884,12 +985,15 @@ function tick(now, initial = false) {
     hud.setFirstPerson(app.viewMode);
   }
 
-  // 更新附近交互提示与载具选中光环/自动归位
-  currentInteract = computeInteractTarget();
+  // 更新附近交互提示（100ms 降频，避免每帧 O(1300) 全量扫描）与载具选中光环/自动归位
+  if (now >= nextInteractAt) {
+    nextInteractAt = now + 100;
+    currentInteract = computeInteractTarget();
+  }
   hud.setInteractPrompt(currentInteract && !app.photoHidden ? currentInteract : null);
   const vehCandidate = currentInteract && (currentInteract.kind === 'bike' || currentInteract.kind === 'car') ? currentInteract.payload : null;
   vehicleManager.update(dt, app.player, vehCandidate);
-  indoorManager.update(now * 0.001);
+  indoorManager.update(now * 0.001, app.player, app.mode === 'roam');
   effects.update(dt);
 
   // 更新 50 名动态 NPC 与屏幕投影对话气泡
@@ -919,7 +1023,7 @@ function tick(now, initial = false) {
     indoor: app.mode === 'indoor-roam',
   });
 
-  if (!app.photoHidden && app.mode === 'roam') {
+  if (!app.photoHidden && app.mode === 'roam' && !fullMap?.isOpen) {
     minimap.setShuttles(shuttleManager.getMapMarkers());
     minimap.update(app.player, controller, initial);
   }
@@ -928,11 +1032,18 @@ function tick(now, initial = false) {
 function frame(now) {
   requestAnimationFrame(frame);
   if (!booted) return;
-  if (anyModalOpen()) {
-    lastTime = now;
-    return;
+  try {
+    tick(now, false);
+  } catch (err) {
+    app.tickErrorCount++;
+    if (now - lastTickErrLogAt > 2000) {
+      lastTickErrLogAt = now;
+      console.error('[Hi-CHD] frame tick error:', err);
+    }
+    try {
+      renderer?.present(camera, { dt: 1 / 60, dynamic: false, indoor: app.mode === 'indoor-roam' });
+    } catch { /* ignore */ }
   }
-  tick(now, false);
 }
 
 function getPublicState() {
@@ -966,9 +1077,13 @@ function getPublicState() {
     shuttleCount: shuttleManager?.buses.length ?? 0,
     shuttlePositions: shuttleManager?.getMapMarkers() ?? [],
     npcCount: npcManager?.npcs.length ?? 0,
+    visibleNpcCount: npcManager?.visibleCount ?? 0,
     activeBubbles: npcManager?.getActiveBubbles().length ?? 0,
     indoorBuilding: app.indoor?.site?.id ?? null,
     indoorFloor: app.indoor ? app.indoor.floors[app.indoor.currentIndex]?.label : null,
+    indoorFloorName: app.indoor ? app.indoor.floors[app.indoor.currentIndex]?.name : null,
+    doorCooldown,
+    exitPortal: indoorManager?.getExitPortal?.() ?? null,
     entranceCount: indoorManager?.entrances.length ?? 0,
     timeOfDay: app.timeOfDay,
     weather: app.weather,
@@ -979,6 +1094,7 @@ function getPublicState() {
     hudHidden: app.photoHidden,
     bvhReady: Boolean(renderer?.bvhCollider?.ready),
     frameCount: app.frameCount,
+    tickErrorCount: app.tickErrorCount,
     bootError: app.bootError,
     renderStats: renderer?.getStats?.() ?? null,
     vehicleStats: vehicleManager?.getStats?.() ?? null,
@@ -1059,7 +1175,7 @@ async function boot() {
     index,
     callbacks: {
       onTeleport: info => teleportTo(info),
-      onEnterIndoor: key => enterBuilding(key),
+      onEnterIndoor: (key, opts) => enterBuilding(key, opts),
       onOpenMap: siteId => openMap({ siteId }),
       onClose: handleModalClosed,
     },
@@ -1105,9 +1221,23 @@ async function boot() {
 }
 
 window.__hiChd = Object.freeze({
-  version: '0.2.0',
+  version: '0.3.0',
   getState: getPublicState,
   teleportTo: (x, y, label = '测试定位') => teleportTo({ x, y, label }),
+  setPose: ({ x, y, z = 0, yaw = 0, pitch = -0.14, zoom = 6.2 }) => {
+    if (!app.ready) return false;
+    app.player.x = x; app.player.y = y; app.player.z = z;
+    app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
+    app.player.heading = yaw;
+    app.player.onGround = true;
+    controller.setRoamPose({ yaw, pitch, zoom });
+    return true;
+  },
+  enterBuilding: (siteId, floorIndex = null) => enterBuilding(siteId, floorIndex),
+  getEntrance: siteId => indoorManager?.getEntranceBySiteId(siteId) ?? null,
+  getFloorList: () => app.indoor?.floors?.map((f, i) => ({ index: i, level: f.level, label: f.label, name: f.name, x: f.x, y: f.y, z: f.z })) ?? [],
+  switchFloor: idx => switchIndoorFloor(idx),
+  clearDoorCooldown: () => { doorCooldown = 0; },
 });
 
 boot().catch(error => {

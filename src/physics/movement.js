@@ -12,13 +12,13 @@ export const PHYSICS = Object.freeze({
   AIR_ACCEL: 7.5,
   JUMP_SPEED: 6.1,
   GRAVITY: -18.5,
-  // 真实校园单车速度：巡航 18 km/h (5.0 m/s)、冲刺 25 km/h (7.0 m/s)
-  BIKE_CRUISE_SPEED: 5.0,
-  BIKE_SPRINT_SPEED: 7.0,
-  BIKE_REVERSE_SPEED: 1.8,
-  BIKE_ACCEL: 4.2,
-  BIKE_SPRINT_ACCEL: 5.8,
-  BIKE_BRAKE: 12.5,
+  // 流畅校园单车速度：巡航 22.3 km/h (6.2 m/s)、冲刺 31.7 km/h (8.8 m/s)
+  BIKE_CRUISE_SPEED: 6.2,
+  BIKE_SPRINT_SPEED: 8.8,
+  BIKE_REVERSE_SPEED: 2.2,
+  BIKE_ACCEL: 11.5,
+  BIKE_SPRINT_ACCEL: 16.0,
+  BIKE_BRAKE: 18.0,
   BIKE_HOP_SPEED: 3.9,
   BIKE_GRAVITY: -16.0,
   BIKE_RADIUS: 0.72,
@@ -118,7 +118,7 @@ function moveAgainstCollision(state, dx, dy, radius, collision, options = {}) {
     return { hit: false, boundaryHit: false, waterHit: false, dx, dy };
   }
   if (options.indoorPolygon) {
-    const res = collision.constrainInsideBuilding(startX, startY, dx, dy, radius, options.indoorPolygon, 0.55);
+    const res = collision.constrainInsideBuilding(startX, startY, dx, dy, radius, options.indoorPolygon, options.indoorInset ?? 0.55);
     state.x = res.x;
     state.y = res.y;
     state.collisionHit = res.hit;
@@ -203,10 +203,16 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
     : groundHeight(elevation, state.x, state.y, state.z, prevZ);
 
   if (state.onGround) {
-    state.z = groundZ;
-    state.vz = 0;
-    state.jumpCount = 0;
-  } else {
+    if (groundZ < state.z - 0.55) {
+      state.onGround = false;
+      state.vz = 0;
+    } else {
+      state.z = groundZ;
+      state.vz = 0;
+      state.jumpCount = 0;
+    }
+  }
+  if (!state.onGround) {
     state.vz += PHYSICS.GRAVITY * dt;
     state.z += state.vz * dt;
     if (state.z <= groundZ && state.vz <= 0) {
@@ -245,7 +251,8 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
     if (state.speed < 0) state.speed = Math.min(0, state.speed + PHYSICS.BIKE_BRAKE * dt);
     else {
       const accel = canSprint ? PHYSICS.BIKE_SPRINT_ACCEL : PHYSICS.BIKE_ACCEL;
-      state.speed = Math.min(cap, state.speed + accel * dt);
+      const launchBoost = state.speed < 2.2 ? 1.35 : 1.0;
+      state.speed = Math.min(cap, state.speed + accel * launchBoost * dt);
     }
   } else if (forward < -0.05) {
     if (state.speed > 0.25) state.speed = Math.max(0, state.speed - PHYSICS.BIKE_BRAKE * dt);
@@ -298,9 +305,15 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
 
   const groundZ = groundHeight(elevation, state.x, state.y, state.z, prevZ);
   if (state.onGround) {
-    state.z = groundZ;
-    state.vz = 0;
-  } else {
+    if (groundZ < state.z - 0.55) {
+      state.onGround = false;
+      state.vz = 0;
+    } else {
+      state.z = groundZ;
+      state.vz = 0;
+    }
+  }
+  if (!state.onGround) {
     state.vz += PHYSICS.BIKE_GRAVITY * dt;
     state.z += state.vz * dt;
     if (state.z <= groundZ && state.vz <= 0) {

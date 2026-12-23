@@ -1,18 +1,22 @@
 #!/usr/bin/env node
 /**
  * Hi-CHD 无损资产拆包器。
- * 只读 自由漫游分享版.html，把 68 段内嵌资产写入 public/assets/。
- * 默认幂等：源文件 size / mtimeMs 与 manifest 一致且全部产物存在时直接跳过。
+ * 只读 3D资产：CHD渭水校区自由漫游.html（兼容历史文件名），把 68 段内嵌资产写入 public/assets/。
+ * 默认幂等：manifest 完整且全部产物存在时直接跳过；仅在缺失或 --force 时读取源文件拆包。
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
-const sourcePath = path.join(root, '自由漫游分享版.html');
+const SOURCE_CANDIDATES = [
+  '3D资产：CHD渭水校区自由漫游.html',
+  '基于3D资产：自由漫游分享版.html',
+  '自由漫游分享版.html',
+];
 const assetsDir = path.join(root, 'public', 'assets');
 const shadersDir = path.join(assetsDir, 'shaders');
 const manifestPath = path.join(assetsDir, 'manifest.json');
@@ -62,23 +66,45 @@ function writeAsset(relPath, bytes, manifestAssets) {
   manifestAssets.push(relPath.replaceAll(path.sep, '/'));
 }
 
-function canSkip(sourceStat) {
+function resolveSourcePath() {
+  for (const name of SOURCE_CANDIDATES) {
+    const candidate = path.join(root, name);
+    if (existsSync(candidate)) return candidate;
+  }
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.html')) continue;
+      const candidate = path.join(root, entry.name);
+      if (statSync(candidate).size > 20 * 1024 * 1024) return candidate;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function canSkip(resolvedSourcePath) {
   if (force || !existsSync(manifestPath)) return false;
   try {
     const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
-    if (manifest.source?.size !== sourceStat.size || manifest.source?.mtimeMs !== sourceStat.mtimeMs) return false;
-    if (!Array.isArray(manifest.assets) || !manifest.assets.length) return false;
-    return manifest.assets.every(rel => existsSync(path.join(assetsDir, rel)));
+    if (!Array.isArray(manifest.assets) || manifest.assets.length < REQUIRED_OCTET_COUNT) return false;
+    if (!manifest.assets.every(rel => existsSync(path.join(assetsDir, rel)))) return false;
+    if (resolvedSourcePath && existsSync(resolvedSourcePath)) {
+      return statSync(resolvedSourcePath).size === manifest.source?.size;
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
-const sourceStat = statSync(sourcePath);
-if (canSkip(sourceStat)) {
+const sourcePath = resolveSourcePath();
+if (canSkip(sourcePath)) {
   console.log('[extract-assets] 资产已完整，跳过拆包（使用 --force 可强制重抽）。');
   process.exit(0);
 }
+if (!sourcePath) {
+  fail('未找到三维资产源文件（期望 3D资产：CHD渭水校区自由漫游.html）');
+}
+const sourceStat = statSync(sourcePath);
 
 const sourceBuffer = readFileSync(sourcePath);
 const html = sourceBuffer.toString('utf8');

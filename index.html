@@ -28,7 +28,7 @@
             <span id="loading-label">正在准备校园资产…</span>
             <strong id="loading-percent">0%</strong>
           </div>
-          <p class="loading-tip">左键拖拽环视 · WASD 移动 · F 骑车/开车/坐小白/进建筑 · M 大地图</p>
+          <p class="loading-tip">左键拖拽环视 · WASD 移动 · 走过门垫自动进出建筑 · F 骑车/开车/坐小白</p>
           <div id="loading-error" class="loading-error" hidden>
             <strong>三维视图未能启动</strong>
             <p>请使用支持 WebGL 2 的现代浏览器，并确认已开启图形加速。</p>
@@ -40,6 +40,7 @@
       </section>
 
       <div id="npc-bubbles" class="npc-bubbles" aria-hidden="true"></div>
+      <div id="door-transition" class="door-transition" aria-hidden="true"></div>
 
       <div id="hud" class="hud">
         <!-- 左上角：缓存小地图 + 单行精简状态条 -->
@@ -109,7 +110,8 @@
             <span><kbd>Space</kbd> 二段跳</span>
             <span>左键环视</span>
             <span>滚轮缩放</span>
-            <span><kbd>F</kbd> 交互/上下车/进建筑</span>
+            <span><kbd>F</kbd> 骑车/开车/坐小白/搭话</span>
+            <span>走过门垫自动进出</span>
           </div>
           <button id="pc-bar-toggle" class="pc-bar-toggle" type="button" title="隐藏操作栏">隐藏</button>
         </div>
@@ -218,7 +220,7 @@
               </div>
             </section>
             <section class="setting-section">
-              <div class="setting-label"><strong>主角穿搭</strong><span>1.68m 微圆角潮玩学生风，即时换装</span></div>
+              <div class="setting-label"><strong>主角穿搭</strong><span>1.68m HiBUAA 同款像素学生风，即时换装</span></div>
               <div id="settings-outfit" class="outfit-grid"></div>
             </section>
             <section class="setting-section">

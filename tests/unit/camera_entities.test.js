@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CameraController } from '../../src/camera/cameraController.js';
-import { PlayerAvatar } from '../../src/entities/stylizedCharacter.js';
+import { PlayerAvatar, SHARED_BOX, SHARED_PLANE } from '../../src/entities/stylizedCharacter.js';
 import { TeleportEffectManager } from '../../src/entities/teleportBeam.js';
 import { installFakeDocument } from './testDoubles.js';
 
@@ -30,11 +30,20 @@ describe('v2 相机控制器（已移除航拍）', () => {
   });
 });
 
-describe('1.68m 微圆角潮玩主角', () => {
-  it('支持 4 套穿搭（含大四学士服）、身高 ~1.68m、各姿态动画与第一人称隐藏', () => {
+describe('1.68m HiBUAA 同款方正像素风主角', () => {
+  it('支持 4 套穿搭（含大四学士服）、身高 1.68m、正脸朝 +Y 且 dispose 不销毁共享几何', () => {
     const scene = new THREE.Scene();
     const avatar = new PlayerAvatar(scene);
     expect(avatar.height).toBeCloseTo(1.68, 2);
+    const face = avatar.head.getObjectByName('像素正脸');
+    expect(face).toBeTruthy();
+    expect(face.position.y).toBeGreaterThan(0.2);
+    // 验证法线严格朝 +Y（正前方）
+    const normal = new THREE.Vector3(0, 0, 1).applyEuler(face.rotation);
+    expect(normal.y).toBeCloseTo(1, 3);
+    expect(Math.abs(normal.x)).toBeLessThan(0.01);
+    expect(Math.abs(normal.z)).toBeLessThan(0.01);
+
     for (const id of ['changda-blue', 'autumn-knit', 'campus-sport', 'graduate']) {
       expect(avatar.setOutfit(id)).toBe(id);
     }
@@ -47,6 +56,9 @@ describe('1.68m 微圆角潮玩主角', () => {
     avatar.setFirstPerson(true);
     expect(avatar.root.visible).toBe(false);
     avatar.dispose();
+    // 确认共享几何体完好无损
+    expect(SHARED_BOX.attributes.position.count).toBeGreaterThan(0);
+    expect(SHARED_PLANE.attributes.position.count).toBeGreaterThan(0);
   });
 
   it('传送光柱与跳跃粒子创建、更新并自动清理', () => {

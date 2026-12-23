@@ -52,22 +52,22 @@ input, select { font: inherit; color: inherit; }
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(18px) saturate(1.35);
-  -webkit-backdrop-filter: blur(18px) saturate(1.35);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 .glass-strong {
   background: var(--glass-strong-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(22px) saturate(1.4);
-  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 .glass-pill {
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   box-shadow: 0 6px 18px rgba(15, 32, 58, 0.12);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
 kbd {
@@ -130,19 +130,36 @@ kbd {
 
 /* NPC 场景气泡层 */
 .npc-bubbles { position: fixed; inset: 0; z-index: 12; pointer-events: none; overflow: hidden; }
+.door-transition {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 45;
+  background: rgba(244, 248, 255, 0.92);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.door-transition.is-active {
+  opacity: 0.85;
+}
 .npc-bubble {
   position: absolute;
-  transform: translate(-50%, -100%);
-  max-width: 220px;
+  left: 0;
+  top: 0;
+  width: max-content;
+  max-width: 224px;
   padding: 6px 11px;
   border-radius: 14px;
-  background: rgba(16, 26, 44, 0.8);
+  background: rgba(18, 28, 46, 0.90);
   border: 1px solid rgba(255, 255, 255, 0.22);
   color: #f5f8ff;
   font-size: 12px;
   line-height: 1.4;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24);
-  backdrop-filter: blur(10px);
+  text-wrap: balance;
+  word-break: keep-all;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.22);
+  will-change: transform;
+  contain: layout style;
 }
 .npc-bubble::after {
   content: '';
@@ -150,7 +167,7 @@ kbd {
   left: 50%; bottom: -5px;
   width: 8px; height: 8px;
   transform: translateX(-50%) rotate(45deg);
-  background: rgba(16, 26, 44, 0.8);
+  background: rgba(18, 28, 46, 0.90);
 }
 
 /* HUD 根层 */
@@ -214,12 +231,11 @@ body[data-theme="dark"] .shuttle-state.is-on { color: #4ade80; }
 .toast {
   padding: 7px 12px;
   border-radius: 12px;
-  background: rgba(16, 28, 46, 0.82);
+  background: rgba(16, 28, 46, 0.88);
   color: #fff;
   font-size: 12px;
   line-height: 1.35;
-  backdrop-filter: blur(12px);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.18);
   transition: opacity 0.22s ease, transform 0.22s ease;
 }
 .toast-warn { background: rgba(168, 88, 12, 0.9); }
@@ -253,7 +269,7 @@ body[data-theme="dark"] .shuttle-state.is-on { color: #4ade80; }
 }
 .quick-nav button:hover { background: var(--hover); }
 
-/* 中下方单行交互轻提示 */
+/* 中下方单行交互轻提示（零 backdrop-filter，避免 WebGL 帧缓冲拷贝掉帧） */
 .interact-prompt {
   position: absolute;
   left: 50%;
@@ -264,10 +280,16 @@ body[data-theme="dark"] .shuttle-state.is-on { color: #4ade80; }
   gap: 8px;
   padding: 8px 16px;
   border-radius: 99px;
+  background: rgba(248, 251, 255, 0.94);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
   transition: transform 0.15s ease;
+}
+body[data-theme="dark"] .interact-prompt {
+  background: rgba(18, 28, 46, 0.92);
 }
 .interact-prompt:hover { transform: translateX(-50%) translateY(-1px); }
 .prompt-key {

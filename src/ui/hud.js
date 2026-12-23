@@ -28,6 +28,7 @@ export class Hud {
     this.joystickPointer = null;
     this.photoMode = false;
     this._bubblePool = [];
+    this._vhCache = { speed: null, title: null, sub: null };
     this._bind();
   }
 
@@ -165,14 +166,26 @@ export class Hud {
 
   updateVehicleHUD(info = null) {
     if (!info) {
-      this.vehicleHud.hidden = true;
+      if (!this.vehicleHud.hidden) this.vehicleHud.hidden = true;
       return;
     }
-    this.vehicleHud.hidden = false;
-    this.$('vh-speed-value').textContent = String(Math.round(Math.max(0, info.speedKmh ?? 0)));
-    this.$('vh-speed-unit').textContent = 'km/h';
-    this.$('vh-title').textContent = info.title || '';
-    this.$('vh-sub').innerHTML = info.sub || '';
+    if (this.vehicleHud.hidden) this.vehicleHud.hidden = false;
+    const speedText = String(Math.round(Math.max(0, info.speedKmh ?? 0)));
+    const title = info.title || '';
+    const sub = info.sub || '';
+    if (this._vhCache.speed !== speedText) {
+      this._vhCache.speed = speedText;
+      this.$('vh-speed-value').textContent = speedText;
+      this.$('vh-speed-unit').textContent = 'km/h';
+    }
+    if (this._vhCache.title !== title) {
+      this._vhCache.title = title;
+      this.$('vh-title').textContent = title;
+    }
+    if (this._vhCache.sub !== sub) {
+      this._vhCache.sub = sub;
+      this.$('vh-sub').innerHTML = sub;
+    }
   }
 
   setIndoorHUD(active, info = null, onSelectFloor = null) {
@@ -207,8 +220,13 @@ export class Hud {
         continue;
       }
       el.hidden = false;
-      el.style.left = `${Math.round(b.x)}px`;
-      el.style.top = `${Math.round(b.y)}px`;
+      const rx = Math.round(b.x);
+      const ry = Math.round(b.y);
+      if (el._tx !== rx || el._ty !== ry) {
+        el._tx = rx;
+        el._ty = ry;
+        el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
+      }
       if (el.textContent !== b.text) el.textContent = b.text;
     }
   }

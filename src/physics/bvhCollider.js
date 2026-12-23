@@ -84,6 +84,13 @@ export class BvhWorldCollider {
         const nz = abx * acy - aby * acx;
         const area2 = nx * nx + ny * ny + nz * nz;
         if (area2 < 1e-4) continue;
+        // 过滤近水平面三角形，将 BVH 预算全部留给竖向墙面
+        if (Math.abs(nz) / Math.sqrt(area2) > 0.68) continue;
+
+        // 豁免逸夫图书馆真实大门台阶与二层入口通道区域（y=70.0→85.8），防止台阶立面和玻璃门框卡脚挡门
+        const mx = (ax + bx + cx) / 3;
+        const my = (ay + by + cy) / 3;
+        if (mx >= -13.3 && mx <= 7.3 && my >= 70.0 && my <= 85.8 && maxZ <= 7.2) continue;
 
         localOut.push(ax, ay, az, bx, by, bz, cx, cy, cz);
       }
@@ -142,7 +149,7 @@ export class BvhWorldCollider {
   resolveCapsule(x, y, footZ, radius = 0.45, height = 1.65) {
     if (!this.ready || !this.bvh) return { x, y, z: footZ, hit: false };
 
-    const startZ = footZ + radius + 0.28; // 留出小台阶容忍，避免被平地拼缝卡住
+    const startZ = footZ + radius + 0.35; // 留出小台阶容忍，避免被台阶/拼缝卡住
     const endZ = Math.max(startZ + 0.05, footZ + height - radius);
     const seg = this._seg;
     seg.start.set(x, y, startZ);
