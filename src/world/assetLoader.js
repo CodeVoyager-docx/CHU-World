@@ -77,7 +77,7 @@ export class AssetLoader {
   }
 
   async loadCore() {
-    this.onProgress(0.025, '读取 Hi-CHD 资产清单');
+    this.onProgress(0.025, '读取 world-CHU 资产清单');
     const manifest = JSON.parse(new TextDecoder().decode(await fetchBuffer(this.url('manifest.json'), 'manifest.json')));
     this.manifest = manifest;
     if (manifest.counts?.geoChunks !== 48) throw new Error('资产清单中的 geo 块数量不是 48');

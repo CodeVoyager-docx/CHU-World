@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { decodeChunk } from './assetLoader.js';
 import { BvhWorldCollider } from '../physics/bvhCollider.js';
+import { carveCorridorStairOpenings } from './campusAdditions.js';
 
 const TEXTURE_KEYS = ['wood', 'pave', 'road', 'grass', 'stone', 'wall', 'plaster', 'tile'];
 const QUALITY_INDEX = { low: 0, normal: 1, high: 2 };
@@ -76,7 +77,7 @@ function isDriveableCarSpec(spec) {
 
 function isRideableBikeSpec(spec) {
   if (spec.g !== 'bike') return false;
-  return /^(共享单车|助力单车)/.test(spec.name || '');
+  return /^(共享单车|助力单车|电动单车)/.test(spec.name || '');
 }
 
 function cameraCacheKey(camera, width, height) {
@@ -183,6 +184,7 @@ export class CampusRenderer {
     this.treeDeck = null;
     this._cards = { anchor: [], bounds: [], sampleTile: [], stretch: [] };
     this.bvhCollider = new BvhWorldCollider();
+    this.staticPropObstacles = [];
     this.vehicleRegistry = {
       bikes: [],
       cars: [],
@@ -727,7 +729,8 @@ export class CampusRenderer {
 
   _applyQualityState() {
     const idx = QUALITY_INDEX[this.quality] ?? 1;
-    const crownDist = this.quality === 'low' ? 0 : this.quality === 'high' ? 22 : (this._adaptiveDropTrees ? 0 : 9);
+    // 关键修复（图三树突然悬空）：normal 画质最低保留 12m 3D 树干显示，绝不骤降到 0 导致只剩悬浮树冠！
+    const crownDist = this.quality === 'low' ? 6 : this.quality === 'high' ? 24 : (this._adaptiveDropTrees ? 12 : 16);
     if (this.uniforms) {
       this.uniforms.performance.value = idx;
       this.uniforms.nearTrees.value = crownDist;
@@ -745,7 +748,7 @@ export class CampusRenderer {
     this._forceDynamic = true;
   }
 
-  async init(onProgress = () => {}) {
+  async init(onProgress = () => {}, options = {}) {
     const chunks = this.core.manifest.geo;
     let first = 0;
     for (let i = 0; i < chunks.length; i++) {
@@ -762,6 +765,7 @@ export class CampusRenderer {
     if (first !== this.meta.items.length) throw new Error('场景分块未完整加载');
     this._buildTreeDeck();
     onProgress(0.96, '构建 three-mesh-bvh 3D 碰撞索引');
+    if (typeof options.beforeBvhBuild === 'function') options.beforeBvhBuild(this.bvhCollider);
     this.bvhCollider.build();
     this._ready = true;
     this._forceDynamic = true;
@@ -796,7 +800,7 @@ export class CampusRenderer {
         const s = list[j + 2] / 100;
         const h = x * 0.3098 + y * 0.21923;
         const num = forest[(j * 7 + Math.round(Math.abs(h) * 8)) % forest.length];
-        cards.anchor.push(x, y, -0.052);
+        cards.anchor.push(x, y, -0.08);
         cards.bounds.push(x, y, -10000);
         cards.stretch.push(s * 0.943, s);
         cards.sampleTile.push(num % corona.cols, Math.floor(num / corona.cols), h - Math.floor(h));
@@ -902,8 +906,8 @@ export class CampusRenderer {
     const localOffset = new THREE.Vector3(c[0], c[1], c[2]);
     const rotatedOffset = new THREE.Vector3();
 
-    const setPose = (x, y, z, heading = 0, lean = 0, scale = 1) => {
-      euler.set(0, lean, -heading, 'ZXY');
+    const setPose = (x, y, z, heading = 0, lean = 0, scale = 1, pitch = 0) => {
+      euler.set(pitch, lean, -heading, 'ZXY');
       qRot.setFromEuler(euler);
       scaleVec.set(scale, scale, scale);
       rotatedOffset.copy(localOffset).multiplyScalar(scale).applyQuaternion(qRot);
@@ -924,13 +928,167 @@ export class CampusRenderer {
     let colors = colorsIn;
     let ind = indIn;
 
-    // 1. 过滤室外全部僵直静态路人（仅保留室内“阅读 · *”读者）
-    if (spec.g === 'people' && !spec.name?.startsWith('阅读')) {
+    // 1. 彻底过滤全部僵直写实低模路人（含原版室内“阅读 · *”与 basement 写实路人），全校统一 hibuaa 像素方块人画风！
+    const isStaticPerson =
+      spec.g === 'people' ||
+      (spec.g === 'basement' && /^(交谈|驻足|上课途中|骑行|步行|漫步|阅读)/.test(spec.name || ''));
+    if (isStaticPerson) {
       this.specCount++;
       return;
     }
 
     if (!sharedBody) {
+      if (spec.name?.includes('折廊')) {
+        ind = carveCorridorStairOpenings(spec, xyz, ind);
+      }
+      // 关键修复（图五）：同步剔除修远二区（WX2）1F–5F 西侧楼梯口 x=-263.1 挡路竖栏杆端头（y∈[83.8, 85.4]），视觉与碰撞一致！
+      // 裁剪教室模块烘焙在走廊侧静态网格中的闭合木门板（保留门框与室内全部静止陈设，杜绝双门重叠）
+      if (spec.g === 'inside' && /^教室模块/.test(spec.name || '')) {
+        const kept = [];
+        for (let i = 0; i + 2 < ind.length; i += 3) {
+          const i0 = ind[i] * 3, i1 = ind[i + 1] * 3, i2 = ind[i + 2] * 3;
+          const lmx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3;
+          const lmy = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3;
+          const lmz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3;
+          const dySpan = Math.max(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]) - Math.min(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]);
+          if (lmx >= 4.00 && lmx <= 4.30 && lmz <= 0.42 && dySpan <= 1.45 && ((lmy >= -5.00 && lmy <= -3.92) || (lmy >= 3.92 && lmy <= 5.00))) {
+            continue;
+          }
+          kept.push(ind[i], ind[i + 1], ind[i + 2]);
+        }
+        if (kept.length !== ind.length) {
+          const out = new ind.constructor(kept);
+          const ratio = kept.length / Math.max(1, ind.length);
+          const newCuts = (spec.cuts ?? [ind.length]).map(v => Math.min(out.length, Math.round(v * ratio / 3) * 3));
+          newCuts[newCuts.length - 1] = out.length;
+          ind = out;
+          spec = { ...spec, cuts: newCuts };
+        }
+      }
+      // 图四：精确裁剪 1951 5号楼（街口便利店）嵌入楼梯及周边通道的货架/隔断三角面
+      // 关键修复：使用建筑局部坐标（xyz + c），彻底消除 0.4398 rad 旋转偏移导致货架未删干净！
+      if (spec.g === 'inside' && /一九五一 5 号楼 · 首层室内/.test(spec.name || '')) {
+        const c0 = spec.c ?? [0, 0, 0];
+        const out = ind.slice();
+        let removed = 0;
+        for (let i = 0; i + 2 < out.length; i += 3) {
+          const i0 = out[i] * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
+          const lx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3 + c0[0];
+          const ly = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + c0[1];
+          const lz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3 + c0[2];
+          if (lx >= 14.5 && lx <= 22.2 && ly >= 27.5 && ly <= 39.2 && lz >= 0.25 && lz <= 4.50) {
+            out[i + 1] = out[i];
+            out[i + 2] = out[i];
+            removed++;
+          }
+        }
+        if (removed) ind = out;
+      }
+      // 图二：彻底删除修远二（WX2）1F–5F 新增灰楼梯、楼层牌与电梯（保留平直走廊楼板）
+      if (/^WX2 · [1-5]F · 交通与共享空间$/.test(spec.name || '')) {
+        const c0 = spec.c ?? [0, 0, 0];
+        const t0 = spec.t?.[0] ?? [0, 0, 0, 0, 1, 1, 1];
+        const ox = (t0[0] ?? 0) + c0[0] * (t0[4] ?? 1);
+        const oy = (t0[1] ?? 0) + c0[1] * (t0[5] ?? 1);
+        const oz = (t0[2] ?? 0) + c0[2] * (t0[6] ?? 1);
+        const flMatch = spec.name.match(/([1-5])F/);
+        const flNum = flMatch ? Number(flMatch[1]) : 1;
+        const floorTopZ = [0.31, 4.42, 8.53, 12.63, 16.74][Math.max(0, Math.min(4, flNum - 1))];
+        const out = ind.slice();
+        let removed = 0;
+        for (let i = 0; i + 2 < out.length; i += 3) {
+          const a = out[i];
+          const i0 = a * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
+          const mx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3 + ox;
+          const my = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + oy;
+          const mz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3 + oz;
+          const r = colors[a * 4], g = colors[a * 4 + 1], b = colors[a * 4 + 2];
+          const isSlab = (r === 230 && g === 228 && b === 219) || (r === 238 && g === 237 && b === 232);
+          if (isSlab && mz <= floorTopZ + 0.08) continue;
+          const inGreyStair = mx >= -267.05 && mx <= -262.45 && my >= 83.80 && my <= 90.25;
+          const inFloorPlaque = mx >= -267.25 && mx <= -266.55 && my >= 83.62 && my <= 83.90;
+          const inElevator = mx >= -264.45 && mx <= -262.10 && my >= 92.52 && my <= 93.15;
+          if (inGreyStair || inFloorPlaque || inElevator) {
+            out[i + 1] = out[i];
+            out[i + 2] = out[i];
+            removed++;
+          }
+        }
+        if (removed) ind = out;
+      }
+      // 图三（关键）：拆除修远二（WX2）西翼与东翼自带楼梯 2F–5F 走廊侧整根连续挡路矮墙 + 三横杆护栏
+      // （原横杆跨 y=[79.19, 92.71] 为单根长条三角面，此处整条清除后由 buildWX2Patches 在两侧 [79.20,83.22] 与 [88.68,92.70] 精准重建，留空中间楼梯口！）
+      if (spec.name === 'WX2 · 外墙与屋面') {
+        const c0 = spec.c ?? [0, 0, 0];
+        const t0 = spec.t?.[0] ?? [0, 0, 0, 0, 1, 1, 1];
+        const ox = (t0[0] ?? 0) + c0[0] * (t0[4] ?? 1);
+        const oy = (t0[1] ?? 0) + c0[1] * (t0[5] ?? 1);
+        const oz = (t0[2] ?? 0) + c0[2] * (t0[6] ?? 1);
+        const out = ind.slice();
+        let removed = 0;
+        for (let i = 0; i + 2 < out.length; i += 3) {
+          const a = out[i];
+          const i0 = a * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
+          const r = colors[a * 4], g = colors[a * 4 + 1], b = colors[a * 4 + 2];
+          if (!((r === 216 && g === 211 && b === 198) || (r === 104 && g === 113 && b === 118))) continue;
+          const x0 = Math.min(xyz[i0], xyz[i1], xyz[i2]) + ox;
+          const x1 = Math.max(xyz[i0], xyz[i1], xyz[i2]) + ox;
+          const y0 = Math.min(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]) + oy;
+          const y1 = Math.max(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]) + oy;
+          const z0 = Math.min(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + oz;
+          const z1 = Math.max(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + oz;
+          if (z0 < 3.9 || z1 > 19.5) continue;
+          if (y1 < 83.22 || y0 > 88.68) continue;
+          const inWestBarrier = x1 >= -261.15 && x0 <= -260.60;
+          const inEastBarrier = x1 >= -212.50 && x0 <= -211.95;
+          if (inWestBarrier || inEastBarrier) {
+            out[i + 1] = out[i];
+            out[i + 2] = out[i];
+            removed++;
+          }
+        }
+        if (removed) ind = out;
+      }
+      // 图五：删除鸿渐园 21A/21B 等宿舍首层横穿楼梯口的木色/深棕横梁与白色发光灯带
+      if (spec.g === 'floor' && /^鸿渐园 21 号公寓 [AB] 座 · 首层$/.test(spec.name || '')) {
+        const c0 = spec.c ?? [0, 0, 0];
+        const out = ind.slice();
+        let removed = 0;
+        for (let i = 0; i + 2 < out.length; i += 3) {
+          const a = out[i];
+          const i0 = a * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
+          const r = colors[a * 4], g = colors[a * 4 + 1], b = colors[a * 4 + 2], m = colors[a * 4 + 3];
+          const lz0 = Math.min(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + c0[2];
+          const lz1 = Math.max(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + c0[2];
+          const ly = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + c0[1];
+          const isWoodBeam = ((r === 224 && g === 195 && b === 148) || (r === 144 && g === 96 && b === 67)) && lz0 >= 3.80 && lz1 <= 4.18 && Math.abs(ly) <= 3.6;
+          const isCeilingLed = (m === 8 && r === 255 && g === 247 && b === 238) && lz0 >= 3.88 && lz1 <= 4.10;
+          if (isWoodBeam || isCeilingLed) {
+            out[i + 1] = out[i];
+            out[i + 2] = out[i];
+            removed++;
+          }
+        }
+        if (removed) ind = out;
+      } else if (spec.g === 'floor' && /^(朝晖园 16|鸿渐园 (17|18|19|20)|北门 23).*· 首层$/.test(spec.name || '')) {
+        const c0 = spec.c ?? [0, 0, 0];
+        const out = ind.slice();
+        let removed = 0;
+        for (let i = 0; i + 2 < out.length; i += 3) {
+          const a = out[i];
+          const i0 = a * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
+          const r = colors[a * 4], g = colors[a * 4 + 1], b = colors[a * 4 + 2], m = colors[a * 4 + 3];
+          if (!(m === 8 && r === 255 && g === 247 && b === 238)) continue;
+          const lz0 = Math.min(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + c0[2];
+          const lz1 = Math.max(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + c0[2];
+          if (lz0 >= 3.88 && lz1 <= 4.12) {
+            out[i + 1] = out[i];
+            out[i + 2] = out[i];
+            removed++;
+          }
+        }
+        if (removed) ind = out;
+      }
       if (spec.g === 'flower' && spec.name?.startsWith('花坛简形 · ')) {
         [spec, xyz, colors, ind] = buildGateBed(spec, xyz, colors, ind);
       }
@@ -974,6 +1132,23 @@ export class CampusRenderer {
       indexAttr = new THREE.BufferAttribute(ind, 1);
       indexAttr.setUsage(THREE.StaticDrawUsage);
     }
+    // 全部非电单车（共享单车/助力单车）统一重涂为招牌小蓝「7MA 共享单车」涂装！
+    const isSharedNonEbike = isRideableBikeSpec(spec) && !spec.name?.startsWith('电动单车');
+    if (isSharedNonEbike && colors?.length) {
+      colors = colors.slice();
+      for (let i = 0; i < colors.length; i += 4) {
+        const r = colors[i], g = colors[i + 1], b = colors[i + 2];
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        // 保留轮胎/车座/脚踏等深色及纯金属银灰，仅将彩色车架重涂为 7MA 小蓝
+        if (maxC - minC > 24 || (maxC > 130 && minC < 110)) {
+          colors[i] = 24;
+          colors[i + 1] = 134;
+          colors[i + 2] = 255;
+        }
+      }
+    }
+
     const paintAttr = new THREE.BufferAttribute(colors, 4, false);
     paintAttr.setUsage(THREE.StaticDrawUsage);
 
@@ -1046,8 +1221,9 @@ export class CampusRenderer {
         center: spec.c ? [...spec.c] : [0, 0, 0],
         cuts: cutsArr,
         radius: spec.r ?? (isCar ? 2.4 : 0.93),
-        isBlueBike: isBike && spec.name.includes('blue'),
+        isBlueBike: isBike && !spec.name.startsWith('电动单车'),
         isAssistBike: isBike && spec.name.startsWith('助力单车'),
+        isEbike: isBike && spec.name.startsWith('电动单车'),
       };
       if (isBike) this.vehicleRegistry.bikeTemplates.set(spec.name, liveTemplate);
       if (isCar) this.vehicleRegistry.carTemplates.set(spec.name, liveTemplate);
@@ -1082,6 +1258,11 @@ export class CampusRenderer {
         0, 0, sz, z,
         0, 0, 0, 1,
       );
+      // 关键修复：移除 WH1 北排 1F 挡路教室 & WX3 东翼 T 型口挡路 lecture 教室（-208.2, 34.2）
+      if (spec.g === 'inside' && /^教室模块/.test(spec.name || '')) {
+        if (x >= -535.0 && x <= -478.0 && y >= -86.5 && y <= -78.0 && z < 4.5) continue;
+        if (x >= -214.0 && x <= -203.0 && y >= 28.0 && y <= 40.0 && z < 4.0) continue;
+      }
       allMatricesForBvh.push(mat4);
 
       if (crownIndex >= 0) {
@@ -1090,6 +1271,23 @@ export class CampusRenderer {
         this._cards.stretch.push((sx + sy) * 0.5, sz);
         const h = px * 0.303157 + py * 0.258719;
         this._cards.sampleTile.push(crownIndex % corona.cols, Math.floor(crownIndex / corona.cols), h - Math.floor(h));
+        // 树干碰撞（极紧凑半径，避免路边行道树在人行道形成空气墙）
+        if (!/灌丛/.test(spec.name || '') && pz < 1.2) {
+          this.staticPropObstacles.push({ kind: 'circle', id: `tree-${this.staticPropObstacles.length}`, x: px, y: py, radius: 0.18, layer: 'prop' });
+        }
+      }
+
+      // 仅注册真正高大立面小品（跳过步道矮灯/石墩等低矮易绊脚物）
+      if (spec.g === 'prop' || spec.g === 'sign') {
+        const nm = spec.name || '';
+        if (/长凳/.test(nm)) {
+          this.staticPropObstacles.push({ kind: 'obb', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, halfW: 0.86, halfL: 0.28, heading: -a, layer: 'prop' });
+        } else if (/绿色通勤大巴/.test(nm)) {
+          this.staticPropObstacles.push({ kind: 'obb', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, halfW: 1.35, halfL: 5.4, heading: -a, layer: 'prop' });
+        } else if (/柱灯|庭院灯|挑臂灯|分类回收箱|导览牌|校内路牌/.test(nm)) {
+          const r = /分类回收箱/.test(nm) ? 0.34 : 0.20;
+          this.staticPropObstacles.push({ kind: 'circle', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, radius: r, layer: 'prop' });
+        }
       }
 
       const key = `${Math.floor(x / tileSize)}|${Math.floor(y / tileSize)}|${flag}`;
@@ -1155,8 +1353,9 @@ export class CampusRenderer {
           this.vehicleRegistry.bikes.push({
             id: `bike-${idx}`,
             kind: 'bike',
-            name: liveTemplate.isBlueBike ? '7MA 共享单车' : (liveTemplate.isAssistBike ? '校园助力车' : '校园共享单车'),
-            isBlue: liveTemplate.isBlueBike,
+            isEbike: Boolean(liveTemplate.isEbike),
+            name: liveTemplate.isEbike ? '校园电动单车' : '7MA 共享单车',
+            isBlue: !liveTemplate.isEbike,
             isAssist: liveTemplate.isAssistBike,
             templateKey: spec.name,
             x: e.baseX,
@@ -1412,7 +1611,7 @@ export class CampusRenderer {
     const light = this.quality === 'low';
     const scale = high ? 1.45 : light ? 0.72 : 1.0;
     const indoor = Boolean(options.indoor);
-    const crownLimit = light ? 0 : high ? 22 : (this._adaptiveDropTrees ? 0 : 9);
+    const crownLimit = light ? 6 : high ? 24 : (this._adaptiveDropTrees ? 12 : 16);
     this.uniforms.nearTrees.value = crownLimit;
 
     this._vpMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -1524,7 +1723,8 @@ export class CampusRenderer {
     }
     camera.updateMatrixWorld();
     this.uniforms.clipNear.value = camera.near;
-    this.uniforms.inside.value = indoor ? 1 : 0;
+    // 全局统一自然日照色调：进出任何建筑/穿过修远四走廊均 0 色差突变！
+    this.uniforms.inside.value = 0;
     if (this.background) {
       this.background.material.uniforms.invProjection.value = camera.projectionMatrixInverse;
       this.background.material.uniforms.camWorld.value = camera.matrixWorld;

@@ -1,299 +1,419 @@
 /**
- * 建筑正门走过自动进出与室内真实房间约束漫游管理器。
- * - 覆盖全部可进入建筑：逸夫图书馆 (LIB)、四大食堂 (FOOD1-4)、全部 25 栋宿舍 (D01-D23B)、全部教学楼与场馆
- * - 无需按 F：步行走过发光入口门垫即可平滑渐隐进入，走到室内绿色出门门垫即可自动回到门外
- * - 教室/宿舍严格使用 data.rooms 计算的单个房间四面墙 walkPolygon，彻底杜绝修远二区等中空建筑悬空
+ * Hi-CHD v5 零绿标 · 纯 3D 门洞与原地无缝进出管理器。
+ * 1) 零地面渲染物体，无历史 armedExits / portal 垫片
+ * 2) 维护关键建筑门洞豁免盒与安全出口（传送 / Esc 回退）
+ * 3) findEnterableSiteContaining / distanceOutsideSite 驱动全校任意敞开 3D 门与连廊原地无缝进出
  */
-import * as THREE from 'three';
 import { ENTERABLE_ID_SET } from '../world/constants.js';
 import { closestPointOnPolygon, pointInPolygon, polygonBounds, toPolygon } from '../physics/collision.js';
 
-const SHARED_MAT_GEO = new THREE.PlaneGeometry(2.5, 1.5);
-const SHARED_ARROW_GEO = new THREE.ConeGeometry(0.32, 0.56, 3);
-SHARED_ARROW_GEO.rotateX(Math.PI / 2);
-
-const PAD_MATS = {
-  lib: new THREE.MeshBasicMaterial({
-    color: 0x2a88ff, transparent: true, opacity: 0.46, side: THREE.DoubleSide, depthWrite: false,
-  }),
-  dining: new THREE.MeshBasicMaterial({
-    color: 0xff9b38, transparent: true, opacity: 0.46, side: THREE.DoubleSide, depthWrite: false,
-  }),
-  default: new THREE.MeshBasicMaterial({
-    color: 0x27c798, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false,
-  }),
-  exit: new THREE.MeshBasicMaterial({
-    color: 0x22c55e, transparent: true, opacity: 0.58, side: THREE.DoubleSide, depthWrite: false,
-  }),
+// 实测自 geo*.bin.gz 12 栋教学楼首层真实玻璃大门 / 门厅入口坐标（替代原包围盒南边中点误投窗户）
+const VERIFIED_TEACHING_MAIN_DOORS = {
+  WMA: { x: -200.5, y: -68.0, label: '南正门' },
+  WMB: { x: -272.1, y: -138.0, label: '南正门' },
+  WMC: { x: -210.4, y: -206.0, label: '南正门' },
+  WMD: { x: -66.4, y: -48.0, label: '北正门' },
+  WME: { x: -69.2, y: -204.6, label: '南正门' },
+  WX1: { x: -199.6, y: 136.0, label: '南正门' },
+  WX2: { x: -196.1, y: 81.2, label: '东正门' },
+  WX3: { x: -202.8, y: 42.6, label: '东正门' },
+  WX4: { x: -139.6, y: 139.2, label: '东正门' },
+  WH2: { x: -471.1, y: -180.1, label: '东正门' },
+  WT: { x: 107.2, y: 6.1, label: '南正门' },
 };
 
 function makeCenterBoxPoly(x, y, hx = 4.2, hy = 4.2) {
   return [[[x - hx, y - hy], [x + hx, y - hy], [x + hx, y + hy], [x - hx, y + hy]]];
 }
 
+function isAtDoorThreshold(px, py, pz, lineX, lineY, z, yaw, halfW, outsideTol = 0.25, insideTol = 0.95, zTol = 1.65) {
+  if (Math.abs((pz ?? 0) - z) > zTol) return false;
+  const dx = px - lineX;
+  const dy = py - lineY;
+  const inX = Math.sin(yaw);
+  const inY = Math.cos(yaw);
+  const rightX = Math.cos(yaw);
+  const rightY = -Math.sin(yaw);
+  const u = dx * rightX + dy * rightY;
+  const v = dx * inX + dy * inY;
+  return Math.abs(u) <= halfW && v >= -outsideTol && v <= insideTol;
+}
+
 export class IndoorManager {
   constructor(scene, index, collision) {
-    this.scene = scene;
+    this.scene = scene ?? null;
     this.index = index;
     this.collision = collision;
-    this.entrances = [];
-    this.padGroups = [];
-    this._exitPortal = null;
-    this._exitGroup = null;
-    this._initEntrances();
-    this._initExitMesh();
+    this.entrances = [];        // 关键门洞列表（用于 BVH 门洞豁免与显式入口）
+    this.siteDoors = new Map(); // siteId -> DoorDef[]
+    this._enterableMeta = [];   // [{ site, poly, area }]（按面积升序，避免嵌套误判）
+    this._initAllDoors();
   }
 
-  _findSouthDoor(site) {
+  _buildDoorsForSite(site) {
+    const doors = [];
     const poly = toPolygon(site.polygon ?? site.poly);
-    if (poly) {
-      const b = polygonBounds(poly);
-      const cx = (b.minX + b.maxX) * 0.5;
-      for (const offset of [1.2, 2.0, 2.8, 3.8]) {
-        const y = b.minY - offset;
-        if (this.collision.isSafe(cx, y, 1.0)) {
-          return { x: cx, y, z: 0, facingYaw: 0 };
-        }
-      }
-      // 在南边 X 范围内搜索
-      for (const dx of [-6, 6, -12, 12]) {
-        const x = cx + dx;
-        if (x < b.minX || x > b.maxX) continue;
-        for (const offset of [1.4, 2.4]) {
-          const y = b.minY - offset;
-          if (this.collision.isSafe(x, y, 1.0)) {
-            return { x, y, z: 0, facingYaw: 0 };
-          }
-        }
-      }
-    }
-    const fallback = this.collision.findSafeEntranceForSite(site, 1.5);
-    return fallback ? { x: fallback.x, y: fallback.y, z: 0, facingYaw: fallback.facingYaw ?? 0 } : null;
-  }
+    const b = poly ? polygonBounds(poly) : { minX: site.x - 10, maxX: site.x + 10, minY: site.y - 10, maxY: site.y + 10 };
+    const cx = (b.minX + b.maxX) * 0.5;
+    const cy = (b.minY + b.maxY) * 0.5;
+    const w = b.maxX - b.minX;
+    const h = b.maxY - b.minY;
 
-  _computeReturnPos(record) {
-    if (Number.isFinite(record.returnX) && Number.isFinite(record.returnY)) {
-      return {
-        x: record.returnX,
-        y: record.returnY,
-        z: record.returnZ ?? 0,
-        yaw: (record.facingYaw ?? 0) + Math.PI,
-      };
-    }
-    const backDist = 2.5;
-    const rx = record.x - Math.sin(record.facingYaw) * backDist;
-    const ry = record.y - Math.cos(record.facingYaw) * backDist;
-    const safe = this.collision.isSafe(rx, ry, 0.8)
-      ? { x: rx, y: ry }
-      : (this.collision.findNearestSafeGround(rx, ry, 0.8) ?? { x: record.x, y: record.y });
-    return {
-      x: safe.x,
-      y: safe.y,
-      z: record.z ?? 0,
-      yaw: (record.facingYaw ?? 0) + Math.PI,
-    };
-  }
+    const addDoor = (suffix, label, isMain, outX, outY, outZ, inYaw, halfW = 3.2, extra = {}) => {
+      const inDx = Math.sin(inYaw);
+      const inDy = Math.cos(inYaw);
+      const inX = extra.inX ?? (outX + inDx * 1.45);
+      const inY = extra.inY ?? (outY + inDy * 1.45);
+      const inZ = extra.inZ ?? outZ;
+      const spawnX = extra.spawnX ?? (outX + inDx * 4.1);
+      const spawnY = extra.spawnY ?? (outY + inDy * 4.1);
+      const returnX = extra.returnX ?? (outX - inDx * 2.2);
+      const returnY = extra.returnY ?? (outY - inDy * 2.2);
 
-  _initEntrances() {
-    for (const site of this.index.sites) {
-      if (!ENTERABLE_ID_SET.has(site.id) || !this.index.getIndoorAccess(site.id)) continue;
+      const safeRet = this.collision?.isSafe?.(returnX, returnY, 0.55)
+        ? { x: returnX, y: returnY }
+        : (this.collision?.findNearestSafeGround?.(returnX, returnY, 0.55) ?? { x: outX, y: outY });
 
-      let ent = null;
-      let triggerRadius = 1.9;
-      let returnOverride = null;
+      const lineX = extra.lineX ?? ((outX + inX) * 0.5);
+      const lineY = extra.lineY ?? ((outY + inY) * 0.5);
 
-      if (site.id === 'LIB') {
-        // 逸夫图书馆正门在二层入口大平台正中玻璃门前（真实 3D 阶梯 y=70.42→81.15, 门墙 y≈85.3）
-        ent = { x: -3.0, y: 84.2, z: 4.36, facingYaw: 0 };
-        triggerRadius = 2.0;
-        returnOverride = { returnX: -3.0, returnY: 81.8, returnZ: 4.36 };
-      } else if (/^FOOD[1-4]$/.test(site.id)) {
-        ent = this._findSouthDoor(site);
-        triggerRadius = 2.1;
-      } else if (Array.isArray(site.outside) && site.outside.length >= 2) {
-        const ox = Number(site.outside[0]);
-        const oy = Number(site.outside[1]);
-        ent = {
-          x: ox,
-          y: oy,
-          z: 0,
-          facingYaw: Math.atan2(site.x - ox, site.y - oy),
-        };
-        triggerRadius = 1.95;
-      } else {
-        const found = this.collision.findSafeEntranceForSite(site, 1.5);
-        ent = found ? { x: found.x, y: found.y, z: 0, facingYaw: found.facingYaw ?? 0 } : null;
-      }
-      if (!ent) continue;
-
-      const record = {
-        id: `ent-${site.id}`,
+      doors.push({
+        id: `door-${site.id}-${suffix}`,
+        doorId: `${site.id}-${suffix}`,
         siteId: site.id,
         name: site.name,
+        label,
+        isMain,
         group: site.group,
-        x: ent.x,
-        y: ent.y,
-        z: ent.z ?? 0,
-        facingYaw: ent.facingYaw ?? 0,
-        triggerRadius,
-        ...(returnOverride || {}),
-      };
-      record.returnPos = this._computeReturnPos(record);
-      this.entrances.push(record);
+        outX,
+        outY,
+        outZ,
+        inX,
+        inY,
+        inZ,
+        lineX,
+        lineY,
+        spawnX,
+        spawnY,
+        spawnZ: inZ,
+        inYaw,
+        outYaw: inYaw + Math.PI,
+        halfW,
+        enterHalfW: extra.enterHalfW ?? halfW,
+        outsideTol: extra.outsideTol ?? 0.25,
+        insideTol: extra.insideTol ?? 0.95,
+        halfD: extra.halfD ?? 1.55,
+        exitHalfD: extra.exitHalfD ?? 1.75,
+        entryLevel: extra.entryLevel ?? 1,
+        returnPos: { x: safeRet.x, y: safeRet.y, z: outZ, yaw: inYaw + Math.PI },
+      });
+    };
 
-      if (this.scene) {
-        const grp = new THREE.Group();
-        grp.position.set(record.x, record.y, record.z + 0.045);
-        grp.rotation.z = -record.facingYaw;
-        grp.name = `入口门垫 · ${site.name}`;
-
-        const mat = site.id === 'LIB'
-          ? PAD_MATS.lib
-          : (site.group === '生活服务' ? PAD_MATS.dining : PAD_MATS.default);
-        const pad = new THREE.Mesh(SHARED_MAT_GEO, mat);
-        if (site.id === 'LIB') pad.scale.set(1.55, 1.25, 1);
-        else if (/^FOOD/.test(site.id)) pad.scale.set(1.2, 1.05, 1);
-        pad.renderOrder = 3;
-
-        const arrow = new THREE.Mesh(SHARED_ARROW_GEO, mat);
-        arrow.position.set(0, 0.28, 0.05);
-        arrow.rotation.z = Math.PI; // 指向 +Y 门内方向
-        arrow.renderOrder = 4;
-
-        grp.add(pad, arrow);
-        grp.visible = false; // 由 update() 按 95m 距离动态显隐，零远距 Draw Call
-        this.scene.add(grp);
-        this.padGroups.push({ grp, record });
+    const probeSafeOutside = (tx, ty, nx, ny, margin = 0.6) => {
+      for (const offset of [0.6, 1.3, 2.0, 3.0]) {
+        const px = tx + nx * offset;
+        const py = ty + ny * offset;
+        if (!this.collision || this.collision.isSafe(px, py, margin)) {
+          return { x: px, y: py };
+        }
       }
-    }
-  }
-
-  _initExitMesh() {
-    if (!this.scene) return;
-    const grp = new THREE.Group();
-    grp.name = '室内出门门垫';
-    grp.visible = false;
-
-    const pad = new THREE.Mesh(SHARED_MAT_GEO, PAD_MATS.exit);
-    pad.scale.set(0.95, 0.9, 1);
-    pad.renderOrder = 5;
-
-    const arrow = new THREE.Mesh(SHARED_ARROW_GEO, PAD_MATS.exit);
-    arrow.position.set(0, -0.18, 0.05);
-    arrow.renderOrder = 6;
-
-    grp.add(pad, arrow);
-    this.scene.add(grp);
-    this._exitGroup = grp;
-  }
-
-  /** 设置当前室内楼层的绿色出门门垫（严格确保落在 walkPolygon 内）。 */
-  setIndoorExitPortal(floor, sitePolygon = null) {
-    if (!floor) {
-      this._exitPortal = null;
-      if (this._exitGroup) this._exitGroup.visible = false;
       return null;
-    }
-    const poly = toPolygon(floor.walkPolygon ?? sitePolygon);
-    const yaw = floor.yaw ?? 0;
-    const backX = -Math.sin(yaw);
-    const backY = -Math.cos(yaw);
-    let ex = floor.x + backX * 2.4;
-    let ey = floor.y + backY * 2.4;
+    };
 
-    if (poly) {
-      if (!pointInPolygon(ex, ey, poly)) {
-        const res = this.collision.constrainInsideBuilding(
-          floor.x, floor.y, backX * 2.4, backY * 2.4, 0.4, poly, 0.85,
-        );
-        ex = res.x;
-        ey = res.y;
-      } else {
-        const near = closestPointOnPolygon(ex, ey, poly);
-        if (near.distance < 0.72) {
-          const nx = (ex - near.x) / Math.max(near.distance, 1e-6);
-          const ny = (ey - near.y) / Math.max(near.distance, 1e-6);
-          const px = near.x + nx * 0.78;
-          const py = near.y + ny * 0.78;
-          if (pointInPolygon(px, py, poly)) {
-            ex = px;
-            ey = py;
+    if (site.id === 'LIB') {
+      // 逸夫图书馆：完整覆盖二层正门左右两扇敞开的玻璃门（x∈[-10.6, 4.6], 门面 y=85.50）
+      addDoor('main', '二层正门', true, -3.0, 84.8, 4.36, 0, 7.6, {
+        inX: -3.0, inY: 86.2, inZ: 4.36,
+        lineX: -3.0, lineY: 85.5,
+        spawnX: -3.0, spawnY: 91.0,
+        returnX: -3.0, returnY: 82.4,
+        halfD: 1.55, exitHalfD: 1.9,
+        outsideTol: 0.2, insideTol: 0.95,
+        entryLevel: 2,
+      });
+      const east = probeSafeOutside(b.maxX, cy - 8, 1, 0, 0.7);
+      if (east) addDoor('east', '东侧小门', false, east.x, east.y, 0, -Math.PI / 2, 3.2, { entryLevel: 2 });
+      const west = probeSafeOutside(b.minX, cy - 12, -1, 0, 0.7);
+      if (west) addDoor('west', '西侧小门', false, west.x, west.y, 0, Math.PI / 2, 3.2, { entryLevel: 2 });
+    } else if (site.id === 'MAKER_CAFE') {
+      // 明远创客咖啡临湖双开玻璃正门
+      addDoor('main', '创客咖啡正门', true, -121.5, -74.9, 0, 0, 2.6, {
+        inX: -121.5, inY: -73.8, inZ: 0,
+        spawnX: -121.5, spawnY: -71.5,
+        returnX: -121.5, returnY: -76.9,
+        halfD: 1.4, exitHalfD: 1.4,
+        entryLevel: 1,
+      });
+    } else if (site.id === 'D21A') {
+      // 鸿渐园 21 号公寓 A 座（男生宿舍）：仅保留真实北向玻璃正门（带「21号学生公寓 A 座」牌匾与闸机），彻底清除南/西/东实墙假门！
+      addDoor('main', '21A 北正门', true, -1175.8, 88.4, 0.27, Math.PI, 3.6, {
+        inX: -1175.8, inY: 85.2, inZ: 0.27,
+        spawnX: -1175.8, spawnY: 81.8,
+        returnX: -1175.8, returnY: 91.2,
+        halfD: 2.2, exitHalfD: 2.1,
+        entryLevel: 1,
+      });
+    } else if (site.id === 'WH1') {
+      // 鸿远教学楼一区（长安都柏林国际交通学院）：北正门直达 1F 共享研讨区大厅（北排 5 间挡路教室已在渲染/碰撞层同步移除）
+      addDoor('main', '北正门（长安都柏林）', true, -504.3, -73.8, 0.25, Math.PI, 3.4, {
+        inX: -504.3, inY: -78.2, inZ: 0.25,
+        spawnX: -504.3, spawnY: -94.0,
+        returnX: -504.3, returnY: -71.5,
+        halfD: 2.2, exitHalfD: 2.0,
+        entryLevel: 1,
+      });
+      addDoor('west', '西门厅侧门', false, -518.6, -104.0, 0.25, Math.PI / 2, 3.0, {
+        inX: -515.5, inY: -104.0, inZ: 0.25,
+        spawnX: -512.0, spawnY: -104.0,
+        returnX: -521.0, returnY: -104.0,
+        halfD: 2.0, exitHalfD: 2.0,
+        entryLevel: 1,
+      });
+      addDoor('south', '南侧门', false, -506.0, -127.8, 0.25, 0, 3.4, {
+        inX: -506.0, inY: -124.8, inZ: 0.25,
+        spawnX: -506.0, spawnY: -120.5,
+        returnX: -506.0, returnY: -130.0,
+        halfD: 2.0, exitHalfD: 2.0,
+        entryLevel: 1,
+      });
+    } else if (site.id === 'D21B') {
+      // 鸿渐园 21 号公寓 B 座（女生宿舍）：仅保留真实南向玻璃正门（朝向中间下沉广场），彻底清除空白外墙假门！
+      addDoor('main', '21B 南正门', true, -1168.1, 124.8, 0.27, 0, 3.6, {
+        inX: -1168.1, inY: 127.8, inZ: 0.27,
+        spawnX: -1168.1, spawnY: 131.2,
+        returnX: -1168.1, returnY: 121.8,
+        halfD: 2.2, exitHalfD: 2.1,
+        entryLevel: 1,
+      });
+    } else {
+      const isDining = /^FOOD/.test(site.id);
+      const mainHalfW = isDining ? 6.0 : 4.2;
+      const sideHalfW = isDining ? 4.8 : 3.4;
+
+      // 关键修复：将候选门点投影到建筑真实多边形墙边并沿真实法线生成门洞（根治 WX1/WX3/WX4 等凹形楼门洞飘到草坪上/错位进别楼）
+      const addPolygonSnappedDoor = (suffix, label, isMain, probeX, probeY, halfW, halfD = 1.9, exitHalfD = 1.95) => {
+        if (!poly) return false;
+        const edge = closestPointOnPolygon(probeX, probeY, poly);
+        if (!Number.isFinite(edge.distance)) return false;
+        const ex = edge.bx - edge.ax;
+        const ey = edge.by - edge.ay;
+        const elen = Math.hypot(ex, ey);
+        if (elen < 1e-4) return false;
+        let nx = -ey / elen;
+        let ny = ex / elen;
+        if (pointInPolygon(edge.x + nx * 0.12, edge.y + ny * 0.12, poly)) {
+          nx = -nx;
+          ny = -ny;
+        }
+        // 确保外侧点确实落在建筑外
+        let outX = edge.x + nx * 0.9;
+        let outY = edge.y + ny * 0.9;
+        if (pointInPolygon(outX, outY, poly)) return false;
+        if (this.collision && !this.collision.isSafe(outX, outY, 0.45)) {
+          const altOutX = edge.x + nx * 1.6;
+          const altOutY = edge.y + ny * 1.6;
+          if (!pointInPolygon(altOutX, altOutY, poly) && this.collision.isSafe(altOutX, altOutY, 0.45)) {
+            outX = altOutX;
+            outY = altOutY;
+          } else {
+            return false;
           }
         }
-      }
-      // 防止出门垫与出生点完全重叠，若太近则向后/向内微偏 1.3m
-      if (Math.hypot(ex - floor.x, ey - floor.y) < 1.1) {
-        const candX = floor.x + backX * 1.35;
-        const candY = floor.y + backY * 1.35;
-        if (pointInPolygon(candX, candY, poly)) {
-          ex = candX;
-          ey = candY;
+        // 确保内侧触发点与进门落点 100% 落在当前建筑实体轮廓内
+        let inX = edge.x - nx * 1.1;
+        let inY = edge.y - ny * 1.1;
+        if (!pointInPolygon(inX, inY, poly)) {
+          inX = edge.x - nx * 0.55;
+          inY = edge.y - ny * 0.55;
+          if (!pointInPolygon(inX, inY, poly)) return false;
+        }
+        let spawnX = inX;
+        let spawnY = inY;
+        for (const depth of [3.2, 2.4, 1.8, 1.2]) {
+          const cxCand = edge.x - nx * depth;
+          const cyCand = edge.y - ny * depth;
+          if (pointInPolygon(cxCand, cyCand, poly)) {
+            spawnX = cxCand;
+            spawnY = cyCand;
+            break;
+          }
+        }
+        const inYaw = Math.atan2(-nx, -ny);
+        const returnX = edge.x + nx * 2.2;
+        const returnY = edge.y + ny * 2.2;
+        const enterHalfW = isDining ? (isMain ? 4.2 : 3.4) : Math.min(halfW, 3.2);
+        addDoor(suffix, label, isMain, outX, outY, 0, inYaw, halfW, {
+          inX, inY, lineX: edge.x, lineY: edge.y, enterHalfW,
+          outsideTol: 0.22, insideTol: 0.95,
+          spawnX, spawnY, returnX, returnY, halfD, exitHalfD,
+        });
+        return true;
+      };
+
+      const verifiedMain = VERIFIED_TEACHING_MAIN_DOORS[site.id];
+      const southOk = verifiedMain
+        ? addPolygonSnappedDoor('main', verifiedMain.label, true, verifiedMain.x, verifiedMain.y, mainHalfW, 1.9, 1.95)
+        : addPolygonSnappedDoor('south', '南正门', true, cx, b.minY - 0.5, mainHalfW, 1.9, 1.95);
+      if (!southOk && Array.isArray(site.outside) && site.outside.length >= 2) {
+        const ox = Number(site.outside[0]);
+        const oy = Number(site.outside[1]);
+        const ok = addPolygonSnappedDoor('main', '正大门', true, ox, oy, mainHalfW, 1.9, 1.95);
+        if (!ok) {
+          const yaw = Math.atan2(site.x - ox, site.y - oy);
+          addDoor('main', '正大门', true, ox, oy, 0, yaw, mainHalfW);
         }
       }
-    }
 
-    this._exitPortal = {
-      x: ex,
-      y: ey,
-      z: floor.z,
-      yaw,
-      radius: 1.25,
-    };
-    if (this._exitGroup) {
-      this._exitGroup.position.set(ex, ey, floor.z + 0.045);
-      this._exitGroup.rotation.z = -yaw;
-      this._exitGroup.visible = true;
+      if (w > 18 || h > 14) {
+        addPolygonSnappedDoor('east', '东侧小门', false, b.maxX + 0.5, cy, sideHalfW, 1.9, 1.95);
+        addPolygonSnappedDoor('west', '西侧小门', false, b.minX - 0.5, cy, sideHalfW, 1.9, 1.95);
+      }
+      if (isDining || w > 40) {
+        addPolygonSnappedDoor('north', '北侧小门', false, cx, b.maxY + 0.5, sideHalfW, 1.9, 1.95);
+      }
+      // 采芹苑南西/南东侧门与西侧台阶小门精准补全（触发线严格收在门面 y=99.85，不再门外 4m 提前吸入！）
+      if (site.id === 'FOOD3') {
+        addDoor('sw-side', '西南小门', false, -912.5, 98.0, 0, 0, 3.8, {
+          inX: -912.5, inY: 100.8, lineX: -912.5, lineY: 99.85, enterHalfW: 3.0,
+          outsideTol: 0.22, insideTol: 0.95,
+          spawnX: -912.5, spawnY: 104.5, returnX: -912.5, returnY: 95.8,
+          halfD: 2.3, exitHalfD: 2.0,
+        });
+        addDoor('se-side', '东南小门', false, -871.0, 98.0, 0, 0, 3.8, {
+          inX: -871.0, inY: 100.8, lineX: -871.0, lineY: 99.85, enterHalfW: 3.0,
+          outsideTol: 0.22, insideTol: 0.95,
+          spawnX: -871.0, spawnY: 104.5, returnX: -871.0, returnY: 95.8,
+          halfD: 2.3, exitHalfD: 2.0,
+        });
+      }
+      // 滋兰苑东南部西餐厅独立门
+      if (site.id === 'FOOD2') {
+        addDoor('cafe', '西餐厅侧门', false, -481.7, 62.6, 0, 0, 3.0, {
+          inX: -481.7, inY: 64.2, spawnX: -481.7, spawnY: 67.2, returnX: -481.7, returnY: 60.4,
+        });
+      }
+
+      if (!doors.length) {
+        const fallback = this.collision?.findSafeEntranceForSite?.(site, 1.2);
+        if (fallback) addDoor('main', '主入口', true, fallback.x, fallback.y, 0, fallback.facingYaw ?? 0, 3.5);
+      }
     }
-    return this._exitPortal;
+    return doors;
   }
 
-  clearIndoorExitPortal() {
-    this._exitPortal = null;
-    if (this._exitGroup) this._exitGroup.visible = false;
+  _initAllDoors() {
+    for (const site of this.index.sites) {
+      if (!ENTERABLE_ID_SET.has(site.id) || !this.index.getIndoorAccess(site.id)) continue;
+      const doors = this._buildDoorsForSite(site);
+      if (!doors.length) continue;
+      this.siteDoors.set(site.id, doors);
+      for (const d of doors) this.entrances.push(d);
+      const poly = toPolygon(site.polygon ?? site.poly);
+      if (poly) {
+        const b = polygonBounds(poly);
+        this._enterableMeta.push({ site, poly, bounds: b, area: (b.maxX - b.minX) * (b.maxY - b.minY) });
+      }
+    }
+    this._enterableMeta.sort((a, b) => a.area - b.area);
   }
 
-  getExitPortal() {
-    return this._exitPortal;
+  /** 判断某个门洞是否经过真实 3D 坐标核实（仅核实过的门允许 BVH 豁免盒与显式触发，杜绝假侧门贴墙瞬间穿进宿舍/教学楼！）。 */
+  _isVerifiedDoor(d) {
+    if (!d) return false;
+    if (['LIB', 'MAKER_CAFE', 'D21A', 'D21B', 'WH1', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'GYM', 'SWIM'].includes(d.siteId)) {
+      return true;
+    }
+    // 放行全部 12 栋教学楼经实测校准的真实正门（绝不放行宿舍 14/15 或教学楼推断假侧门）
+    return Boolean(d.isMain && VERIFIED_TEACHING_MAIN_DOORS[d.siteId]);
   }
 
   /**
-   * 室外走过门垫自动进门检测：
-   * 在主角移动且踏入入口触发半径并大致朝向门内（或深入中心 <1.15m）时触发。
+   * 仅对已核实真实门洞注册 BVH 豁免盒，绝不再给宿舍/教学楼推断的假侧门乱切实心墙面与玻璃窗！
    */
+  registerBvhDoorExemptions(bvhCollider) {
+    if (!bvhCollider?.addExemptionBox) return;
+    for (const d of this.entrances) {
+      if (!this._isVerifiedDoor(d)) continue;
+      const inX = Math.sin(d.inYaw);
+      const inY = Math.cos(d.inYaw);
+      const rx = Math.cos(d.inYaw);
+      const ry = -Math.sin(d.inYaw);
+      const hw = d.halfW + 0.6;
+      const hd = 2.0;
+      const cx = (d.outX + d.inX) * 0.5;
+      const cy = (d.outY + d.inY) * 0.5;
+      const ex = Math.abs(rx) * hw + Math.abs(inX) * hd;
+      const ey = Math.abs(ry) * hw + Math.abs(inY) * hd;
+      bvhCollider.addExemptionBox(cx - ex, cy - ey, d.outZ - 0.5, cx + ex, cy + ey, d.outZ + 3.0);
+    }
+  }
+
+  /** 查询 (x, y, z) 是否位于某栋开放建筑轮廓内（地下负一层 z < -1.5 或站在屋顶上方时绝不误判进入室内！）。 */
+  findEnterableSiteContaining(x, y, z = 0) {
+    const pz = z ?? 0;
+    if (pz < -1.5) return null;
+    for (let i = 0; i < this._enterableMeta.length; i++) {
+      const m = this._enterableMeta[i];
+      const b = m.bounds;
+      if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
+      if (!pointInPolygon(x, y, m.poly)) continue;
+      const floors = this.getBuildingFloors(m.site.id)?.floors;
+      if (floors?.length) {
+        let maxFloorZ = -Infinity;
+        for (let k = 0; k < floors.length; k++) {
+          if (floors[k].z > maxFloorZ) maxFloorZ = floors[k].z;
+        }
+        if (Number.isFinite(maxFloorZ) && pz > maxFloorZ + 2.6) continue;
+      }
+      return m.site;
+    }
+    return null;
+  }
+
+  /** 返回点在建筑轮廓外的距离；位于轮廓内部则返回 0。 */
+  distanceOutsideSite(x, y, site) {
+    const poly = toPolygon(site?.polygon ?? site?.poly);
+    if (!poly) return Infinity;
+    if (pointInPolygon(x, y, poly)) return 0;
+    return closestPointOnPolygon(x, y, poly).distance;
+  }
+
+  getDoorsForSite(siteId) {
+    return this.siteDoors.get(siteId) ?? [];
+  }
+
+  /** 室外仅对经核实的真实正/侧门洞且人物真正跨到门线处触发进门（不再站在门外 2~4m 提前吸入室内！）。 */
   checkAutoEnter(player, speedNow = 0) {
-    if (!player || speedNow < 0.25) return null;
+    if (!player || speedNow < 0.22) return null;
     const vx = player.vx ?? 0;
     const vy = player.vy ?? 0;
     const vLen = Math.hypot(vx, vy);
     const vdx = vLen > 0.05 ? vx / vLen : Math.sin(player.heading ?? 0);
     const vdy = vLen > 0.05 ? vy / vLen : Math.cos(player.heading ?? 0);
 
-    for (const ent of this.entrances) {
-      const dist = Math.hypot(player.x - ent.x, player.y - ent.y);
-      if (dist > ent.triggerRadius) continue;
-      if (Math.abs((player.z ?? 0) - ent.z) > 1.45) continue;
-      const inX = Math.sin(ent.facingYaw);
-      const inY = Math.cos(ent.facingYaw);
-      const dot = vdx * inX + vdy * inY;
-      if (dot > 0.22 || (dist < 0.85 && dot > -0.15)) return ent;
+    for (const d of this.entrances) {
+      if (!this._isVerifiedDoor(d)) continue;
+      if (!isAtDoorThreshold(
+        player.x, player.y, player.z,
+        d.lineX ?? ((d.outX + d.inX) * 0.5),
+        d.lineY ?? ((d.outY + d.inY) * 0.5),
+        d.outZ, d.inYaw,
+        d.enterHalfW ?? d.halfW,
+        d.outsideTol ?? 0.25,
+        d.insideTol ?? 0.95,
+      )) continue;
+      const inX = Math.sin(d.inYaw);
+      const inY = Math.cos(d.inYaw);
+      if (vdx * inX + vdy * inY > 0.22) return d;
     }
     return null;
   }
 
-  /** 室内走到绿色出门门垫自动出门检测。 */
-  checkAutoExit(player, speedNow = 0) {
-    const p = this._exitPortal;
-    if (!p || !player || speedNow < 0.2) return false;
-    const dist = Math.hypot(player.x - p.x, player.y - p.y);
-    return dist <= p.radius && Math.abs((player.z ?? 0) - p.z) <= 1.5;
-  }
-
-  /** 查找距主角最近的建筑正门入口。 */
-  findNearestEntrance(px, py, maxDistance = 4.6) {
+  findNearestEntrance(px, py, maxDistance = 5.0) {
     let best = null;
     let bestDist = maxDistance;
     for (const ent of this.entrances) {
-      const d = Math.hypot(ent.x - px, ent.y - py);
+      const d = Math.hypot(ent.outX - px, ent.outY - py);
       if (d <= bestDist) {
         bestDist = d;
         best = { entrance: ent, distance: d };
@@ -302,20 +422,47 @@ export class IndoorManager {
     return best;
   }
 
-  /** 根据建筑 id 返回用于室内漫游的楼层列表（每个楼层自带严格可走区域 walkPolygon）。 */
+  /** 返回建筑室内楼层列表（walkPolygon 紧贴外墙真实门洞）。 */
   getBuildingFloors(siteId) {
     if (!ENTERABLE_ID_SET.has(siteId)) return null;
     const access = this.index.getIndoorAccess(siteId);
     if (!access) return null;
     const site = this.index.byId.get(siteId);
 
+    if (siteId === 'MAKER_CAFE') {
+      const poly = [[[-128.2, -74.5], [-114.8, -74.5], [-114.8, -68.9], [-128.2, -68.9]]];
+      return {
+        site,
+        floors: [{
+          level: 1,
+          label: '1F',
+          name: '明远创客咖啡 · 1F 吧台与创客区',
+          x: -121.5,
+          y: -71.5,
+          z: 0.1,
+          yaw: 0,
+          walkPolygon: poly,
+          walkInset: 0.32,
+          isHall: true,
+        }],
+        defaultIndex: 0,
+      };
+    }
+
+    // D21A / D21B 精装宿舍楼 & 全部教学楼：按 level 严格去重合并，绝不出现两个 1F 按钮！
     if (access.kind === 'rooms') {
-      const floors = access.levels.map(lvl => {
+      const byLevel = new Map();
+      const isTeaching = /^(W[MXH]|WT)/.test(siteId);
+      const isDorm21 = siteId === 'D21A' || siteId === 'D21B';
+
+      const is1951Shop = /^B12020056(49|50|52|53)$|^HS2$/.test(siteId);
+      const shop2fPoly = [[[384, 273], [452, 273], [452, 382], [384, 382]]];
+      for (const lvl of access.levels) {
         const view = this.index.getIndoorView(siteId, { level: lvl, room: 1 });
         const floorZ = view ? Math.max(-4.5, (view.eye?.[2] ?? 1.8) - 1.52) : 0;
         const eyeX = view?.eye?.[0] ?? site.x;
         const eyeY = view?.eye?.[1] ?? site.y;
-        return {
+        byLevel.set(lvl, {
           level: lvl,
           label: lvl < 0 ? `B${Math.abs(lvl)}F` : `${lvl}F`,
           name: view?.label || `${lvl} 层`,
@@ -323,44 +470,98 @@ export class IndoorManager {
           y: eyeY,
           z: floorZ,
           yaw: view ? Math.atan2(view.target[0] - eyeX, view.target[1] - eyeY) : 0,
-          // 关键修复：教室/宿舍严格使用房间四面墙 walkPolygon，绝不穿墙悬空到中庭！
-          walkPolygon: view?.roomPolygon ?? makeCenterBoxPoly(eyeX, eyeY, 2.8, 3.8),
-          walkInset: 0.42,
+          walkPolygon: (is1951Shop && lvl >= 2) ? shop2fPoly : (site.polygon ?? (view?.roomPolygon ?? makeCenterBoxPoly(eyeX, eyeY, 2.8, 3.8))),
+          walkInset: 0.38,
           isHall: false,
-        };
-      });
+        });
+      }
 
-      // 追加开放大厅/门厅（如 WX2 天光中庭 1F、D21A/D23B 门厅 1F、地下书廊）
+      if (isDorm21) {
+        // 移除 21A/21B 的 B1 逻辑层级，避免与西区地下生活荟商业街/超市空间冲突产生界面与颜色突变
+        byLevel.delete(-1);
+        byLevel.set(1, {
+          level: 1,
+          label: '1F',
+          name: siteId === 'D21A' ? '21A 男生宿舍 · 1F 门厅与电梯厅' : '21B 女生宿舍 · 1F 门厅与电梯厅',
+          x: siteId === 'D21A' ? -1176.0 : -1167.6,
+          y: siteId === 'D21A' ? 76.9 : 135.7,
+          z: 0.27,
+          yaw: siteId === 'D21A' ? Math.PI : 0,
+          walkPolygon: site.polygon,
+          walkInset: 0.38,
+          isHall: true,
+        });
+      }
+
+      // 优先使用 data.stops 中的真实共享大厅/中庭坐标（如 WH1「鸿远 · 共享研讨区」、WX2「修远 · 天光中庭」）覆盖同层周边机房！
       const extraStops = (this.index.stopsBySite?.get(siteId) ?? site.stops ?? []).filter(s => s.inside);
       for (const s of extraStops) {
-        if (floors.some(f => f.name === s.name)) continue;
         const lvl = Number.isFinite(Number(s.level)) ? Number(s.level) : 1;
+        if (isDorm21 && lvl < 0) continue; // 严禁再把地下书廊/生活荟挂回 21A/21B 宿舍楼层表！
+        const isGroundHall = /中庭|门厅|大厅|共享研讨|书廊/.test(s.name || '');
+        if (!isGroundHall && byLevel.has(lvl)) continue;
         const floorZ = Math.max(-4.5, (s.eye[2] ?? 1.8) - 1.52);
-        const isGroundHall = lvl === 1 && /中庭|门厅|大厅/.test(s.name || '');
-        floors.push({
+        byLevel.set(lvl, {
           level: lvl,
           label: lvl < 0 ? `B${Math.abs(lvl)}F` : `${lvl}F`,
           name: s.name,
           x: s.eye[0],
           y: s.eye[1],
-          z: isGroundHall ? Math.min(floorZ, 0.55) : floorZ,
+          z: lvl === 1 && isGroundHall ? Math.min(floorZ, 0.45) : floorZ,
           yaw: Math.atan2(s.target[0] - s.eye[0], s.target[1] - s.eye[1]),
-          walkPolygon: isGroundHall ? site.polygon : makeCenterBoxPoly(s.eye[0], s.eye[1], 4.5, 4.5),
-          walkInset: isGroundHall ? 0.8 : 0.45,
+          walkPolygon: site.polygon ?? makeCenterBoxPoly(s.eye[0], s.eye[1], 4.5, 4.5),
+          walkInset: 0.38,
           isHall: isGroundHall,
         });
       }
 
-      floors.sort((a, b) => a.level - b.level || (b.isHall ? 1 : 0) - (a.isHall ? 1 : 0));
-      // 走进一楼正门默认落入 1F 门厅/大厅（若无 1F 大厅则取最低楼层）
-      let defaultIndex = floors.findIndex(f => f.isHall && f.level === 1);
-      if (defaultIndex < 0) defaultIndex = Math.max(0, floors.findIndex(f => f.level === 1));
+      // 修远教学楼三区（WX3）：1F 新增简洁共享大厅（已移除原东翼 T 型口挡路 lecture 教室），默认进入共享大厅而非教室！
+      if (siteId === 'WX3') {
+        byLevel.set(1, {
+          level: 1,
+          label: '1F',
+          name: '修远教学楼三区 · 1F 共享大厅',
+          x: -207.8,
+          y: 33.4,
+          z: 0.31,
+          yaw: -Math.PI / 2,
+          walkPolygon: site.polygon,
+          walkInset: 0.4,
+          isHall: true,
+        });
+      }
+
+      // 所有教学楼（明远/修远/鸿远/图文）：若 1F 仍非共享大厅（如误落「实验机房 · 1号」），统一替换为 1F 大厅走廊！
+      if (isTeaching && !byLevel.get(1)?.isHall) {
+        const sitePoly = toPolygon(site.polygon);
+        const mainDoor = this.getEntranceBySiteId(siteId);
+        const useCenter = !sitePoly || pointInPolygon(site.x, site.y, sitePoly);
+        const hallX = useCenter ? site.x : (mainDoor?.spawnX ?? site.x);
+        const hallY = useCenter ? site.y : (mainDoor?.spawnY ?? site.y);
+        byLevel.set(1, {
+          level: 1,
+          label: '1F',
+          name: `${site.name} · 1F 大厅走廊`,
+          x: hallX,
+          y: hallY,
+          z: 0.25,
+          yaw: useCenter ? 0 : (mainDoor?.inYaw ?? 0),
+          walkPolygon: site.polygon,
+          walkInset: 0.45,
+          isHall: true,
+        });
+      }
+
+      const floors = [...byLevel.values()].sort((a, b) => a.level - b.level);
+      let defaultIndex = floors.findIndex(f => f.level === 1);
       if (defaultIndex < 0) defaultIndex = 0;
       return { site, floors, defaultIndex };
     }
 
-    // 图书馆 / 四大食堂（基于 inside stops，按 level 去重）
-    const libHallPoly = [[[-43.0, 86.0], [37.0, 86.0], [37.0, 105.5], [-43.0, 105.5]]];
+    // 逸夫图书馆 / 四大食堂 / 1951 商铺 stops 型建筑（LIB 南界延伸至 y=85.2 紧贴两扇敞开玻璃大门；1951 2F 覆盖整座二层连桥露台！）
+    const libHallPoly = [[[-43.0, 85.2], [37.0, 85.2], [37.0, 105.5], [-43.0, 105.5]]];
+    const is1951Shop = /^B12020056(49|50|52|53)$|^HS2$/.test(siteId);
+    const shop2fPoly = [[[384, 273], [452, 273], [452, 382], [384, 382]]];
     const byLevel = new Map();
     for (const s of access.stops) {
       const lvl = Number.isFinite(Number(s.level)) ? Number(s.level) : 1;
@@ -372,11 +573,11 @@ export class IndoorManager {
           label: lvl < 0 ? `B${Math.abs(lvl)}F` : `${lvl}F`,
           name: s.name,
           x: isLibMain ? -3.0 : s.eye[0],
-          y: isLibMain ? 90.8 : s.eye[1],
+          y: isLibMain ? 91.0 : s.eye[1],
           z: floorZ,
           yaw: isLibMain ? 0 : Math.atan2((s.target?.[0] ?? s.eye[0]) - s.eye[0], (s.target?.[1] ?? s.eye[1] + 1) - s.eye[1]),
-          walkPolygon: siteId === 'LIB' ? libHallPoly : site.polygon,
-          walkInset: siteId === 'LIB' ? 1.0 : 0.9,
+          walkPolygon: siteId === 'LIB' ? libHallPoly : (is1951Shop && lvl >= 2 ? shop2fPoly : site.polygon),
+          walkInset: 0.35,
           isHall: true,
         });
       }
@@ -386,23 +587,8 @@ export class IndoorManager {
   }
 
   getEntranceBySiteId(siteId) {
+    const list = this.siteDoors.get(siteId);
+    if (list?.length) return list.find(d => d.isMain) ?? list[0];
     return this.entrances.find(e => e.siteId === siteId) ?? null;
-  }
-
-  update(time = 0, playerPos = null, outdoor = true) {
-    const pulse = 1 + Math.sin(time * 2.8) * 0.045;
-    for (const { grp, record } of this.padGroups) {
-      if (!outdoor || !playerPos) {
-        grp.visible = false;
-        continue;
-      }
-      const dist = Math.hypot(record.x - playerPos.x, record.y - playerPos.y);
-      const show = dist < 95;
-      grp.visible = show;
-      if (show) grp.scale.set(pulse, pulse, 1);
-    }
-    if (this._exitGroup?.visible) {
-      this._exitGroup.scale.set(pulse, pulse, 1);
-    }
   }
 }

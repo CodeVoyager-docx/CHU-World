@@ -2,6 +2,7 @@
  * 校园索引：129 处信息点、489 组 GeoJSON、建筑/室内视点、搜索别名与大地图绘制数据。
  */
 import { BIKE_STATIONS, ENTERABLE_ID_SET, MAP_FILTERS, SITE_BOUNDARY_ID } from './constants.js';
+import { MAKER_CAFE_META } from './campusAdditions.js';
 import {
   normalizeRing,
   pointInPolygon,
@@ -156,6 +157,17 @@ export function buildCampusIndex(meta) {
     site.aliases = buildAliases(site, styles, roomsBySite.get(site.id));
     return site;
   });
+  // 注入图四新增地标：明远创客咖啡
+  if (!sites.some(s => s.id === MAKER_CAFE_META.id)) {
+    const cafeSite = {
+      ...MAKER_CAFE_META,
+      polygon: MAKER_CAFE_META.polygon,
+      width: 14.0,
+      depth: 6.1,
+      aliases: ['明远创客咖啡', '创客咖啡', '咖啡', '咖啡馆', '明远咖啡', 'maker coffee', 'cafe'],
+    };
+    sites.push(cafeSite);
+  }
   const byId = new Map(sites.map(s => [s.id, s]));
 
   // 室内入口资料预先计算，供地图卡片和搜索共用。
@@ -193,6 +205,23 @@ export function buildCampusIndex(meta) {
         stops: combined,
         group: accessGroup(site),
       };
+    } else if (site.id === MAKER_CAFE_META.id) {
+      access = {
+        kind: 'stops',
+        levels: [1],
+        defaultStop: 0,
+        stopCount: 1,
+        stops: [{
+          name: '明远创客咖啡 · 1F 吧台与创客区',
+          eye: [-121.5, -72.8, 1.56],
+          target: [-121.5, -69.5, 1.4],
+          lens: 20,
+          level: 1,
+          inside: true,
+          key: site.id,
+        }],
+        group: '商业街',
+      };
     } else if (Array.isArray(site.roomEntry)) {
       const target = Array.isArray(site.roomTarget)
         ? site.roomTarget
@@ -207,6 +236,24 @@ export function buildCampusIndex(meta) {
           eye: site.roomEntry,
           target,
           lens: 19,
+          level: 1,
+          inside: true,
+          key: site.id,
+        }],
+        group: accessGroup(site),
+      };
+    } else if (ENTERABLE_ID_SET.has(site.id)) {
+      // 为无自带内景视点的开放建筑自动提供简洁室内门厅空间，支持自由探索
+      access = {
+        kind: 'stops',
+        levels: [1],
+        defaultStop: 0,
+        stopCount: 1,
+        stops: [{
+          name: `${site.name} · 1F 门厅`,
+          eye: [site.x, site.y - 2.0, 1.56],
+          target: [site.x, site.y + 2.0, 1.4],
+          lens: 20,
           level: 1,
           inside: true,
           key: site.id,
@@ -506,6 +553,18 @@ export function buildCampusIndex(meta) {
 
     getMapModel() {
       return this.mapModel;
+    },
+
+    getRoomsForSiteFloor(siteId, level) {
+      const rows = roomsBySite.get(siteId) ?? [];
+      return rows
+        .filter(r => r[1] === level)
+        .map(r => ({
+          row: r,
+          type: r[2],
+          label: roomLabel(r[2], styles),
+          level: r[1],
+        }));
     },
   };
   return index;

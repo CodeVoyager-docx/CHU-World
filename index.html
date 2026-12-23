@@ -4,9 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#b9d7e8" />
-    <meta name="description" content="Hi-CHD · 长安大学渭水校区 3D 校园自由漫游，可骑单车、开车、乘小白通勤车、进入图书馆/宿舍/食堂自由行走。" />
+    <meta name="description" content="world-CHU 1.0 · 长安大学渭水校区 3D 校园自由漫游，可骑单车、开车、乘小白通勤车、自由飞行与进入教学楼/图书馆/食堂/宿舍。" />
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23167cff'/%3E%3Ctext x='32' y='44' font-family='Arial,sans-serif' font-weight='900' font-size='36' fill='%23ffffff' text-anchor='middle'%3EH%3C/text%3E%3C/svg%3E" />
-    <title>Hi-CHD · 长安大学渭水校区</title>
+    <title>world-CHU · 长安大学渭水校区</title>
   </head>
   <body data-theme="light">
     <div id="app">
@@ -17,7 +17,7 @@
           <div class="loading-brand">
             <div class="brand-mark"><span>H</span></div>
             <div class="brand-meta">
-              <strong>Hi-CHD · 长安大学渭水校区</strong>
+              <strong>world-CHU · 长安大学渭水校区</strong>
               <span>骑单车 · 开汽车 · 坐小白 · 自由逛校园</span>
             </div>
           </div>
@@ -28,7 +28,7 @@
             <span id="loading-label">正在准备校园资产…</span>
             <strong id="loading-percent">0%</strong>
           </div>
-          <p class="loading-tip">左键拖拽环视 · WASD 移动 · 走过门垫自动进出建筑 · F 骑车/开车/坐小白</p>
+          <p class="loading-tip">左键拖拽环视 · WASD 移动 · F 交互</p>
           <div id="loading-error" class="loading-error" hidden>
             <strong>三维视图未能启动</strong>
             <p>请使用支持 WebGL 2 的现代浏览器，并确认已开启图形加速。</p>
@@ -41,15 +41,41 @@
 
       <div id="npc-bubbles" class="npc-bubbles" aria-hidden="true"></div>
       <div id="door-transition" class="door-transition" aria-hidden="true"></div>
+      <div id="teleport-vignette" class="teleport-vignette" aria-hidden="true"></div>
 
       <div id="hud" class="hud">
+        <div id="web-crosshair" class="web-crosshair" hidden aria-hidden="true">
+          <span class="wc-ring"></span>
+          <span class="wc-dot"></span>
+          <span class="wc-hint">F / 右键 飞丝</span>
+        </div>
+
         <!-- 左上角：缓存小地图 + 单行精简状态条 -->
         <section class="hud-top-left" aria-label="小地图与校园状态">
-          <button id="minimap-card" class="minimap-card glass" type="button" title="打开大地图 (M)" aria-label="打开校园大地图">
-            <canvas id="minimap-canvas" width="264" height="264"></canvas>
-            <span class="minimap-north">N</span>
-            <span class="minimap-corner">M</span>
-          </button>
+          <div class="hud-top-row">
+            <button id="minimap-card" class="minimap-card glass" type="button" title="打开大地图 (M)" aria-label="打开校园大地图">
+              <canvas id="minimap-canvas" width="264" height="264"></canvas>
+              <span class="minimap-north">N</span>
+              <span class="minimap-corner">M</span>
+            </button>
+            <button id="flight-badge" data-action="flight" class="flight-badge glass-pill" type="button" aria-pressed="false" aria-label="切换飞行模式（未开启）" title="点击或按 G 切换飞行模式（当前未开启）">
+              <span class="flight-dot" aria-hidden="true"></span>
+              <svg class="flight-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>
+              </svg>
+              <span class="flight-label">飞行</span>
+              <kbd>G</kbd>
+            </button>
+            <button id="spider-badge" data-action="spider" class="spider-badge glass-pill" type="button" hidden aria-pressed="false" aria-label="切换蜘蛛侠模式" title="屋顶彩蛋：切换蜘蛛侠战衣与飞丝技能">
+              <span class="spider-dot" aria-hidden="true"></span>
+              <svg class="spider-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/>
+                <circle cx="12" cy="8.2" r="1.7" fill="currentColor" stroke="none"/>
+                <path d="M9.5 10.5 5 7.5M14.5 10.5 19 7.5M9 12H4M15 12h5M9.5 13.8 5.2 17M14.5 13.8 18.8 17"/>
+              </svg>
+              <span>蜘蛛侠</span>
+            </button>
+          </div>
           <div id="status-pill" class="status-pill glass-pill">
             <span id="clock-text" class="clock-text">09:00</span>
             <span class="status-sep">·</span>
@@ -58,6 +84,7 @@
             <span id="shuttle-state" class="shuttle-state is-on">小白运营中</span>
           </div>
           <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
+          <div id="flight-hud" class="glass-pill" hidden style="padding:5px 12px;font-size:12px;font-weight:700;color:#eaf6ff;background:rgba(22,124,255,0.82);border:1px solid rgba(255,255,255,0.28);">飞行模式 · <kbd>Space</kbd> 上升 · <kbd>C</kbd> 下降 · 落地退出</div>
         </section>
 
         <!-- 右上角：精简 4 键单行悬浮栏 -->
@@ -74,11 +101,28 @@
           <span id="interact-prompt-text">骑走 7MA 共享单车</span>
         </button>
 
+        <!-- 中下方：NPC 多轮对话卡片（对标 hibuaa.com） -->
+        <section id="npc-dialog-card" class="npc-dialog-card glass-strong" hidden aria-live="polite">
+          <div class="npc-dialog-head">
+            <span id="npc-dialog-badge" class="npc-dialog-badge">信息学院 · 学生</span>
+            <strong id="npc-dialog-name">张宇轩</strong>
+            <button id="npc-dialog-close" class="npc-dialog-close" type="button" aria-label="关闭对话">✕</button>
+          </div>
+          <p id="npc-dialog-text" class="npc-dialog-text"></p>
+          <div class="npc-dialog-actions">
+            <button id="npc-dialog-special" class="secondary-button" type="button" hidden>点一杯桂花拿铁</button>
+            <button id="npc-dialog-next" class="primary-button" type="button">继续聊聊 <kbd>F</kbd></button>
+          </div>
+        </section>
+
         <!-- 右下角按需紧凑胶囊：骑车 / 开车 / 坐小白（绝不遮挡画面中央） -->
         <section id="vehicle-hud" class="vehicle-hud glass-strong" hidden aria-label="载具状态">
           <div class="vh-speed"><strong id="vh-speed-value">0</strong><small id="vh-speed-unit">km/h</small></div>
           <div class="vh-info">
-            <span id="vh-title" class="vh-title">7MA 共享单车</span>
+            <div class="vh-title-row">
+              <span id="vh-title" class="vh-title">7MA 共享单车</span>
+              <span id="vh-boost-badge" class="vh-boost-badge" hidden>⚡ 冲刺中</span>
+            </div>
             <span id="vh-sub" class="vh-sub"><kbd>F</kbd> 下车 · <kbd>Shift</kbd> 冲刺 · <kbd>R</kbd> 响铃</span>
           </div>
         </section>
@@ -90,7 +134,41 @@
             <span id="indoor-subtitle">2F 阅览层</span>
           </div>
           <div id="indoor-floor-list" class="indoor-floor-list"></div>
+          <button id="indoor-view-toggle" class="indoor-floor-btn" type="button" style="width:100%;margin-top:6px;">室内视角：斜俯视</button>
           <button id="indoor-exit" class="indoor-exit-btn" type="button">离开建筑 <kbd>Esc</kbd></button>
+        </section>
+
+        <!-- 落座互动浮条（自习 / 听歌 / 听网课 / 起身） -->
+        <section id="seat-hud" class="seat-hud glass-strong" hidden aria-label="落座学习与放松">
+          <div class="seat-head">
+            <strong id="seat-title">图书馆阅览座</strong>
+            <span id="seat-status">专注自习 · 00:00</span>
+          </div>
+          <div class="seat-actions">
+            <button type="button" data-seat-mode="study" class="is-active">自习</button>
+            <button type="button" data-seat-mode="music">听歌</button>
+            <button type="button" data-seat-mode="course">听网课</button>
+            <button type="button" id="seat-stand" class="seat-stand-btn">起身 <kbd>Esc</kbd></button>
+          </div>
+        </section>
+
+        <!-- 21A/21B 宿舍电梯楼层面板 -->
+        <section id="elevator-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="elevator-title">
+          <div class="elevator-shell glass-strong">
+            <header class="modal-header">
+              <div class="modal-heading">
+                <h2 id="elevator-title">鸿渐园 21 号公寓电梯</h2>
+              </div>
+              <button class="icon-button modal-close" id="elevator-close" type="button" aria-label="关闭电梯面板">✕</button>
+            </header>
+            <div class="elevator-body">
+              <div class="elevator-display">
+                <span id="elevator-current">1F</span>
+                <small id="elevator-sub">请选择目标楼层 · 直达 B1 / 1F–12F</small>
+              </div>
+              <div id="elevator-grid" class="elevator-grid"></div>
+            </div>
+          </div>
         </section>
 
         <!-- 拍照模式退出按钮 -->
@@ -110,8 +188,7 @@
             <span><kbd>Space</kbd> 二段跳</span>
             <span>左键环视</span>
             <span>滚轮缩放</span>
-            <span><kbd>F</kbd> 骑车/开车/坐小白/搭话</span>
-            <span>走过门垫自动进出</span>
+            <span><kbd>F</kbd> 交互</span>
           </div>
           <button id="pc-bar-toggle" class="pc-bar-toggle" type="button" title="隐藏操作栏">隐藏</button>
         </div>
@@ -146,6 +223,10 @@
             <div class="map-canvas-wrap">
               <canvas id="fullmap-canvas" aria-label="长安大学渭水校区分类地图"></canvas>
               <div class="map-hint glass-pill">滚轮缩放 · 拖拽平移 · 点击空地传送 · 蓝色滑块为实时小白</div>
+              <label class="map-route-toggle glass-pill">
+                <input id="map-toggle-shuttle" type="checkbox" />
+                <span>显示通勤车路线</span>
+              </label>
               <div class="map-zoom-controls glass">
                 <button id="map-zoom-in" type="button" title="放大">＋</button>
                 <button id="map-zoom-out" type="button" title="缩小">－</button>
@@ -220,7 +301,8 @@
               </div>
             </section>
             <section class="setting-section">
-              <div class="setting-label"><strong>主角穿搭</strong><span>1.68m HiBUAA 同款像素学生风，即时换装</span></div>
+              <div class="setting-label"><strong>主角性别与穿搭</strong><span>男生 / 女生各 10 套 HiBUAA 同款像素穿搭，即时换装</span></div>
+              <div id="settings-gender" class="segmented-control"></div>
               <div id="settings-outfit" class="outfit-grid"></div>
             </section>
             <section class="setting-section">
@@ -240,9 +322,37 @@
               <div id="settings-theme" class="segmented-control"></div>
             </section>
             <section class="setting-section credits-section">
-              <div class="setting-label"><strong>致谢与数据署名</strong></div>
+              <div class="setting-label"><strong>新手指引与署名</strong></div>
+              <div><button id="settings-open-guide" type="button" class="secondary-button">查看项目介绍与操作指引</button></div>
+              <p><strong>提示：</strong>本项目并非还原校园实景，仅为3D校园漫游游戏，且可能存在bug。</p>
               <p>三维校园基础资产：<strong>Lcrab1 / Weishui-Campus-Tour</strong>；建筑与道路轮廓：<strong>© OpenStreetMap contributors</strong>；3D 碰撞由 <strong>three-mesh-bvh</strong> 加速。</p>
             </section>
+          </div>
+        </div>
+      </section>
+
+      <!-- 首次进入引导弹窗 -->
+      <section id="welcome-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="welcome-title">
+        <div class="welcome-shell glass-strong">
+          <header class="modal-header">
+            <div class="modal-heading">
+              <h2 id="welcome-title">欢迎来到 world-CHU 1.0 · 长安大学渭水校区</h2>
+            </div>
+          </header>
+          <div class="welcome-body">
+            <p class="welcome-intro">这是一个可在浏览器中自由漫游的 <strong>长安大学渭水校区 3D 校园</strong>，已自动同步你当前的现实时间与光影，支持进出教学楼/图书馆/食堂/宿舍/1951 商业街，还可骑 7MA 共享单车、电动单车、开车与搭乘小白通勤车。</p>
+            <p class="welcome-disclaimer" style="margin:8px 0 12px;font-size:12.5px;opacity:0.86;">说明：本项目并非还原校园实景，仅为3D校园漫游游戏，且可能存在bug。</p>
+            <div class="welcome-tips">
+              <div><kbd>WASD</kbd> 移动 · <kbd>Shift</kbd> 加速 · <kbd>Space</kbd> 跳跃/二段跳</div>
+              <div><kbd>G</kbd> 飞行模式（或点击左上角「飞行」标志 / 跳出护栏自动进入）· <kbd>Space</kbd> 上升 · <kbd>C</kbd> 下降 · 可登上全部房顶</div>
+              <div><strong>左键拖拽</strong> 环视视角 · <strong>滚轮</strong> 缩放 · <kbd>V</kbd> 切换第一/第三人称</div>
+              <div><kbd>F</kbd> 统一交互（骑车 / 开车 / 乘小白 / 落座自习 / 对话 / 撸猫）</div>
+              <div><kbd>B</kbd> 一键召唤 7MA · <kbd>M</kbd> 大地图传送与查看通勤车路线</div>
+              <div><strong>右上角「设置」</strong> 可切换天气、时段、校园活动与 <strong>男女各 10 套穿搭</strong></div>
+            </div>
+            <div class="welcome-actions">
+              <button id="welcome-start" type="button" class="primary-button">开始漫游</button>
+            </div>
           </div>
         </div>
       </section>

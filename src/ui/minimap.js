@@ -9,6 +9,7 @@ export class Minimap {
     this.model = null;
     this.stations = null;
     this.shuttles = [];
+    this.shuttleLoop = null;
     this.baseCache = null;
     this.player = { x: 0, y: 0, yaw: 0 };
     this.scale = 0.295;
@@ -35,6 +36,10 @@ export class Minimap {
 
   setShuttles(shuttles) {
     this.shuttles = shuttles ?? [];
+  }
+
+  setShuttleLoop(loop) {
+    this.shuttleLoop = loop ?? null;
   }
 
   _camera() {
@@ -73,15 +78,18 @@ export class Minimap {
     const elapsed = now - this._lastDraw;
     if (!force && elapsed < 90) return;
     const moved = Math.hypot(player.x - this._lastX, player.y - this._lastY);
-    const turned = Math.abs(yaw - this._lastYaw);
+    const heading = player.heading ?? yaw;
+    const turned = Math.max(Math.abs(yaw - this._lastYaw), Math.abs(heading - (this._lastHeading ?? heading)));
     if (!force && moved < 0.25 && turned < 0.02 && elapsed < 400) return;
 
     this.player.x = player.x;
     this.player.y = player.y;
     this.player.yaw = yaw;
+    this.player.heading = heading;
     this._lastX = player.x;
     this._lastY = player.y;
     this._lastYaw = yaw;
+    this._lastHeading = heading;
     this._lastDraw = now;
 
     const ctx = this.ctx;
@@ -94,8 +102,10 @@ export class Minimap {
       showStations: true,
       stations: this.stations ?? this.model.stations,
       shuttles: this.shuttles,
+      shuttleLoop: this.shuttleLoop,
+      showShuttleRoute: true,
       baseCache: this.baseCache,
-      player: { x: this.player.x, y: this.player.y, yaw: this.player.yaw },
+      player: { x: this.player.x, y: this.player.y, yaw: this.player.yaw, heading: this.player.heading },
       labelSites,
       background: '#e8e5dc',
     });

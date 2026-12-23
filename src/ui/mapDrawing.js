@@ -248,14 +248,103 @@ function drawShuttleMarker(ctx, x, y, heading = 0, compact = false) {
   ctx.restore();
 }
 
-function drawPlayer(ctx, x, y, yaw, compact) {
+/** 绘制小白通勤车 8 站真实路网闭合环线与方向箭头/编号站标。 */
+export function drawShuttleRoute(ctx, project, loop, { highlight = false, compact = false, width = 1280, height = 720 } = {}) {
+  const poly = loop?.polyline;
+  if (!poly || poly.length < 2) return;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // 外描边
+  ctx.beginPath();
+  for (let i = 0; i < poly.length; i++) {
+    const [sx, sy] = project(poly[i][0], poly[i][1]);
+    if (i === 0) ctx.moveTo(sx, sy);
+    else ctx.lineTo(sx, sy);
+  }
+  ctx.strokeStyle = highlight ? 'rgba(12, 74, 110, 0.72)' : 'rgba(14, 165, 233, 0.25)';
+  ctx.lineWidth = compact ? 3.2 : (highlight ? 7.5 : 4.5);
+  ctx.stroke();
+
+  // 内层高亮主线
+  ctx.strokeStyle = highlight ? '#0ea5e9' : 'rgba(14, 165, 233, 0.65)';
+  ctx.lineWidth = compact ? 1.8 : (highlight ? 4.2 : 2.6);
+  if (!highlight) ctx.setLineDash([7, 6]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 行驶方向箭头（大地图非紧凑模式下均匀标注）
+  if (!compact) {
+    const step = Math.max(8, Math.floor(poly.length / 18));
+    for (let i = step; i < poly.length - 1; i += step) {
+      const a = poly[i - 1];
+      const b = poly[i];
+      const [ax, ay] = project(a[0], a[1]);
+      const [bx, by] = project(b[0], b[1]);
+      if (bx < -20 || by < -20 || bx > width + 20 || by > height + 20) continue;
+      if (Math.hypot(bx - ax, by - ay) < 1.5) continue;
+      const ang = Math.atan2(by - ay, bx - ax);
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.rotate(ang);
+      ctx.fillStyle = highlight ? '#ffffff' : 'rgba(255,255,255,0.85)';
+      ctx.beginPath();
+      ctx.moveTo(5, 0);
+      ctx.lineTo(-3.5, -3.5);
+      ctx.lineTo(-3.5, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 8 大站点序号圆标与站名胶囊
+  const stops = loop.stops ?? [];
+  for (let i = 0; i < stops.length; i++) {
+    const st = stops[i];
+    const [sx, sy] = project(st.x, st.y);
+    if (sx < -30 || sy < -30 || sx > width + 30 || sy > height + 30) continue;
+    const r = compact ? 3.2 : (highlight ? 9.5 : 7);
+    ctx.fillStyle = highlight ? '#0284c7' : '#0ea5e9';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = compact ? 1.2 : 2;
+    ctx.beginPath();
+    ctx.arc(sx, sy, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (!compact) {
+      ctx.fillStyle = '#ffffff';
+      ctx.font = highlight ? '800 10px Arial, sans-serif' : '700 8.5px Arial, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1), sx, sy + 0.5);
+
+      if (highlight) {
+        drawLabel(ctx, `${i + 1}. ${st.short || st.name}`, sx, sy - 18, {
+          font: '700 10px -apple-system, "PingFang SC", sans-serif',
+          bg: 'rgba(255,255,255,0.94)',
+          color: '#0c4a6e',
+          border: 'rgba(2,132,199,0.45)',
+          height: 18,
+        });
+      }
+    }
+  }
+  ctx.restore();
+}
+
+function drawPlayer(ctx, x, y, yaw, compact, heading = null) {
   const radius = compact ? 26 : 40;
+  // 视角扇形锥（随相机 yaw）
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(yaw - Math.PI / 2);
   const gradient = ctx.createRadialGradient(0, 0, 1, 0, 0, radius);
-  gradient.addColorStop(0, 'rgba(38, 168, 255, .48)');
-  gradient.addColorStop(0.7, 'rgba(38, 168, 255, .14)');
+  gradient.addColorStop(0, 'rgba(38, 168, 255, .42)');
+  gradient.addColorStop(0.7, 'rgba(38, 168, 255, .12)');
   gradient.addColorStop(1, 'rgba(38, 168, 255, 0)');
   ctx.fillStyle = gradient;
   ctx.beginPath();
@@ -265,15 +354,24 @@ function drawPlayer(ctx, x, y, yaw, compact) {
   ctx.fill();
   ctx.restore();
 
+  // GTA 风格「我的位置」白边蓝色导航箭头（尖端严格指向人物朝向 heading）
+  const dir = Number.isFinite(heading) ? heading : yaw;
+  const s = compact ? 1.0 : 1.32;
   ctx.save();
-  ctx.fillStyle = '#ffffff';
+  ctx.translate(x, y);
+  ctx.rotate(dir);
   ctx.beginPath();
-  ctx.arc(x, y, compact ? 5.8 : 7.5, 0, Math.PI * 2);
+  ctx.moveTo(0, -8.8 * s);
+  ctx.lineTo(6.6 * s, 6.2 * s);
+  ctx.lineTo(0, 3.0 * s);
+  ctx.lineTo(-6.6 * s, 6.2 * s);
+  ctx.closePath();
+  ctx.fillStyle = '#1d7bff';
   ctx.fill();
-  ctx.fillStyle = '#1f7dff';
-  ctx.beginPath();
-  ctx.arc(x, y, compact ? 3.8 : 5, 0, Math.PI * 2);
-  ctx.fill();
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = compact ? 1.9 : 2.3;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -338,6 +436,16 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
     ctx.strokeStyle = isSelected ? '#1c7dff' : isHover ? '#ff9b28' : 'rgba(155,98,32,.6)';
     ctx.lineWidth = isSelected ? 2.6 : 1.5;
     ctx.stroke();
+  }
+
+  // 通勤车 8 站真实环线（小地图默认淡显，大地图按开关或「通勤车路线」筛选高亮）
+  if (options.shuttleLoop && options.showShuttleRoute !== false) {
+    drawShuttleRoute(ctx, project, options.shuttleLoop, {
+      highlight: Boolean(options.highlightShuttleRoute),
+      compact,
+      width,
+      height,
+    });
   }
 
   // 实时小白通勤车图标
@@ -429,7 +537,7 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
   if (options.player) {
     const [px, py] = project(options.player.x, options.player.y);
     if (px > -40 && py > -40 && px < width + 40 && py < height + 40) {
-      drawPlayer(ctx, px, py, options.player.yaw ?? 0, compact);
+      drawPlayer(ctx, px, py, options.player.yaw ?? 0, compact, options.player.heading ?? null);
     }
   }
 }
@@ -450,6 +558,8 @@ export function renderSiteCard(site, options = {}) {
   const actionButtons = [];
   if (options.canTeleport !== false) {
     actionButtons.push(`<button class="primary-button" data-map-action="teleport" data-key="${escapeHtml(site.id)}" type="button">传送至正门</button>`);
+  } else {
+    actionButtons.push(`<button class="primary-button is-disabled" data-map-action="teleport" data-key="${escapeHtml(site.id)}" type="button" title="骑行/驾车期间不可传送，请先下车">下车后可传送</button>`);
   }
   if (options.indoor) {
     actionButtons.push(`<button class="secondary-button" data-map-action="indoor" data-key="${escapeHtml(site.id)}" type="button">进入楼内</button>`);

@@ -50,18 +50,55 @@ export const SHUTTLE_SCHEDULE = Object.freeze({
   BUS_COUNT: 4,
 });
 
-/** 允许进入室内漫游的建筑白名单（仅逸夫图书馆与四大食堂） */
+/** 开放绝大多数校园建筑自由进入（60+ 栋：图书馆/四大食堂/12 教学楼/25 公寓含 21A&21B/体育馆/游泳馆/1951 商街/地标/创客咖啡） */
 export const ENTERABLE_IDS = Object.freeze([
-  'LIB', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4',
+  'LIB', 'LIB-W', 'BC', 'BCC', 'SVC', 'ART',
+  'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4',
+  'WMA', 'WMB', 'WMC', 'WMD', 'WME',
+  'WX1', 'WX2', 'WX3', 'WX4',
+  'WH1', 'WH2', 'WT',
+  'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'D07', 'D08', 'D09', 'D10',
+  'D11', 'D12', 'D13', 'D14', 'D15', 'D16', 'D17', 'D18', 'D19', 'D20',
+  'D21A', 'D21B', 'D22', 'D23A', 'D23B',
+  'GYM', 'SWIM',
+  'B1202005649', 'HS2', 'B1202005653', 'B1202005650', 'B1202005652',
+  'MAKER_CAFE',
 ]);
 export const ENTERABLE_ID_SET = new Set(ENTERABLE_IDS);
 
 export const OUTFIT_PRESETS = Object.freeze([
-  { id: 'changda-blue', name: '长大蓝卫衣', desc: '长安蓝连帽卫衣 · 青春百搭' },
-  { id: 'autumn-knit', name: '渭水秋日针织', desc: '燕麦针织衫 + 焦糖围巾' },
-  { id: 'campus-sport', name: '春日运动夹克', desc: '薄荷灰白学院运动风' },
-  { id: 'graduate', name: '大四毕业学士服', desc: '工学蓝垂布 + 学士帽金流苏' },
+  // 男生穿搭（10 套）
+  { id: 'changda-blue', gender: 'male', name: '长大蓝卫衣', desc: '长安蓝连帽卫衣 · 青春百搭', swatch: 'linear-gradient(145deg,#2d78ff,#123d9e 62%,#f4f8ff)' },
+  { id: 'm-autumn-knit', gender: 'male', name: '渭水秋日针织', desc: '燕麦针织衫 + 焦糖围巾', swatch: 'linear-gradient(145deg,#e2d1b6,#b86f43 65%,#54463c)' },
+  { id: 'm-denim', gender: 'male', name: '复古牛仔夹克', desc: '水洗靛蓝牛仔 · 白内搭', swatch: 'linear-gradient(145deg,#4d739e,#273f5c 65%,#f4f7fb)' },
+  { id: 'm-sport-navy', gender: 'male', name: '操场深海运动', desc: '藏青拼接白条 · 活力晨跑', swatch: 'linear-gradient(145deg,#1f4e8c,#102542 65%,#edf2f7)' },
+  { id: 'm-olive-cargo', gender: 'male', name: '工装橄榄冲锋', desc: '军绿工装外套 · 理工硬朗风', swatch: 'linear-gradient(145deg,#667855,#3c4732 65%,#e4dfd5)' },
+  { id: 'm-charcoal-coat', gender: 'male', name: '图书馆灰呢大衣', desc: '炭灰学院风衣 · 温润书卷气', swatch: 'linear-gradient(145deg,#5a616d,#2e333b 65%,#e5e7eb)' },
+  { id: 'm-white-shirt', gender: 'male', name: '夏日白衬衫', desc: '清爽白衬衫 + 深灰西裤', swatch: 'linear-gradient(145deg,#f8fafc,#cbd5e1 65%,#334155)' },
+  { id: 'm-burgundy', gender: 'male', name: '明远酒红毛衣', desc: '复古酒红针织 · 温暖秋冬', swatch: 'linear-gradient(145deg,#9b3344,#5c1a25 65%,#f5ebe0)' },
+  { id: 'm-forest-hoodie', gender: 'male', name: '松林墨绿卫衣', desc: '墨绿落肩卫衣 · 街头休闲', swatch: 'linear-gradient(145deg,#2d6a4f,#1b4332 65%,#d8f3dc)' },
+  { id: 'graduate', gender: 'male', name: '大四毕业学士服', desc: '工学蓝垂布 + 学士帽金流苏', swatch: 'linear-gradient(145deg,#252a36,#11141c 65%,#f1c84b)' },
+  // 女生穿搭（10 套）
+  { id: 'campus-sport', gender: 'female', name: '薄荷运动夹克', desc: '薄荷灰白学院运动风', swatch: 'linear-gradient(145deg,#47b79a,#2f7363 65%,#f0f5f4)' },
+  { id: 'f-sakura-knit', gender: 'female', name: '樱粉软糯开衫', desc: '柔粉针织开衫 · 春日元气', swatch: 'linear-gradient(145deg,#f7b2c4,#d96c8a 65%,#fff5f7)' },
+  { id: 'f-cream-coat', gender: 'female', name: '奶白小香风衣', desc: '温柔米白外套 + 浅褐裙裤', swatch: 'linear-gradient(145deg,#faf3e8,#d6c3a5 65%,#6d5846)' },
+  { id: 'f-sky-hoodie', gender: 'female', name: '晴空蓝卫衣', desc: '天青色连帽卫衣 · 青春减龄', swatch: 'linear-gradient(145deg,#74c0fc,#228be6 65%,#f8fafc)' },
+  { id: 'f-lavender', gender: 'female', name: '暮色香芋紫', desc: '香芋紫毛衣 · 浪漫暮色风', swatch: 'linear-gradient(145deg,#c4b5fd,#7c3aed 65%,#f5f3ff)' },
+  { id: 'f-mustard', gender: 'female', name: '银杏姜黄毛衣', desc: '明远银杏季专属暖黄穿搭', swatch: 'linear-gradient(145deg,#f4c44e,#c2821c 65%,#fdf6e3)' },
+  { id: 'f-denim-girl', gender: 'female', name: '清新牛仔外套', desc: '浅蓝牛仔 + 暖白围巾', swatch: 'linear-gradient(145deg,#78a2cc,#3b648f 65%,#f8f9fa)' },
+  { id: 'f-cocoa', gender: 'female', name: '拿铁摩卡针织', desc: '咖啡馆风焦糖拿铁配色', swatch: 'linear-gradient(145deg,#b08968,#6f4e37 65%,#ede0d4)' },
+  { id: 'f-crimson-preppy', gender: 'female', name: '学院红白针织', desc: '酒红背心针织 · 图书馆优雅', swatch: 'linear-gradient(145deg,#c94a58,#7d1f2d 65%,#fff1f2)' },
+  { id: 'f-graduate', gender: 'female', name: '女生毕业学士服', desc: '高马尾 + 工学蓝垂布学士帽', swatch: 'linear-gradient(145deg,#334155,#182030 65%,#f5cc4e)' },
 ]);
+
+/** 根据一天中的分钟数（0~1439）自动匹配最贴合的校园时段预设。 */
+export function resolveTimePresetForMinutes(minutes) {
+  const m = ((Math.floor(Number(minutes) || 0) % 1440) + 1440) % 1440;
+  if (m >= 6 * 60 && m < 17 * 60) return 'day';
+  if (m >= 17 * 60 && m < 19 * 60) return 'sunset';
+  if (m >= 19 * 60 && m < 20 * 60 + 30) return 'dusk';
+  return 'night';
+}
 
 export const TIME_PRESETS = Object.freeze([
   { id: 'day', name: '白天', index: 0, clockMinutes: 9 * 60 + 30 },
@@ -98,6 +135,7 @@ export const UI_THEMES = Object.freeze([
 
 export const MAP_FILTERS = Object.freeze([
   { id: 'all', label: '全部' },
+  { id: 'shuttle', label: '通勤车路线' },
   { id: 'landmark', label: '地标' },
   { id: 'teaching', label: '教学楼' },
   { id: 'dorm', label: '学生公寓' },

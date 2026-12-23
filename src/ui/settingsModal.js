@@ -1,14 +1,7 @@
-/** 设置面板：时段、天气、校园时钟（小白 08:00–21:30）、4 套主角穿搭、活动、画质、灵敏度与主题。 */
+/** 设置面板：时段、天气、校园时钟（小白 08:00–21:30）、男女各 10 套穿搭、活动、画质、灵敏度与主题。 */
 import {
   ACTIVITY_PRESETS, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, TIME_PRESETS, UI_THEMES, WEATHER_PRESETS,
 } from '../world/constants.js';
-
-const OUTFIT_SWATCHES = {
-  'changda-blue': 'linear-gradient(145deg,#2d78ff,#123d9e 62%,#f4f8ff)',
-  'autumn-knit': 'linear-gradient(145deg,#e2d1b6,#b86f43 65%,#54463c)',
-  'campus-sport': 'linear-gradient(145deg,#47b79a,#2f7363 65%,#f0f5f4)',
-  graduate: 'linear-gradient(145deg,#252a36,#11141c 65%,#f1c84b)',
-};
 
 function formatMinutes(m) {
   const total = ((Math.floor(m) % 1440) + 1440) % 1440;
@@ -27,16 +20,18 @@ export class SettingsModal {
     this.clockSlider = document.getElementById('settings-clock-slider');
     this.clockReadout = document.getElementById('settings-clock-readout');
     this.clockSyncBtn = document.getElementById('settings-clock-sync');
+    this.genderEl = document.getElementById('settings-gender');
     this.outfitEl = document.getElementById('settings-outfit');
     this.activityEl = document.getElementById('settings-activity');
     this.qualityEl = document.getElementById('settings-quality');
     this.themeEl = document.getElementById('settings-theme');
     this.sensitivityEl = document.getElementById('settings-sensitivity');
     this.sensitivityValue = document.getElementById('settings-sensitivity-value');
+    this.guideBtn = document.getElementById('settings-open-guide');
     this.isOpen = false;
     this.state = {
       time: 'day', weather: 'clear', clockMinutes: SHUTTLE_SCHEDULE.DEFAULT_MINUTES,
-      outfit: 'changda-blue', activity: 'daily', quality: 'normal', sensitivity: 1, theme: 'auto',
+      gender: 'male', outfit: 'changda-blue', activity: 'daily', quality: 'normal', sensitivity: 1, theme: 'auto',
     };
     this._renderStatic();
     this._bind();
@@ -45,15 +40,27 @@ export class SettingsModal {
   _renderStatic() {
     this.timeEl.innerHTML = TIME_PRESETS.map(o => `<button type="button" data-time="${o.id}">${o.name}</button>`).join('');
     this.weatherEl.innerHTML = WEATHER_PRESETS.map(o => `<button type="button" data-weather="${o.id}">${o.name}</button>`).join('');
-    this.outfitEl.innerHTML = OUTFIT_PRESETS.map(o => `
-      <button type="button" class="outfit-option" data-outfit="${o.id}">
-        <span class="outfit-swatch" style="background:${OUTFIT_SWATCHES[o.id]}"></span>
-        <span><strong>${o.name}</strong><small>${o.desc}</small></span>
-      </button>
-    `).join('');
+    if (this.genderEl) {
+      this.genderEl.innerHTML = `
+        <button type="button" data-gender="male">男生（10套）</button>
+        <button type="button" data-gender="female">女生（10套）</button>
+      `;
+    }
+    this._renderOutfits();
     this.activityEl.innerHTML = ACTIVITY_PRESETS.map(o => `<button type="button" data-activity="${o.id}" title="${o.description}">${o.name}</button>`).join('');
     this.qualityEl.innerHTML = QUALITY_PRESETS.map(o => `<button type="button" data-quality="${o.id}">${o.name}</button>`).join('');
     this.themeEl.innerHTML = UI_THEMES.map(o => `<button type="button" data-theme="${o.id}">${o.name}</button>`).join('');
+  }
+
+  _renderOutfits() {
+    const g = this.state.gender === 'female' ? 'female' : 'male';
+    const list = OUTFIT_PRESETS.filter(o => o.gender === g);
+    this.outfitEl.innerHTML = list.map(o => `
+      <button type="button" class="outfit-option ${o.id === this.state.outfit ? 'is-active' : ''}" data-outfit="${o.id}">
+        <span class="outfit-swatch" style="background:${o.swatch}"></span>
+        <span><strong>${o.name}</strong><small>${o.desc}</small></span>
+      </button>
+    `).join('');
   }
 
   _bind() {
@@ -67,9 +74,25 @@ export class SettingsModal {
       const b = e.target.closest('[data-weather]'); if (!b) return;
       this.state.weather = b.dataset.weather; this._render(); this.callbacks.onWeather?.(this.state.weather);
     });
+    this.genderEl?.addEventListener('click', e => {
+      const b = e.target.closest('[data-gender]'); if (!b) return;
+      const nextGender = b.dataset.gender === 'female' ? 'female' : 'male';
+      if (this.state.gender === nextGender) return;
+      this.state.gender = nextGender;
+      const firstOutfit = OUTFIT_PRESETS.find(o => o.gender === nextGender);
+      if (firstOutfit) {
+        this.state.outfit = firstOutfit.id;
+        this.callbacks.onGender?.(nextGender, firstOutfit.id);
+      }
+      this._render();
+    });
     this.outfitEl.addEventListener('click', e => {
       const b = e.target.closest('[data-outfit]'); if (!b) return;
       this.state.outfit = b.dataset.outfit; this._render(); this.callbacks.onOutfit?.(this.state.outfit);
+    });
+    this.guideBtn?.addEventListener('click', () => {
+      this.close();
+      this.callbacks.onOpenGuide?.();
     });
     this.activityEl.addEventListener('click', e => {
       const b = e.target.closest('[data-activity]'); if (!b) return;
@@ -103,6 +126,8 @@ export class SettingsModal {
   _render() {
     this.timeEl.querySelectorAll('[data-time]').forEach(b => b.classList.toggle('is-active', b.dataset.time === this.state.time));
     this.weatherEl.querySelectorAll('[data-weather]').forEach(b => b.classList.toggle('is-active', b.dataset.weather === this.state.weather));
+    this.genderEl?.querySelectorAll('[data-gender]').forEach(b => b.classList.toggle('is-active', b.dataset.gender === this.state.gender));
+    this._renderOutfits();
     this.outfitEl.querySelectorAll('[data-outfit]').forEach(b => b.classList.toggle('is-active', b.dataset.outfit === this.state.outfit));
     this.activityEl.querySelectorAll('[data-activity]').forEach(b => b.classList.toggle('is-active', b.dataset.activity === this.state.activity));
     this.qualityEl.querySelectorAll('[data-quality]').forEach(b => b.classList.toggle('is-active', b.dataset.quality === this.state.quality));

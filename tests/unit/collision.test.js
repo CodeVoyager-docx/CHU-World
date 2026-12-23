@@ -72,6 +72,10 @@ describe('2D 圆—多边形碰撞与滑墙', () => {
     expect(res.waterHit).toBe(true);
     expect(res.x).toBeLessThanOrEqual(19.5);
     expect(pointInPolygon(res.x, res.y, rect(20, 20, 30, 30))).toBe(false);
+
+    // 走在水上折廊 (z=0.96m) 或景观桥上时，忽略 2D 水面阻挡（零水上空气墙）
+    const onCorridor = world.resolvePoint(25, 25, 0.42, ['building', 'water'], 0.96);
+    expect(onCorridor.waterHit).toBe(false);
   });
 
   it('校园电子围栏在越界时把角色温和夹回校内', () => {
@@ -109,6 +113,23 @@ describe('安全落点与真实校园数据', () => {
     }
   });
 
+  it('1951 二层连桥 (1202005654) 与北辰连桥 (1202005665) 不再阻挡地面道路，且支持 OBB 与草坪判定', () => {
+    const world = createCollisionWorld(meta.data);
+    const ids = new Set(world.colliders.filter(c => c.type === 'building').map(c => c.id));
+    expect(ids.has(1202005654)).toBe(false);
+    expect(ids.has(1202005665)).toBe(false);
+    expect(world.containsBuilding(416.8, 337.4)).toBeNull();
+
+    // OBB 障碍阻挡测试
+    world.setObbObstacle('test-car', 0, 0, 0.95, 2.2, 0, true, 'car');
+    const hitCar = world.resolvePoint(0.7, 1.5, 0.45, [], 0, { useBvh: false });
+    expect(hitCar.obstacleHit).toBe(true);
+    expect(hitCar.x).toBeGreaterThan(1.3);
+
+    // 草坪多边形已收录
+    expect(world.grassPolys.length).toBeGreaterThan(5);
+  });
+
   it('已补齐 D23A/D23B/SWIM 等遗漏建筑碰撞体，且重点建筑 findSafeEntranceForSite 均落在建筑外安全校道', () => {
     const world = createCollisionWorld(meta.data);
     const ids = new Set(world.colliders.filter(c => c.type === 'building').map(c => c.id));
@@ -126,5 +147,21 @@ describe('安全落点与真实校园数据', () => {
       expect(world.containsWater(ent.x, ent.y), sid).toBeNull();
       expect(world.isInsideBoundary(ent.x, ent.y), sid).toBe(true);
     }
+  });
+
+  it('v5 纯 3D BVH 权威：挂接 BVH 后步行穿过建筑轮廓不受 2D 空气墙阻挡，汽车仍受 2D 轮廓保护', () => {
+    const world = createCollisionWorld(meta.data);
+    world.attachBvh({
+      ready: true,
+      indoorReady: false,
+      resolveCapsule: (x, y, z) => ({ x, y, z, hit: false, normal: [0, 0], depth: 0 }),
+    });
+    // 体育馆内部某点
+    const gx = -1070, gy = -142;
+    const walkRes = world.resolvePoint(gx, gy, 0.42, ['building', 'water'], 0);
+    expect(walkRes.buildingHit).toBe(false);
+    // 汽车 (radius=1.9) 仍受 2D 轮廓保护
+    const carRes = world.resolvePoint(gx, gy, 1.9, ['building', 'water'], 0);
+    expect(carRes.buildingHit).toBe(true);
   });
 });

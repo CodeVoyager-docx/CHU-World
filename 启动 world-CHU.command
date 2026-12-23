@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -e
+cd "$(dirname "$0")"
+
+# 兼容双击 .command 时非交互 shell 未加载 Homebrew / nvm 路径的问题
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.nvm/versions/node/$(ls "$HOME/.nvm/versions/node" 2>/dev/null | sort -V | tail -n 1)/bin:$PATH"
+
+if ! command -v node >/dev/null 2>&1; then
+  echo ""
+  echo "========================================"
+  echo "  未检测到 Node.js 环境"
+  echo "  请先前往 https://nodejs.org/ 安装 LTS 版本后再双击启动"
+  echo "========================================"
+  echo ""
+  read -r -p "按回车键关闭窗口…" _
+  exit 1
+fi
+
+echo "正在启动 world-CHU 1.0 · 长安大学渭水校区…"
+node scripts/serve-dist.mjs

@@ -72,22 +72,27 @@ export class VehicleManager {
     this.parkedLive = [];      // 下车后临时停在路面等待自动归位的活动载具
     this._clock = 0;
 
-    // 注册静态汽车碰撞体（开走时解除碰撞，归位时恢复碰撞）
+    // 注册静态汽车精确旋转矩形 OBB 碰撞体（开走时解除碰撞，归位时恢复碰撞）
     for (const car of this.registry.cars) {
-      this.collision?.setObstacle(car.id, car.x, car.y, 1.85, true);
+      this.collision?.setObbObstacle?.(car.id, car.x, car.y, 0.96, 2.24, car.heading ?? 0, true, 'car');
+    }
+    // 注册全部静态停放单车 & 电动单车圆形碰撞体
+    for (const bike of this.registry.bikes) {
+      this.collision?.setObstacle?.(bike.id, bike.x, bike.y, 0.38, true, 'bike');
     }
 
-    // 简洁地面选中光环
+    // 简洁地面选中光环（抬升至真实铺装表面上方 + polygonOffset 杜绝被白砖遮挡消失！）
     this.selectionRing = new THREE.Mesh(
-      new THREE.RingGeometry(0.85, 1.08, 40),
+      new THREE.RingGeometry(0.88, 1.16, 40),
       new THREE.MeshBasicMaterial({
-        color: 0x35d6ff, transparent: true, opacity: 0.72,
+        color: 0x35d6ff, transparent: true, opacity: 0.88,
         side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
       }),
     );
     this.selectionRing.name = '载具选中光环';
     this.selectionRing.visible = false;
-    this.selectionRing.renderOrder = 6;
+    this.selectionRing.renderOrder = 14;
     this.scene.add(this.selectionRing);
   }
 
@@ -162,6 +167,73 @@ export class VehicleManager {
     }
   }
 
+  playEbikeHorn() {
+    const ctx = this._ensureAudio();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    for (const offset of [0, 0.14]) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'square';
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1800;
+      osc.frequency.setValueAtTime(1120, now + offset);
+      gain.gain.setValueAtTime(0.001, now + offset);
+      gain.gain.exponentialRampToValueAtTime(0.045, now + offset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.095);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + offset);
+      osc.stop(now + offset + 0.11);
+    }
+  }
+
+  playBumpSound(strength = 0.5) {
+    const ctx = this._ensureAudio();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const s = Math.max(0.15, Math.min(1, strength));
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(125 + s * 40, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.12);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.08 * s, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.15);
+  }
+
+  playTeleportSound() {
+    const ctx = this._ensureAudio();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(320, now);
+    osc.frequency.exponentialRampToValueAtTime(880, now + 0.35);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.72);
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.exponentialRampToValueAtTime(0.06, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.78);
+  }
+
+  registerExtraBikeObstacles() {
+    for (const bike of this.registry.bikes) {
+      this.collision?.setObstacle?.(bike.id, bike.x, bike.y, 0.38, !bike.occupied, 'bike');
+    }
+  }
+
   setNight(isNight) {
     this.night = Boolean(isNight);
     if (this.activeVehicle?.lights) this.activeVehicle.lights.visible = this.night;
@@ -188,7 +260,7 @@ export class VehicleManager {
       const d = Math.hypot(rec.x - px, rec.y - py);
       if (d <= limit && d < bestScore) {
         bestScore = d;
-        best = { source: 'live', record: rec, kind: rec.kind, name: rec.name, x: rec.x, y: rec.y, z: rec.z, distance: d };
+        best = { source: 'live', record: rec, kind: rec.kind, isEbike: Boolean(rec.isEbike), name: rec.name, x: rec.x, y: rec.y, z: rec.z, distance: d };
       }
     }
 
@@ -197,7 +269,7 @@ export class VehicleManager {
       const d = Math.hypot(h.x - px, h.y - py);
       if (d <= bikeRange && d < bestScore) {
         bestScore = d;
-        best = { source: 'static', handle: h, kind: 'bike', name: h.name, x: h.x, y: h.y, z: h.z, distance: d };
+        best = { source: 'static', handle: h, kind: 'bike', isEbike: Boolean(h.isEbike), name: h.name, x: h.x, y: h.y, z: h.z, distance: d };
       }
     }
 
@@ -228,11 +300,12 @@ export class VehicleManager {
 
     this.renderer.setStaticVehicleVisible(handle, false);
     handle.occupied = true;
-    if (handle.kind === 'car') this.collision?.setObstacleEnabled(handle.id, false);
+    this.collision?.setObstacleEnabled(handle.id, false);
 
     return {
       id: handle.id,
       kind: handle.kind,
+      isEbike: Boolean(handle.isEbike),
       name: handle.name,
       handle,
       isSummoned: false,
@@ -288,6 +361,7 @@ export class VehicleManager {
     const rec = {
       id: `summon-${Date.now()}`,
       kind: 'bike',
+      isEbike: false,
       name: '7MA 共享单车',
       handle: null,
       isSummoned: true,
@@ -308,7 +382,7 @@ export class VehicleManager {
     return rec;
   }
 
-  /** 每帧同步正在骑乘/驾驶的活态载具位置与倾斜角。 */
+  /** 每帧同步正在骑乘/驾驶的活态载具位置与倾斜角（汽车在高环坡道自动采样前后左右轮位高程贴合坡面）。 */
   syncActive(state) {
     const rec = this.activeVehicle;
     if (!rec || !state) return;
@@ -316,10 +390,25 @@ export class VehicleManager {
     rec.y = state.y;
     rec.z = state.z;
     rec.heading = state.heading;
-    const lean = rec.kind === 'bike' ? (state.lean ?? 0) : 0;
-    rec.live.setPose(rec.x, rec.y, rec.z, rec.heading, lean, rec.scale);
+    let lean = rec.kind === 'bike' ? (state.lean ?? 0) : 0;
+    let pitch = 0;
+    if (rec.kind === 'car' && this.elevation?.sample) {
+      const fx = Math.sin(rec.heading), fy = Math.cos(rec.heading);
+      const rx = Math.cos(rec.heading), ry = -Math.sin(rec.heading);
+      const zFront = this.elevation.sample(rec.x + fx * 1.6, rec.y + fy * 1.6, rec.z);
+      const zBack = this.elevation.sample(rec.x - fx * 1.6, rec.y - fy * 1.6, rec.z);
+      const zRight = this.elevation.sample(rec.x + rx * 0.95, rec.y + ry * 0.95, rec.z);
+      const zLeft = this.elevation.sample(rec.x - rx * 0.95, rec.y - ry * 0.95, rec.z);
+      pitch = Math.max(-0.65, Math.min(0.65, Math.atan2(zFront - zBack, 3.2)));
+      lean = Math.max(-0.65, Math.min(0.65, Math.atan2(zLeft - zRight, 1.9)));
+      rec.pitch = (rec.pitch ?? 0) + (pitch - (rec.pitch ?? 0)) * 0.28;
+      rec.lean = (rec.lean ?? 0) + (lean - (rec.lean ?? 0)) * 0.28;
+      pitch = rec.pitch;
+      lean = rec.lean;
+    }
+    rec.live.setPose(rec.x, rec.y, rec.z, rec.heading, lean, rec.scale, pitch);
     rec.holder.position.set(rec.x, rec.y, rec.z);
-    rec.holder.rotation.z = -rec.heading;
+    rec.holder.rotation.set(pitch, lean, -rec.heading, 'ZXY');
   }
 
   /** 下车/熄火：单车稳停在原地等待自动归位，返回玩家安全落点。 */
@@ -352,7 +441,7 @@ export class VehicleManager {
     if (rec.handle) {
       rec.handle.occupied = false;
       this.renderer.setStaticVehicleVisible(rec.handle, true);
-      if (rec.kind === 'car') this.collision?.setObstacleEnabled(rec.handle.id, true);
+      this.collision?.setObstacleEnabled(rec.handle.id, true);
     }
     if (notify && this.onReturnNotice) {
       this.onReturnNotice(rec.kind === 'car' ? `${rec.name}已自动归位至原车位` : `${rec.name}已自动归位至原停放点`);
@@ -387,9 +476,10 @@ export class VehicleManager {
       this.selectionRing.visible = true;
       const pulse = 1 + Math.sin(this._clock * 4.5) * 0.06;
       const baseScale = candidate.kind === 'car' ? 2.4 : 1.0;
+      const groundZ = Math.max(candidate.z ?? 0, this.elevation?.sample?.(candidate.x, candidate.y, 0) ?? 0);
       this.selectionRing.scale.set(baseScale * pulse, baseScale * pulse, 1);
-      this.selectionRing.position.set(candidate.x, candidate.y, (candidate.z ?? 0) + 0.045);
-      this.selectionRing.material.color.setHex(candidate.kind === 'car' ? 0xffbf52 : 0x35d6ff);
+      this.selectionRing.position.set(candidate.x, candidate.y, groundZ + 0.085);
+      this.selectionRing.material.color.setHex(candidate.kind === 'car' ? 0xffbf52 : (candidate.isEbike ? 0x22e6b8 : 0x35d6ff));
     } else {
       this.selectionRing.visible = false;
     }

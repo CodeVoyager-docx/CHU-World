@@ -1,12 +1,25 @@
 /**
- * 2D 圆—多边形滑动碰撞、湖泊柔性阻挡、校园电子围栏、动态停放车辆障碍、
- * 室内外墙约束与真实校道入口安全落点查找。
- * 坐标与校园一致：+X 东、+Y 北。所有几何均为 [x, y] 点列。
+ * 统一碰撞世界（Hi-CHD v4）：
+ * - 室外：3D BVH 为主权威（零 OSM 错位/架空连桥空气墙），内缩 2D 建筑核防高速穿空壳
+ * - 排除 1951 二层连桥、北辰连桥等所有架空连桥特征
+ * - 支持圆形与旋转矩形 OBB 静态/动态障碍（汽车/小白/路灯/长凳/垃圾桶/石墩/树干/单车）
+ * - 支持动态 NPC 柔性分离碰撞回调 dynamicActorsProvider
+ * - 东门/校园电子围栏零弹飞：inset=0.02m + 精确法线切向滑动
  */
 import { SITE_BOUNDARY_ID, SPAWN_POINT } from '../world/constants.js';
 
 const EPS = 1e-8;
 const DRIVABLE_HIGHWAYS = new Set(['residential', 'service', 'pedestrian', 'footway', 'unclassified', 'tertiary', 'secondary', 'path']);
+
+// 架空连桥/二层连廊黑名单（绝不可作为地面实心空气墙）
+const ELEVATED_BRIDGE_IDS = new Set([
+  1202005654, // 1951 商业街 · 二层连桥
+  1202005665, // 师生服务大厅 · 北辰连桥
+  831108648,
+  1202005679,
+  1208298142,
+  1208298143,
+]);
 
 export function normalizeRing(ring) {
   const points = [];
@@ -145,6 +158,57 @@ export function polygonCollision(x, y, radius, polygon) {
   };
 }
 
+/** 圆与旋转矩形 OBB 碰撞解算。heading=0 朝 +Y，halfW 沿 +X，halfL 沿 +Y。 */
+export function resolveCircleVsObb(x, y, radius, obb) {
+  const ch = Math.cos(obb.heading || 0);
+  const sh = Math.sin(obb.heading || 0);
+  // 世界 -> OBB 局部（局部 +Y 朝 (sh, ch)，局部 +X 朝 (ch, -sh)）
+  const dx = x - obb.x;
+  const dy = y - obb.y;
+  const lx = dx * ch - dy * sh;
+  const ly = dx * sh + dy * ch;
+  const hw = obb.halfW;
+  const hl = obb.halfL;
+  const cx = Math.max(-hw, Math.min(hw, lx));
+  const cy = Math.max(-hl, Math.min(hl, ly));
+  const rx = lx - cx;
+  const ry = ly - cy;
+  const dist = Math.hypot(rx, ry);
+
+  if (dist >= radius) return null;
+
+  let lnx = 0, lny = 0, depth = 0;
+  if (dist > 1e-6) {
+    lnx = rx / dist;
+    lny = ry / dist;
+    depth = radius - dist;
+  } else {
+    // 圆心在矩形内部：沿最近边推出
+    const penX = hw - Math.abs(lx);
+    const penY = hl - Math.abs(ly);
+    if (penX < penY) {
+      lnx = lx >= 0 ? 1 : -1;
+      lny = 0;
+      depth = penX + radius;
+    } else {
+      lnx = 0;
+      lny = ly >= 0 ? 1 : -1;
+      depth = penY + radius;
+    }
+  }
+
+  // 局部法线 -> 世界法线
+  const nx = lnx * ch + lny * sh;
+  const ny = -lnx * sh + lny * ch;
+  return {
+    x: x + nx * (depth + 0.005),
+    y: y + ny * (depth + 0.005),
+    nx,
+    ny,
+    depth,
+  };
+}
+
 function polygonCentroid(polygon) {
   const ring = polygon[0];
   let twiceArea = 0, cx = 0, cy = 0;
@@ -164,12 +228,14 @@ function polygonCentroid(polygon) {
 }
 
 export class CollisionWorld {
-  constructor({ buildings = [], waters = [], boundary = null, roadPoints = [], cellSize = 64, fallback = SPAWN_POINT } = {}) {
+  constructor({ buildings = [], waters = [], grassPolys = [], boundary = null, roadPoints = [], cellSize = 64, fallback = SPAWN_POINT } = {}) {
     this.cellSize = cellSize;
     this.colliders = [];
     this.grid = new Map();
-    this.obstacles = new Map(); // id -> { id, x, y, radius, enabled }
+    this.grassPolys = [];
+    this.obstacles = new Map(); // id -> circle | obb
     this.obstacleGrid = new Map();
+    this.dynamicActorsProvider = null;
     this.roadPoints = roadPoints;
     this.roadGrid = new Map();
     this.boundary = toPolygon(boundary);
@@ -188,11 +254,31 @@ export class CollisionWorld {
 
     for (const item of buildings ?? []) this.addCollider('building', item);
     for (const item of waters ?? []) this.addCollider('water', item);
+    for (const g of grassPolys ?? []) {
+      const poly = toPolygon(g.polygon ?? g);
+      if (poly) this.grassPolys.push({ polygon: poly, bounds: polygonBounds(poly) });
+    }
     this._indexRoadPoints();
+  }
+
+  /** 判断点是否位于草坪/花坛内部（供 NPC 生成与路径规避，防止站进 21A 草丛）。 */
+  isInGrass(x, y, margin = 0.4) {
+    for (let i = 0; i < this.grassPolys.length; i++) {
+      const g = this.grassPolys[i];
+      const b = g.bounds;
+      if (x + margin < b.minX || x - margin > b.maxX || y + margin < b.minY || y - margin > b.maxY) continue;
+      if (pointInPolygon(x, y, g.polygon)) return true;
+      if (margin > 0 && closestPointOnPolygon(x, y, g.polygon).distance < margin) return true;
+    }
+    return false;
   }
 
   attachBvh(bvhCollider) {
     this.bvh = bvhCollider ?? null;
+  }
+
+  setDynamicActorsProvider(fn) {
+    this.dynamicActorsProvider = typeof fn === 'function' ? fn : null;
   }
 
   _indexRoadPoints() {
@@ -205,28 +291,87 @@ export class CollisionWorld {
     }
   }
 
-  /** 注册静态停放汽车等圆形障碍物，支持随开走/归位开关碰撞。 */
-  setObstacle(id, x, y, radius = 1.9, enabled = true) {
+  _obstacleBucketKey(x, y) {
+    return `${Math.floor(x / this.cellSize)},${Math.floor(y / this.cellSize)}`;
+  }
+
+  _placeObstacleInGrid(obs) {
+    const key = this._obstacleBucketKey(obs.x, obs.y);
+    if (obs._bucketKey === key) return;
+    if (obs._bucketKey) {
+      const old = this.obstacleGrid.get(obs._bucketKey);
+      if (old) {
+        const idx = old.indexOf(obs);
+        if (idx >= 0) old.splice(idx, 1);
+      }
+    }
+    obs._bucketKey = key;
+    let bucket = this.obstacleGrid.get(key);
+    if (!bucket) this.obstacleGrid.set(key, (bucket = []));
+    bucket.push(obs);
+  }
+
+  /** 注册圆形障碍物（汽车旧接口兼容 / 单车 / 电动车 / 路灯 / 树干 / 垃圾桶 / 石墩）。 */
+  setObstacle(id, x, y, radius = 1.9, enabled = true, layer = 'default') {
     const existing = this.obstacles.get(id);
     if (existing) {
+      existing.kind = 'circle';
       existing.x = x;
       existing.y = y;
       existing.radius = radius;
       existing.enabled = enabled;
+      existing.layer = layer;
+      this._placeObstacleInGrid(existing);
       return existing;
     }
-    const obs = { id, x, y, radius, enabled };
+    const obs = { id, kind: 'circle', x, y, radius, enabled, layer, _bucketKey: null };
     this.obstacles.set(id, obs);
-    const key = `${Math.floor(x / this.cellSize)},${Math.floor(y / this.cellSize)}`;
-    let bucket = this.obstacleGrid.get(key);
-    if (!bucket) this.obstacleGrid.set(key, (bucket = []));
-    bucket.push(obs);
+    this._placeObstacleInGrid(obs);
+    return obs;
+  }
+
+  /** 注册或更新旋转矩形 OBB 障碍物（汽车 / 小白通勤车 / 北门大巴 / 长凳）。 */
+  setObbObstacle(id, x, y, halfW, halfL, heading = 0, enabled = true, layer = 'car') {
+    const boundingRadius = Math.hypot(halfW, halfL);
+    const existing = this.obstacles.get(id);
+    if (existing) {
+      existing.kind = 'obb';
+      existing.x = x;
+      existing.y = y;
+      existing.halfW = halfW;
+      existing.halfL = halfL;
+      existing.heading = heading;
+      existing.radius = boundingRadius;
+      existing.enabled = enabled;
+      existing.layer = layer;
+      this._placeObstacleInGrid(existing);
+      return existing;
+    }
+    const obs = {
+      id, kind: 'obb', x, y, halfW, halfL, heading,
+      radius: boundingRadius, enabled, layer, _bucketKey: null,
+    };
+    this.obstacles.set(id, obs);
+    this._placeObstacleInGrid(obs);
     return obs;
   }
 
   setObstacleEnabled(id, enabled) {
     const obs = this.obstacles.get(id);
     if (obs) obs.enabled = Boolean(enabled);
+  }
+
+  removeObstacle(id) {
+    const obs = this.obstacles.get(id);
+    if (!obs) return;
+    if (obs._bucketKey) {
+      const bucket = this.obstacleGrid.get(obs._bucketKey);
+      if (bucket) {
+        const idx = bucket.indexOf(obs);
+        if (idx >= 0) bucket.splice(idx, 1);
+      }
+    }
+    this.obstacles.delete(id);
   }
 
   addCollider(type, item) {
@@ -282,8 +427,9 @@ export class CollisionWorld {
   _queryObstacles(x, y, radius) {
     if (!this.obstacles.size) return [];
     const size = this.cellSize;
-    const x0 = Math.floor((x - radius - 3) / size), x1 = Math.floor((x + radius + 3) / size);
-    const y0 = Math.floor((y - radius - 3) / size), y1 = Math.floor((y + radius + 3) / size);
+    const pad = radius + 6.0;
+    const x0 = Math.floor((x - pad) / size), x1 = Math.floor((x + pad) / size);
+    const y0 = Math.floor((y - pad) / size), y1 = Math.floor((y + pad) / size);
     const out = [];
     for (let cx = x0; cx <= x1; cx++) {
       for (let cy = y0; cy <= y1; cy++) {
@@ -316,7 +462,8 @@ export class CollisionWorld {
     } else {
       ox /= d; oy /= d;
     }
-    const inset = Math.min(0.55, radius * 0.45 + 0.04);
+    // 关键修复：从 0.55m 降至 0.02m，彻底消除东门及校园外围被弹飞的 bug
+    const inset = 0.02;
     return {
       x: near.x - ox * inset,
       y: near.y - oy * inset,
@@ -326,42 +473,72 @@ export class CollisionWorld {
   }
 
   resolvePoint(x, y, radius = 0.45, types = ['building', 'water'], footZ = 0, options = {}) {
-    let hit = false, boundaryHit = false, buildingHit = false, waterHit = false, obstacleHit = false;
+    let hit = false, boundaryHit = false, buildingHit = false, waterHit = false, obstacleHit = false, actorHit = false;
     const hits = [];
-    let lastNormal = [0, 0];
+    let accNx = 0, accNy = 0;
+    const hitActors = [];
+    const useBvh = Boolean(this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 44);
+    // v5 纯 3D BVH 权威：步行/骑行 (radius < 1.2) 彻底跳过 2D 建筑多边形空气墙（仅保留图书馆台阶侧护栏与水面），
+    // 让体育馆三门、彩虹桥进修远连廊、修远一/三/四区全部敞开门洞与走廊 100% 真实自由通行！
+    const skip2dBuildings = useBvh && !options.useFullBuildings && radius < 1.2;
 
-    for (let pass = 0; pass < 5; pass++) {
+    for (let pass = 0; pass < 4; pass++) {
       let moved = false;
       const nearby = this.query(x, y, radius + 1.5, types);
       for (const collider of nearby) {
         if (!types.includes(collider.type)) continue;
+        if (collider.type === 'water' && footZ >= 0.55) continue;
+        if (
+          skip2dBuildings
+          && collider.type === 'building'
+          && collider.id !== 'LIB_STAIR_W'
+          && collider.id !== 'LIB_STAIR_E'
+        ) continue;
         const hitResult = polygonCollision(x, y, radius, collider.polygon);
         if (!hitResult) continue;
         x = hitResult.x;
         y = hitResult.y;
         moved = true;
         hit = true;
-        lastNormal = [hitResult.nx, hitResult.ny];
+        accNx += hitResult.nx;
+        accNy += hitResult.ny;
         if (collider.type === 'building') buildingHit = true;
         if (collider.type === 'water') waterHit = true;
         if (hits.length < 24) hits.push({ type: collider.type, id: collider.id, name: collider.name, nx: hitResult.nx, ny: hitResult.ny });
       }
 
       if (!options.ignoreObstacles) {
-        for (const obs of this._queryObstacles(x, y, radius)) {
-          const dx = x - obs.x;
-          const dy = y - obs.y;
-          const minDist = radius + obs.radius;
-          const d = Math.hypot(dx, dy);
-          if (d < minDist) {
-            const nx = d > 1e-5 ? dx / d : 1;
-            const ny = d > 1e-5 ? dy / d : 0;
-            x = obs.x + nx * (minDist + 0.01);
-            y = obs.y + ny * (minDist + 0.01);
-            moved = true;
-            hit = true;
-            obstacleHit = true;
-            lastNormal = [nx, ny];
+        const obsList = this._queryObstacles(x, y, radius);
+        for (let i = 0; i < obsList.length; i++) {
+          const obs = obsList[i];
+          if (options.excludeLayer && obs.layer === options.excludeLayer) continue;
+          if (obs.kind === 'obb') {
+            const res = resolveCircleVsObb(x, y, radius, obs);
+            if (res) {
+              x = res.x;
+              y = res.y;
+              moved = true;
+              hit = true;
+              obstacleHit = true;
+              accNx += res.nx;
+              accNy += res.ny;
+            }
+          } else {
+            const dx = x - obs.x;
+            const dy = y - obs.y;
+            const minDist = radius + obs.radius;
+            const d = Math.hypot(dx, dy);
+            if (d < minDist) {
+              const nx = d > 1e-5 ? dx / d : 1;
+              const ny = d > 1e-5 ? dy / d : 0;
+              x = obs.x + nx * (minDist + 0.008);
+              y = obs.y + ny * (minDist + 0.008);
+              moved = true;
+              hit = true;
+              obstacleHit = true;
+              accNx += nx;
+              accNy += ny;
+            }
           }
         }
       }
@@ -373,107 +550,228 @@ export class CollisionWorld {
         moved = true;
         hit = true;
         boundaryHit = true;
-        lastNormal = bounded.normal;
+        accNx += bounded.normal[0];
+        accNy += bounded.normal[1];
       }
       if (!moved) break;
     }
 
-    // 叠加 three-mesh-bvh 3D 胶囊体精细碰撞（排除门洞/异形弧墙穿模）
-    if (this.bvh?.ready && options.useBvh !== false && footZ > -2 && footZ < 20) {
-      const bvhRes = this.bvh.resolveCapsule(x, y, footZ, Math.min(radius, 0.55), options.height ?? 1.65);
+    // 叠加 three-mesh-bvh 3D 胶囊体精细碰撞（步行收细至肩宽 0.34m，顺滑穿过每一扇敞开玻璃双扇门）
+    if (useBvh) {
+      const bvhRadius = radius < 1.2 ? Math.min(radius, 0.34) : Math.min(radius, 0.56);
+      const bvhRes = this.bvh.resolveCapsule(x, y, footZ, bvhRadius, options.height ?? 1.65, {
+        indoor: false,
+        skipRailings: Boolean(options.skipRailings),
+        flying: Boolean(options.flying),
+      });
       if (bvhRes.hit) {
-        // 避免 BVH 把点反推进 2D 建筑内部
-        if (!this.containsBuilding(bvhRes.x, bvhRes.y)) {
-          x = bvhRes.x;
-          y = bvhRes.y;
+        x = bvhRes.x;
+        y = bvhRes.y;
+        hit = true;
+        buildingHit = true;
+        accNx += bvhRes.normal[0];
+        accNy += bvhRes.normal[1];
+      }
+    }
+
+    // 动态 NPC 柔性分离碰撞
+    if (!options.ignoreActors && this.dynamicActorsProvider) {
+      const actors = this.dynamicActorsProvider(x, y, radius + 1.2);
+      for (let i = 0; i < actors.length; i++) {
+        const a = actors[i];
+        const dx = x - a.x;
+        const dy = y - a.y;
+        const minDist = radius + (a.radius ?? 0.34);
+        const d = Math.hypot(dx, dy);
+        if (d < minDist) {
+          const nx = d > 1e-5 ? dx / d : 1;
+          const ny = d > 1e-5 ? dy / d : 0;
+          const push = (minDist - d) * 0.72;
+          x += nx * push;
+          y += ny * push;
           hit = true;
-          buildingHit = true;
+          actorHit = true;
+          accNx += nx * 0.5;
+          accNy += ny * 0.5;
+          if (hitActors.length < 4) hitActors.push({ actor: a, nx: -nx, ny: -ny, push: minDist - d });
         }
       }
     }
 
-    return { x, y, hit, boundaryHit, buildingHit, waterHit, obstacleHit, hits, normal: lastNormal };
+    const nLen = Math.hypot(accNx, accNy);
+    const normal = nLen > 1e-6 ? [accNx / nLen, accNy / nLen] : [0, 0];
+    return { x, y, hit, boundaryHit, buildingHit, waterHit, obstacleHit, actorHit, hitActors, hits, normal };
   }
 
   moveCircle(x, y, dx, dy, radius = 0.45, types = ['building', 'water'], footZ = 0, options = {}) {
+    // 飞行模式：彻底解除所有建筑外墙、屋顶女儿墙、水面、护栏及障碍物空气墙，自由登上全部房顶
+    if (options.flying) {
+      return {
+        x: x + dx, y: y + dy, dx, dy,
+        hit: false, boundaryHit: false, buildingHit: false, waterHit: false, obstacleHit: false, actorHit: false,
+        hitActors: [], normal: [0, 0], hits: [],
+      };
+    }
     const distance = Math.hypot(dx, dy);
     if (distance < 1e-9) {
       const start = this.resolvePoint(x, y, radius, types, footZ, options);
       return { ...start, dx: 0, dy: 0, startX: x, startY: y };
     }
-    const maxStep = Math.max(0.14, radius * 0.42);
-    const steps = Math.min(72, Math.max(1, Math.ceil(distance / maxStep)));
+    const maxStep = Math.max(0.16, radius * 0.46);
+    const steps = Math.min(48, Math.max(1, Math.ceil(distance / maxStep)));
     const stepX = dx / steps, stepY = dy / steps;
     let cx = x, cy = y;
-    let hit = false, boundaryHit = false, buildingHit = false, waterHit = false, obstacleHit = false;
-    let normal = [0, 0];
+    let hit = false, boundaryHit = false, buildingHit = false, waterHit = false, obstacleHit = false, actorHit = false;
+    let accNx = 0, accNy = 0;
     const hits = [];
+    const hitActors = [];
 
-    const subOpts = options.useBvh === false ? options : { ...options, useBvh: false };
+    const bvhEnabled = this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 44;
+    const subStepBvhInterval = distance > 0.35 ? 2 : 1;
+
     for (let i = 0; i < steps; i++) {
-      const res = this.resolvePoint(cx + stepX, cy + stepY, radius, types, footZ, subOpts);
-      cx = res.x; cy = res.y;
+      const runBvhNow = bvhEnabled && (i === steps - 1 || (i % subStepBvhInterval === 0));
+      const runActorsNow = i === steps - 1;
+      const res = this.resolvePoint(cx + stepX, cy + stepY, radius, types, footZ, {
+        ...options,
+        useBvh: runBvhNow,
+        ignoreActors: options.ignoreActors || !runActorsNow,
+      });
+      cx = res.x;
+      cy = res.y;
       if (res.hit) {
         hit = true;
         boundaryHit ||= res.boundaryHit;
         buildingHit ||= res.buildingHit;
         waterHit ||= res.waterHit;
         obstacleHit ||= res.obstacleHit;
-        normal = res.normal;
+        actorHit ||= res.actorHit;
+        accNx += res.normal[0];
+        accNy += res.normal[1];
         if (hits.length < 24) hits.push(...res.hits.slice(0, 24 - hits.length));
+        if (res.hitActors?.length && hitActors.length < 4) hitActors.push(...res.hitActors);
       }
     }
-    // 仅在子步结束的最终落点执行一次 BVH 胶囊体精细推离，避免每帧重复查询 5~10 次
-    if (this.bvh?.ready && options.useBvh !== false && footZ > -2 && footZ < 20) {
-      const bvhRes = this.bvh.resolveCapsule(cx, cy, footZ, Math.min(radius, 0.55), options.height ?? 1.65);
-      if (bvhRes.hit && !this.containsBuilding(bvhRes.x, bvhRes.y)) {
-        cx = bvhRes.x;
-        cy = bvhRes.y;
-        hit = true;
-        buildingHit = true;
-      }
-    }
+
+    const nLen = Math.hypot(accNx, accNy);
+    const normal = nLen > 1e-6 ? [accNx / nLen, accNy / nLen] : [0, 0];
     return {
       x: cx, y: cy, dx: cx - x, dy: cy - y,
-      hit, boundaryHit, buildingHit, waterHit, obstacleHit, normal, hits,
+      hit, boundaryHit, buildingHit, waterHit, obstacleHit, actorHit, hitActors, normal, hits,
     };
   }
 
-  /** 室内漫游约束：限制主角活动在建筑轮廓内侧（收缩 inset 米），防止穿出外墙。 */
-  constrainInsideBuilding(x, y, dx, dy, radius = 0.42, polygon = null, inset = 0.55) {
-    const targetX = x + dx;
-    const targetY = y + dy;
-    const poly = toPolygon(polygon);
-    if (!poly) return { x: targetX, y: targetY, dx, dy, hit: false };
+  /** 室内漫游约束：v5 真实建筑以 3D BVH 为唯一墙体/家具权威（freeBvhIndoor），独立教室世界保留多边形围栏。 */
+  constrainInsideBuilding(x, y, dx, dy, radius = 0.42, polygon = null, inset = 0.42, footZ = 0, options = {}) {
+    // 飞行模式：彻底解除室内多边形围栏与墙体空气墙，允许自由飞出阳台/楼顶并登上任意屋顶
+    if (options.flying) {
+      return {
+        x: x + dx, y: y + dy,
+        hit: false, actorHit: false, hitActors: [], normal: [0, 0],
+      };
+    }
+    let targetX = x + dx;
+    let targetY = y + dy;
+    let hit = false;
+    let accNx = 0, accNy = 0;
+    const hitActors = [];
+    const useFreeBvh = Boolean(options.freeBvhIndoor && this.bvh?.ready);
+    const poly = useFreeBvh ? null : toPolygon(polygon);
 
-    if (pointInPolygon(targetX, targetY, poly)) {
-      const near = closestPointOnPolygon(targetX, targetY, poly);
-      if (near.distance >= Math.max(radius, inset)) {
-        return { x: targetX, y: targetY, dx, dy, hit: false };
-      }
-      // 距离内墙太近：沿内法线推回
-      const nx = (targetX - near.x) / Math.max(near.distance, 1e-6);
-      const ny = (targetY - near.y) / Math.max(near.distance, 1e-6);
-      const px = near.x + nx * Math.max(radius, inset);
-      const py = near.y + ny * Math.max(radius, inset);
-      if (pointInPolygon(px, py, poly)) {
-        return { x: px, y: py, dx: px - x, dy: py - y, hit: true };
+    if (poly) {
+      if (pointInPolygon(targetX, targetY, poly)) {
+        const near = closestPointOnPolygon(targetX, targetY, poly);
+        const minClear = Math.max(radius, inset);
+        if (near.distance < minClear) {
+          const nx = (targetX - near.x) / Math.max(near.distance, 1e-6);
+          const ny = (targetY - near.y) / Math.max(near.distance, 1e-6);
+          const px = near.x + nx * minClear;
+          const py = near.y + ny * minClear;
+          if (pointInPolygon(px, py, poly)) {
+            targetX = px; targetY = py;
+            hit = true; accNx += nx; accNy += ny;
+          }
+        }
+      } else if (pointInPolygon(x + dx, y, poly)) {
+        targetX = x + dx; targetY = y;
+        hit = true; accNy += dy > 0 ? -1 : 1;
+      } else if (pointInPolygon(x, y + dy, poly)) {
+        targetX = x; targetY = y + dy;
+        hit = true; accNx += dx > 0 ? -1 : 1;
+      } else if (pointInPolygon(x, y, poly)) {
+        targetX = x; targetY = y;
+        hit = true; accNx += dx > 0 ? -1 : 1; accNy += dy > 0 ? -1 : 1;
+      } else {
+        const nearOut = closestPointOnPolygon(x, y, poly);
+        const [ix, iy] = edgeOutwardNormal(x, y, poly, nearOut);
+        const safeDist = Math.max(radius, inset);
+        const rx = nearOut.x - ix * safeDist;
+        const ry = nearOut.y - iy * safeDist;
+        if (pointInPolygon(rx, ry, poly)) { targetX = rx; targetY = ry; }
+        else { targetX = nearOut.x; targetY = nearOut.y; }
+        hit = true; accNx -= ix; accNy -= iy;
       }
     }
 
-    // 越出轮廓：尝试沿 X 或 Y 单轴滑动
-    if (pointInPolygon(x + dx, y, poly)) return { x: x + dx, y, dx, dy: 0, hit: true };
-    if (pointInPolygon(x, y + dy, poly)) return { x, y: y + dy, dx: 0, dy, hit: true };
-    // 若起点已在轮廓内，则停在原地
-    if (pointInPolygon(x, y, poly)) return { x, y, dx: 0, dy: 0, hit: true };
-    // 若起点意外落在轮廓外：强行拉回最近边界内侧，绝不放行自由穿墙
-    const nearOut = closestPointOnPolygon(x, y, poly);
-    const [ix, iy] = edgeOutwardNormal(x, y, poly, nearOut);
-    const safeDist = Math.max(radius, inset);
-    const rx = nearOut.x - ix * safeDist;
-    const ry = nearOut.y - iy * safeDist;
-    if (pointInPolygon(rx, ry, poly)) return { x: rx, y: ry, dx: rx - x, dy: ry - y, hit: true };
-    return { x: nearOut.x, y: nearOut.y, dx: nearOut.x - x, dy: nearOut.y - y, hit: true };
+    // 室内外墙/隔墙与家具 3D BVH 碰撞（freeBvhIndoor 时同步校验 wallBvh 与 indoorWallBvh）
+    if (this.bvh && (useFreeBvh || this.bvh.indoorReady) && options.useIndoorBvh !== false) {
+      const bvhR = useFreeBvh ? Math.min(radius, 0.34) : Math.min(radius, 0.38);
+      const res = this.bvh.resolveCapsule(targetX, targetY, footZ, bvhR, 1.62, {
+        indoor: true,
+        skipRailings: Boolean(options.skipRailings),
+        flying: Boolean(options.flying),
+      });
+      if (res.hit) {
+        if (!poly || pointInPolygon(res.x, res.y, poly)) {
+          targetX = res.x;
+          targetY = res.y;
+          hit = true;
+          accNx += res.normal[0];
+          accNy += res.normal[1];
+        }
+      }
+    }
+
+    // 室内 NPC 礼让分离碰撞（修复图七狭窄走廊 NPC 挡路过不去）：
+    // 缩小阻挡半径为 0.18m，反推力降至 0.12，并让被碰到的室内 NPC 主动侧身让路！
+    if (!options.ignoreActors && this.dynamicActorsProvider) {
+      const actors = this.dynamicActorsProvider(targetX, targetY, radius + 0.8);
+      for (let i = 0; i < actors.length; i++) {
+        const a = actors[i];
+        const adx = targetX - a.x;
+        const ady = targetY - a.y;
+        const minDist = Math.min(radius, 0.30) + 0.18;
+        const d = Math.hypot(adx, ady);
+        if (d < minDist) {
+          const nx = d > 1e-5 ? adx / d : 1;
+          const ny = d > 1e-5 ? ady / d : 0;
+          const overlap = minDist - d;
+          const pushPlayer = overlap * 0.12;
+          const candX = targetX + nx * pushPlayer;
+          const candY = targetY + ny * pushPlayer;
+          if (!poly || pointInPolygon(candX, candY, poly)) {
+            targetX = candX;
+            targetY = candY;
+          }
+          // NPC 礼貌侧身退让（在多边形内偏移并短暂让行）
+          const npcX = a.x - nx * overlap * 0.65;
+          const npcY = a.y - ny * overlap * 0.65;
+          if (!poly || pointInPolygon(npcX, npcY, poly)) {
+            a.x = npcX;
+            a.y = npcY;
+          }
+          if (typeof a.pauseTimer === 'number') a.pauseTimer = Math.max(a.pauseTimer, 1.2);
+          if (hitActors.length < 4) hitActors.push({ actor: a, nx: -nx, ny: -ny, push: overlap });
+        }
+      }
+    }
+
+    const nLen = Math.hypot(accNx, accNy);
+    return {
+      x: targetX, y: targetY, dx: targetX - x, dy: targetY - y,
+      hit, actorHit: hitActors.length > 0, hitActors,
+      normal: nLen > 1e-6 ? [accNx / nLen, accNy / nLen] : [0, 0],
+    };
   }
 
   isSafe(x, y, margin = 1.5, options = {}) {
@@ -486,6 +784,7 @@ export class CollisionWorld {
     }
     if (!options.ignoreObstacles) {
       for (const obs of this._queryObstacles(x, y, margin)) {
+        if (obs.layer === 'prop' || obs.layer === 'bike') continue;
         if (Math.hypot(x - obs.x, y - obs.y) < obs.radius + margin) return false;
       }
     }
@@ -533,9 +832,9 @@ export class CollisionWorld {
   }
 
   /**
-   * 真实校道入口安全落点查找（根治搜索传送穿模）：
+   * 真实校道入口安全落点查找：
    * 1) 优先使用原版 site.outside 精确正门坐标
-   * 2) 否则沿建筑外轮廓周边查找距轮廓 2.5m~28m 的真实校道安全点
+   * 2) 否则沿建筑外轮廓周边查找距轮廓 2.5m~34m 的真实校道安全点
    * 3) 最后回退到外扩 findNearestSafeGround
    */
   findSafeEntranceForSite(site, margin = 2.0) {
@@ -544,7 +843,6 @@ export class CollisionWorld {
     const sy = Number(site.y) || 0;
     const poly = toPolygon(site.polygon ?? site.poly);
 
-    // 1. 原版自带精确正门坐标
     if (Array.isArray(site.outside) && site.outside.length >= 2) {
       const ox = Number(site.outside[0]);
       const oy = Number(site.outside[1]);
@@ -553,7 +851,6 @@ export class CollisionWorld {
       }
     }
 
-    // 2. 在周围校道采样点中寻找离建筑外轮廓最近且安全开阔的点
     if (this.roadGrid.size > 0) {
       const b = poly ? polygonBounds(poly) : { minX: sx - 25, maxX: sx + 25, minY: sy - 25, maxY: sy + 25 };
       const size = 48;
@@ -572,7 +869,6 @@ export class CollisionWorld {
             const edgeDist = poly ? closestPointOnPolygon(px, py, poly).distance : Math.hypot(px - sx, py - sy);
             if (edgeDist < margin + 0.5 || edgeDist > 34) continue;
             if (!this.isSafe(px, py, margin)) continue;
-            // 略微偏好靠近南侧（主采光/正门朝向）且贴近轮廓边缘的点
             const southBias = py < sy ? -2.0 : 0;
             const score = edgeDist + southBias;
             if (score < bestScore) {
@@ -585,7 +881,6 @@ export class CollisionWorld {
       if (best) return best;
     }
 
-    // 3. 回退到外扩安全点
     const fallback = this.findNearestSafeGround(sx, sy, margin);
     if (!fallback) return null;
     return {
@@ -646,6 +941,7 @@ export function createCollisionWorld(metaOrData, options = {}) {
   const features = data.features ?? [];
   const buildings = [];
   const waters = [];
+  const grassPolys = [];
   const addedOsmIds = new Set();
   let boundary = null;
 
@@ -657,6 +953,10 @@ export function createCollisionWorld(metaOrData, options = {}) {
       continue;
     }
     if (props.building) {
+      // 跳过架空连桥/高架建筑（彻底消除 1951 二层连桥、北辰连桥等地面空气墙）
+      if (ELEVATED_BRIDGE_IDS.has(feature.id)) continue;
+      if (Number(props.layer) >= 1 && (props.bridge || /连桥/.test(props.name || ''))) continue;
+
       const poly = featurePolygon(feature);
       if (poly) {
         buildings.push({ id: feature.id, name: props.name ?? '', polygon: poly });
@@ -665,14 +965,18 @@ export function createCollisionWorld(metaOrData, options = {}) {
     } else if (props.natural === 'water') {
       const poly = featurePolygon(feature);
       if (poly) waters.push({ id: feature.id, name: props.name ?? '水面', polygon: poly });
+    } else if (props.landuse === 'grass' || props.leisure === 'garden') {
+      const poly = featurePolygon(feature);
+      if (poly) grassPolys.push({ id: feature.id, polygon: poly });
     }
   }
 
-  // 补齐 data.info 中缺失于 props.building 的实体建筑（D23A/B、游泳馆、各校门、幼儿园等）
+  // 补齐 data.info 中缺失于 props.building 的实体建筑（D23A/B、游泳馆、南门校名墙、幼儿园等）
   const infoMap = data.info ?? {};
   for (const [sid, site] of Object.entries(infoMap)) {
     if (!site || site.group === '湖园' || site.group === '实训场地') continue;
     if (site.group === '运动空间' && !['GYM', 'SWIM', 'GRAND'].includes(sid)) continue;
+    if (site.osmid && ELEVATED_BRIDGE_IDS.has(site.osmid)) continue;
     const isSplitTower = /^D23[AB]$/.test(sid);
     if (!isSplitTower && site.osmid && addedOsmIds.has(site.osmid)) continue;
     if (site.outline) {
@@ -680,7 +984,6 @@ export function createCollisionWorld(metaOrData, options = {}) {
       if (poly) buildings.push({ id: sid, name: site.name ?? sid, polygon: poly });
       continue;
     }
-    // 对校门/双塔/游泳馆补充精确近似轮廓，防止直接穿门柱或游泳馆
     if (isSplitTower) {
       buildings.push({ id: sid, name: site.name ?? sid, polygon: splitBoxPolygon(site.x, site.y, 34.2, 9.1) });
     } else if (sid === 'SWIM') {
@@ -688,17 +991,16 @@ export function createCollisionWorld(metaOrData, options = {}) {
     } else if (sid === 'KINDER') {
       buildings.push({ id: sid, name: site.name ?? sid, polygon: splitBoxPolygon(site.x, site.y, 18, 12) });
     } else if (sid === 'SOUTH') {
-      // 南门主体为校名墙，保留东西两侧通行通道
       buildings.push({ id: sid, name: '南门校名墙', polygon: splitBoxPolygon(site.x, site.y, 14, 2.2) });
     }
   }
 
-  // 逸夫图书馆正面大台阶两侧花岗岩护栏/侧墙，防止从台阶或二层平台边缘横向悬空跌落
+  // 逸夫图书馆正面大台阶两侧花岗岩护栏/侧墙
   buildings.push(
     { id: 'LIB_STAIR_W', name: '逸夫图书馆台阶西护栏', polygon: toPolygon([[-14.25, 70.4], [-13.5, 70.4], [-13.5, 85.6], [-14.25, 85.6]]) },
     { id: 'LIB_STAIR_E', name: '逸夫图书馆台阶东护栏', polygon: toPolygon([[7.5, 70.4], [8.25, 70.4], [8.25, 85.6], [7.5, 85.6]]) },
   );
 
   const roadPoints = sampleRoadPoints(features, 4.5);
-  return new CollisionWorld({ buildings, waters, boundary, roadPoints, ...options });
+  return new CollisionWorld({ buildings, waters, grassPolys, boundary, roadPoints, ...options });
 }

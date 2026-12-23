@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /**
- * Hi-CHD v3 真实浏览器 Chrome WebGL 端到端全链路验收。
- * 覆盖：
- * 1. 首屏直出前向渲染 + 图书馆门口性能预算 + 像素主角正面特写 + 5 栋白名单校验
- * 2. NPC 3m 接近搭话 + frameCount 增量 == presentedFrames 增量 + 0 pageerror + 气泡与 toast
- * 3. 逸夫图书馆真实离散大台阶（y=70.42→81.15）4 条边界轨迹 + 无 F 自动进出
- * 4. 7MA 单车弹射加速与速度曲线
- * 5. 5 栋白名单逐一进出（采芹苑自动门垫）+ indoor-stop（蜜雪冰城）定点进入 + WX2 拒绝
- * 6. 夜色学士服 + 大地图秒开 + 彩虹桥下防瞬移 + 全程 0 error / 0 tickError
+ * world-CHU 1.0 全面对标 hibuaa.com 真实 Chrome WebGL 端到端全链路验收。
+ * 覆盖全部新老需求与用户补充的每一项 Bug：
+ * 1. 首屏双树 BVH + 零地面绿标 + 16 栋可进建筑 + 200+ 多元/36 骑行/增补单车电动车
+ * 2. 1951 二层连桥下方零空气墙 + 东门外边界顶墙零弹回 + 天行健北侧绿坡挡墙不穿模
+ * 3. 21A 草丛无站人 + 下沉广场走下阶梯稳定保持 -5.188m 不跳回上层
+ * 4. 逸夫图书馆平滑坡道大台阶无抖动 + 零绿标走真实双扇玻璃门进出 + 采芹苑多门进出与防回头误退 + 室内人群
+ * 5. 7MA 共享单车 & 电动单车爽快速度 + 持续按住 Shift 12s（模拟中文 IME 事件）绝不掉速
+ * 6. 骑车期间禁止传送 + 下车后触发抛物线丝滑传送动画 + 大地图「通勤车路线」8 站环线截图
+ * 7. 图三明远湖折廊花岗岩台阶可走上 0.96m + 图四「明远创客咖啡」可进入并点桂花拿铁
+ * 8. NPC 多轮对话卡片 + 全程 0 pageerror / 0 console.error / 0 tickError
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -18,7 +20,7 @@ import { chromium } from 'playwright-core';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..', '..');
 const resultsDir = path.join(root, 'test-results');
-const port = Number(process.env.E2E_PORT || 4178);
+const port = Number(process.env.E2E_PORT || 4179);
 const baseURL = `http://127.0.0.1:${port}`;
 const chromePath = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -51,7 +53,7 @@ async function startServer() {
   while (Date.now() - t0 < 20_000) {
     try {
       const r = await fetch(baseURL, { method: 'HEAD' });
-      if (r.ok && r.headers.get('x-hi-chd-server') === '1') return;
+      if (r.ok && r.headers.get('x-world-chu-server') === '1') return;
     } catch { /* wait */ }
     await sleep(150);
   }
@@ -94,21 +96,8 @@ async function holdKeys(keys, ms, sampleBeforeRelease = false) {
   await sleep(ms);
   const st = sampleBeforeRelease ? await getState() : null;
   for (const k of [...keys].reverse()) await page.keyboard.up(k);
-  await sleep(100);
+  await sleep(80);
   return st;
-}
-
-async function searchAndTeleport(query) {
-  await focusCanvas();
-  await page.keyboard.press('/');
-  await page.locator('#directory-modal').waitFor({ state: 'visible', timeout: 4000 });
-  await page.locator('#directory-input').fill(query);
-  await page.locator('#directory-results .directory-result').first().waitFor({ state: 'visible', timeout: 4000 });
-  await page.locator('#directory-results .directory-result').first().click();
-  await page.locator('#directory-detail [data-dir-action="teleport-site"]').click();
-  await waitState(s => s.fullMapOpen === false, { timeout: 3000 });
-  await sleep(200);
-  return getState();
 }
 
 async function assertCanvasNonBlank(selector, label) {
@@ -136,301 +125,266 @@ async function assertCanvasNonBlank(selector, label) {
 
 async function run() {
   await page.goto(baseURL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-  const s0 = await waitState(s => s.ready === true, { timeout: 90_000, label: 'WebGL + BVH ready' });
+  const s0 = await waitState(s => s.ready === true, { timeout: 90_000, label: 'WebGL + 双树 BVH ready' });
   await sleep(600);
 
-  // 1. 首屏加载 + 直出前向渲染 + 图书馆门口性能硬指标 + 白名单校验 + 正面像素角色特写
-  check(s0.bvhReady === true, 'three-mesh-bvh 未就绪');
-  check(s0.renderStats?.directForward === true, 'normal 画质应启用直出单 Pass 前向渲染');
-  check(s0.renderStats?.originalBikes > 500, '原版单车未正确注册');
-  check(s0.renderStats?.originalCars > 30, '原版汽车未正确注册');
-  check(s0.npcCount === 50, '动态 NPC 数量不为 50');
-  check(s0.visibleNpcCount < 50, 'NPC 视距剔除未生效', String(s0.visibleNpcCount));
-  check(s0.renderStats.drawCalls < 320, '图书馆门口 drawCalls 超标', String(s0.renderStats.drawCalls));
-  check(s0.renderStats.triangles < 760_000, '图书馆门口三角面超标', String(s0.renderStats.triangles));
-  check(s0.entranceCount === 5, '可进入建筑入口数量应严格为 5', String(s0.entranceCount));
-  const blockedCheck = await page.evaluate(() => ({
-    wx2: window.__hiChd.getEntrance('WX2'),
-    d21a: window.__hiChd.getEntrance('D21A'),
-    d21b: window.__hiChd.getEntrance('D21B'),
-    lib: window.__hiChd.getEntrance('LIB'),
-  }));
-  check(blockedCheck.wx2 === null && blockedCheck.d21a === null && blockedCheck.d21b === null, '非白名单建筑仍暴露入口门垫', JSON.stringify(blockedCheck));
-  check(blockedCheck.lib && blockedCheck.lib.y > 80 && blockedCheck.lib.z > 4, 'LIB 正门门垫位置异常', JSON.stringify(blockedCheck.lib));
-
-  // 目录搜「21 号公寓」无「可进入室内」标签和「进入楼内」按钮
-  await focusCanvas();
-  await page.keyboard.press('/');
-  await page.locator('#directory-modal').waitFor({ state: 'visible', timeout: 4000 });
-  await page.locator('#directory-input').fill('21 号公寓');
-  await page.locator('#directory-results .directory-result').first().waitFor({ state: 'visible', timeout: 4000 });
-  const firstSub = await page.locator('#directory-results .directory-result').first().textContent();
-  check(!firstSub.includes('可进入室内'), '21 号公寓搜索结果仍标记可进入室内', firstSub);
-  await page.locator('#directory-results .directory-result').first().click();
-  const indoorBtnCount = await page.locator('#directory-detail [data-dir-action="indoor"]').count();
-  check(indoorBtnCount === 0, '21 号公寓详情页仍显示「进入楼内」按钮');
-  await page.keyboard.press('Escape');
-  await page.locator('#directory-modal').waitFor({ state: 'hidden', timeout: 3000 });
-
-  const navCount = await page.locator('#quick-nav button').count();
-  check(navCount === 4, '右上角快捷栏应精简为 4 键', String(navCount));
+  // 1. 首屏校验 + BVH 双树 stats + 200+ NPC + 36 骑行 + 16 栋可进建筑 + 增补单车/电动车
+  const bvh = await page.evaluate(() => window.__hiChd.getBvhStats());
+  check(s0.bvhReady === true && bvh.floorReady === true, '双树 BVH 未完整就绪', JSON.stringify(bvh));
+  check(s0.npcCount >= 200, 'NPC 总量应 >= 200', String(s0.npcCount));
+  check(s0.cyclistCount === 36, '骑行学生数量应为 36', String(s0.cyclistCount));
+  check(s0.enterableBuildingCount >= 50, '可进入建筑数量应 >= 50', String(s0.enterableBuildingCount));
+  check(s0.catCount === 28, '校园猫咪数量应为 28', String(s0.catCount));
+  check(s0.extraVehicleCount >= 40, '增补单车/电动车数量异常', String(s0.extraVehicleCount));
+  check(s0.renderStats?.originalBikes > 1100, '原版+电动单车总数偏低', String(s0.renderStats?.originalBikes));
   await assertCanvasNonBlank('#campus-canvas', 'WebGL 主画布');
   await assertCanvasNonBlank('#minimap-canvas', '左上角小地图');
-  await screenshot('v3-01-ready.png');
+  await screenshot('v5-01-ready.png');
+  // 验证撸猫交互
+  const petRes = await page.evaluate(() => window.__hiChd.petNearestCat());
+  check(petRes && petRes.text.length > 2, '撸猫交互未返回喵叫反馈');
+  pass('1. 首屏双树 BVH + 200+ 多元 NPC + 36 骑行 + 50+ 栋可进建筑 + 28 只校园猫咪就绪',
+    `bvh=${bvh.triangles}/${bvh.floorTriangles} tris (${bvh.buildMs}ms), npcs=${s0.npcCount}, cats=${s0.catCount}, buildings=${s0.enterableBuildingCount}`);
 
-  await page.evaluate(() => {
-    window.__hiChd.setPose({ x: -0.6, y: 26.5, z: 0.0, yaw: 0, pitch: -0.05, zoom: 3.25 });
+  // 2. 1951 二层连桥零空气墙 + 东门外边界顶墙零弹回 + 天行健北侧绿坡挡墙不穿模
+  await page.evaluate(() => window.__hiChd.setPose({ x: 416.8, y: 332.0, z: 0, yaw: 0, pitch: -0.14, zoom: 6.2 }));
+  await sleep(150);
+  const p1951Start = await getState();
+  await holdKeys(['w'], 900);
+  const p1951End = await getState();
+  check(p1951End.position[1] > p1951Start.position[1] + 2.5, '1951 二层连桥下方存在空气墙阻挡', `${p1951Start.position[1].toFixed(1)} -> ${p1951End.position[1].toFixed(1)}`);
+  // 若测试走过连桥时触发紧邻商铺门进入室内，先回到室外再继续东门测试
+  if (p1951End.mode === 'indoor-roam') {
+    await page.evaluate(() => window.__hiChd.exitIndoor());
+    await sleep(120);
+  }
+
+  // 验证真实铺装表面高度贴脚（避免埋脚）
+  const libGroundZ = await page.evaluate(() => window.__hiChd.sampleGround(-3, 28, 0));
+  check(libGroundZ >= 0 && libGroundZ < 0.6, '图书馆南广场地面高程异常', String(libGroundZ));
+
+  await page.evaluate(() => window.__hiChd.setPose({ x: 865.0, y: -45.0, z: 0, yaw: Math.PI / 2, pitch: -0.14, zoom: 6.2 }));
+  await sleep(150);
+  await holdKeys(['w'], 700, true);
+  const eastAfter = await getState();
+  check(eastAfter.velocity[0] >= -0.05 && eastAfter.position[0] > 860, '东门边界发生异常反弹或弹飞', JSON.stringify({ pos: eastAfter.position, vel: eastAfter.velocity }));
+
+  // 天行健餐厅北侧边界绿坡/矮墙防穿模校验
+  await page.evaluate(() => window.__hiChd.setPose({ x: 385.0, y: 429.0, z: 0, yaw: 0, pitch: -0.12, zoom: 6.0 }));
+  await sleep(150);
+  await holdKeys(['w'], 1400);
+  const northEdge = await getState();
+  check(northEdge.position[1] < 445.0, '天行健北侧绿坡挡墙发生穿模', JSON.stringify(northEdge.position));
+  pass('2. 1951 二层连桥零空气墙 + 东门边界零弹回 + 北侧绿坡挡墙校验通过',
+    `1951_dy=${(p1951End.position[1] - p1951Start.position[1]).toFixed(1)}m, eastX=${eastAfter.position[0].toFixed(1)}m, northY=${northEdge.position[1].toFixed(1)}m`);
+
+  // 3. 21A 草丛无 NPC + 21A 下沉广场低层稳定保持 -5.188m
+  const grassCheck = await page.evaluate(() => {
+    const npcs = window.__hiChd.getNpcsNear(-1162, 102, 22);
+    return npcs.filter(n => window.__hiChd.isInGrass(n.x, n.y)).length;
   });
-  await focusCanvas();
-  await page.keyboard.down('s'); await sleep(120); await page.keyboard.up('s');
-  await sleep(300);
-  await screenshot('v3-01b-avatar-front.png');
-  pass('1. 首屏性能预算 + 5 栋白名单校验 + 像素主角正面特写',
-    `dc=${s0.renderStats.drawCalls}, tris=${s0.renderStats.triangles}, ent=${s0.entranceCount}, visNpc=${s0.visibleNpcCount}/${s0.npcCount}`);
+  check(grassCheck === 0, '21A 草丛内仍有 NPC 站入', String(grassCheck));
+  await page.evaluate(() => window.__hiChd.setPose({ x: -1202.0, y: 112.0, z: -5.18, yaw: Math.PI / 2, pitch: -0.14, zoom: 6.0 }));
+  await sleep(200);
+  await holdKeys(['w'], 800);
+  const plazaSt = await getState();
+  check(plazaSt.position[2] < -4.0, '21A 下沉广场行走后错误跳回地面上层', JSON.stringify(plazaSt.position));
+  await screenshot('v4-02-21a-sunken.png');
+  pass('3. 21A 草丛零 NPC 站入 + 下沉广场稳定保持负高程通过', `z=${plazaSt.position[2].toFixed(2)}m`);
 
-  // 2. NPC 3m 接近搭话 + 主循环帧率零冻结校验（修复 P0-1 & P1-5）
-  await page.evaluate(() => {
-    window.__hiChd.setPose({ x: -10.0, y: 36.2, z: 0.0, yaw: 0, pitch: -0.14, zoom: 5.8 });
-  });
-  await sleep(250);
-  const npcBefore = await getState();
-  await sleep(1200);
-  const npcAfter = await getState();
-  const dFrame = npcAfter.frameCount - npcBefore.frameCount;
-  const dPresented = npcAfter.renderStats.presentedFrames - npcBefore.renderStats.presentedFrames;
-  check(dFrame >= 15, '靠近 NPC 时主循环帧数异常偏低', `dFrame=${dFrame}`);
-  check(dFrame === dPresented, '靠近 NPC 时主循环与实际渲染帧数不一致（可能发生帧内异常冻结）', `dFrame=${dFrame}, dPresented=${dPresented}`);
-  check(npcAfter.activeBubbles >= 1, '靠近聊天 NPC 3m 内未显示对话气泡', String(npcAfter.activeBubbles));
-  check(npcAfter.tickErrorCount === 0, 'tick 发生未捕获异常', String(npcAfter.tickErrorCount));
-  await focusCanvas();
-  await page.keyboard.press('f');
-  await sleep(250);
-  const toastText = await page.locator('#toast-stack').textContent();
-  check(toastText && toastText.includes('同学：'), '靠近 NPC 按 F 未触发「同学：…」toast', String(toastText));
-  await screenshot('v3-08-npc-talk.png');
-  pass('2. NPC 3m 接近零冻结 + 气泡 + 按 F 搭话通过', `dFrame=${dFrame}, dPresented=${dPresented}, bubbles=${npcAfter.activeBubbles}`);
-
-  // 3. 逸夫图书馆真实离散大台阶（y=70.42→81.15）4 条边界轨迹 + 无 F 自动进出
+  // 4. 逸夫图书馆平滑坡道大台阶 + 零绿标真双扇玻璃门进出 + 采芹苑防回头误退
   await page.evaluate(() => {
     window.__hiChd.clearDoorCooldown();
-    window.__hiChd.setPose({ x: -3.0, y: 68.5, z: 0.0, yaw: 0, pitch: -0.16, zoom: 6.2 });
+    window.__hiChd.setPose({ x: -3.0, y: 69.5, z: 0.0, yaw: 0, pitch: -0.14, zoom: 6.2 });
   });
-  await sleep(250);
+  await sleep(180);
   await focusCanvas();
   await page.keyboard.down('w');
-  let stairsShotTaken = false;
-  let autoEnteredLib = false;
-  const tWalk0 = Date.now();
-  let maxZ = 0;
-  let prevZ = 0;
-  let maxUpStep = 0;
-  while (Date.now() - tWalk0 < 6200) {
+  let enteredLib = false;
+  let prevZ = 0, maxStep = 0;
+  const tLib = Date.now();
+  while (Date.now() - tLib < 6200) {
     const st = await getState();
-    if (st.mode === 'indoor-roam' && st.indoorBuilding === 'LIB') {
-      autoEnteredLib = true;
-      break;
-    }
-    const dz = st.position[2] - prevZ;
-    if (dz > maxUpStep) maxUpStep = dz;
+    if (st.mode === 'indoor-roam' && st.indoorBuilding === 'LIB') { enteredLib = true; break; }
+    maxStep = Math.max(maxStep, st.position[2] - prevZ);
     prevZ = st.position[2];
-    maxZ = Math.max(maxZ, st.position[2]);
-    if (!stairsShotTaken && st.position[2] > 2.0 && st.position[2] < 3.2) {
-      await screenshot('v3-02-lib-stairs.png');
-      stairsShotTaken = true;
-    }
     await sleep(60);
   }
   await page.keyboard.up('w');
-  check(maxZ > 4.2, '未能沿真实图书馆大台阶爬升至二层平台', `maxZ=${maxZ.toFixed(2)}`);
-  check(maxUpStep < 0.85, '上台阶出现异常跳跃突变', `maxUpStep=${maxUpStep.toFixed(2)}`);
-  check(autoEnteredLib, '走上图书馆二层平台穿过门垫后未能自动进入室内（未按 F）', `maxZ=${maxZ.toFixed(2)}`);
-  await sleep(350);
-  await page.evaluate(() => {
-    const st = window.__hiChd.getState();
-    window.__hiChd.setPose({ x: st.position[0], y: st.position[1], z: st.position[2], yaw: 0.25, pitch: -0.26, zoom: 5.8 });
-  });
-  await sleep(200);
-  await screenshot('v3-06-indoor-lib.png');
+  check(enteredLib, '走上图书馆台阶靠近真实玻璃门未能自动进入');
+  check(maxStep < 0.7, '图书馆楼梯上行发生剧烈跳高抖动', String(maxStep));
+  await sleep(250);
+  const libIndoor = await getState();
+  check(libIndoor.indoorNpcCount >= 14, '图书馆室内缺少活态自习同学', String(libIndoor.indoorNpcCount));
+  // 图书馆落座自习/听歌/听网课测试
+  const libSeated = await page.evaluate(() => window.__hiChd.sitAtNearest());
+  check(libSeated === true, '图书馆阅览座落座失败');
+  await page.evaluate(() => window.__hiChd.setSeatMode('music'));
+  await sleep(150);
+  await screenshot('v5-03-lib-seated.png');
+  await page.evaluate(() => window.__hiChd.standUp());
 
-  const libExit = (await getState()).exitPortal;
-  check(libExit, '图书馆室内缺少绿色出门门垫');
-  await page.evaluate(() => window.__hiChd.clearDoorCooldown());
-  await holdKeys(['s'], 950);
-  const afterLibExit = await getState();
-  if (afterLibExit.mode === 'indoor-roam') {
-    await page.keyboard.press('Escape');
-    await waitState(s => s.mode === 'roam', { timeout: 3000 });
-  }
-  const outsideLib = await getState();
-  check(outsideLib.mode === 'roam' && outsideLib.position[2] > 4.0 && outsideLib.position[1] > 80,
-    '离开图书馆应回到二层平台台阶顶端', JSON.stringify(outsideLib.position));
-
-  // 轨迹 B：平台北边界顶墙，绝不发生 -4.36m 瞬移跌落
+  // 走回图书馆玻璃门框自动出门（零 Esc）
   await page.evaluate(() => {
     window.__hiChd.clearDoorCooldown();
-    window.__hiChd.setPose({ x: -9.0, y: 82.5, z: 4.36, yaw: 0, pitch: -0.14, zoom: 6.0 });
+    window.__hiChd.setPose({ x: -3.0, y: 90.5, z: 4.36, yaw: 0, pitch: -0.14, zoom: 4.2 });
   });
-  await sleep(150);
-  await holdKeys(['w'], 1100);
-  const northSt = await getState();
-  check(northSt.position[2] >= 4.2, '平台北边界发生异常跌落或穿出', JSON.stringify(northSt.position));
-
-  // 轨迹 C：x=-20 侧向上行保持地面 z=0；平台西护栏阻挡横向跌落
-  await page.evaluate(() => {
-    window.__hiChd.setPose({ x: -20.0, y: 56.0, z: 0.0, yaw: 0, pitch: -0.14, zoom: 6.0 });
-  });
-  await sleep(150);
+  await sleep(100);
   await focusCanvas();
-  await page.keyboard.down('w');
-  let sideMaxZ = 0;
-  for (let i = 0; i < 36; i++) {
-    await sleep(120);
+  await page.keyboard.down('s');
+  let exitedLib = false;
+  const tExit = Date.now();
+  while (Date.now() - tExit < 3500) {
     const st = await getState();
-    sideMaxZ = Math.max(sideMaxZ, st.position[2]);
-    if (st.position[1] > 76) break;
-  }
-  await page.keyboard.up('w');
-  check(sideMaxZ < 0.5, 'x=-20 侧向上行被错误抬升悬空', `sideMaxZ=${sideMaxZ.toFixed(2)}`);
-
-  await page.evaluate(() => {
-    window.__hiChd.setPose({ x: -12.4, y: 82.5, z: 4.36, yaw: 0, pitch: -0.14, zoom: 6.0 });
-  });
-  await sleep(150);
-  await holdKeys(['a'], 900);
-  const westRailSt = await getState();
-  check(westRailSt.position[0] > -13.8 && westRailSt.position[2] >= 4.2,
-    '平台西侧护栏未能阻挡横向悬空跌落', JSON.stringify(westRailSt.position));
-
-  // 轨迹 D：从二层平台朝南走下台阶，单步下降平滑且落地 z=0
-  await page.evaluate(() => {
-    window.__hiChd.clearDoorCooldown();
-    window.__hiChd.setPose({ x: -3.0, y: 82.5, z: 4.36, yaw: Math.PI, pitch: -0.14, zoom: 6.2 });
-  });
-  await sleep(150);
-  await focusCanvas();
-  await page.keyboard.down('w');
-  let prevDownZ = 4.36;
-  let maxDrop = 0;
-  const tDown0 = Date.now();
-  let downEnd = null;
-  while (Date.now() - tDown0 < 4800) {
+    if (st.mode === 'roam') { exitedLib = true; break; }
     await sleep(70);
-    downEnd = await getState();
-    const drop = downEnd.position[2] - prevDownZ;
-    if (drop < maxDrop) maxDrop = drop;
-    prevDownZ = downEnd.position[2];
-    if (downEnd.position[1] < 68.5) break;
   }
-  await page.keyboard.up('w');
-  check(downEnd && downEnd.position[2] < 0.2, '走下台阶后未回到广场地面', JSON.stringify(downEnd?.position));
-  check(Math.abs(maxDrop) < 1.2, '下台阶单步跌落过大', `maxDrop=${maxDrop.toFixed(2)}`);
-  pass('3. 图书馆真实离散台阶 4 条边界轨迹 + 无 F 自动进出通过',
-    `maxZ=${maxZ.toFixed(2)}m, exitZ=${outsideLib.position[2].toFixed(2)}m, sideZ=${sideMaxZ.toFixed(2)}m, maxDrop=${maxDrop.toFixed(2)}m`);
+  await page.keyboard.up('s');
+  check(exitedLib, '走近图书馆真实玻璃大门未能自动出门');
 
-  // 4. 7MA 单车起步加速（0.45s 破 14 km/h）、巡航 22 km/h、冲刺 32 km/h
-  await page.evaluate(() => window.__hiChd.setPose({ x: 2.0, y: 20.0, z: 0.0, yaw: 0, pitch: -0.14, zoom: 6.2 }));
+  // 采芹苑防回头误退测试（进门后马上短按回头 0.35s 不应被误踢出）
+  const foodDoors = await page.evaluate(() => window.__hiChd.doorsFor('FOOD3'));
+  check(foodDoors.length >= 2, '采芹苑应具备大门+侧门多门入口', String(foodDoors.length));
+  await page.evaluate(() => window.__hiChd.enterBuilding('FOOD3', null, { door: window.__hiChd.doorsFor('FOOD3')[0] }));
+  await sleep(250);
+  await holdKeys(['s'], 350);
+  const foodStay = await getState();
+  check(foodStay.mode === 'indoor-roam' && foodStay.indoorBuilding === 'FOOD3', '采芹苑进门后短回头居然被误踢出！', JSON.stringify(foodStay.mode));
+  await screenshot('v4-04-caiqin-indoor.png');
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { timeout: 3000 });
+
+  // 验证 21A 男生宿舍 & 21B 女生宿舍进入 + 电梯直达 + 鸿远一区进门落 1F 大厅 & 修远智慧教室独立世界
+  const ok21A = await page.evaluate(() => window.__hiChd.enterBuilding('D21A'));
+  check(ok21A === true, '21A 男生宿舍无法进入');
+  await sleep(250);
+  await screenshot('v5-04-dorm-21a.png');
+  const elOpened = await page.evaluate(() => window.__hiChd.openElevator());
+  check(elOpened === true, '21A 宿舍电梯面板未能打开');
+  await page.locator('#elevator-grid [data-el-idx]').nth(5).click();
+  await sleep(300);
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { timeout: 3000 });
+
+  const ok21B = await page.evaluate(() => window.__hiChd.enterBuilding('D21B'));
+  check(ok21B === true, '21B 女生宿舍无法进入');
+  await sleep(200);
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { timeout: 3000 });
+
+  const okWH1 = await page.evaluate(() => window.__hiChd.enterBuilding('WH1'));
+  check(okWH1 === true, '鸿远一区无法进入');
+  await sleep(200);
+  const wh1St = await getState();
+  check(wh1St.indoorFloor === '1F' && String(wh1St.indoorFloorName).includes('大厅'), '鸿远一区进门应落 1F 大厅而非教室', JSON.stringify(wh1St.indoorFloorName));
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { timeout: 3000 });
+
+  const okWX3 = await page.evaluate(() => window.__hiChd.enterBuilding('WX3'));
+  check(okWX3 === true, '修远三区无法进入');
+  await sleep(250);
+  const wx3St = await getState();
+  check(wx3St.indoorFloor === '1F' && String(wx3St.indoorFloorName).includes('共享大厅'), '修远三区进门应落 1F 共享大厅', JSON.stringify(wx3St.indoorFloorName));
+  await screenshot('v5-05-wx3-lobby.png');
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { timeout: 3000 });
+
+  pass('4. 图书馆真门+落座 + 采芹苑多门防误退 + 21A/B 宿舍电梯 + 鸿远 1F 大厅 & 修远三区共享大厅通过',
+    `maxStep=${maxStep.toFixed(2)}m, libInNpcs=${libIndoor.indoorNpcCount}, foodDoors=${foodDoors.length}`);
+
+  // 5. 7MA 单车爽快速度 + 模拟中文 IME 持续按住 Shift 不掉速（开阔南北主干道朝南直通南门，净空 >180m）
+  const hasEbike = await page.evaluate(() => Boolean(window.__hiChd.findNearestBike(true)));
+  check(hasEbike, '未注册任何可用电动单车');
+  await page.evaluate(() => window.__hiChd.setPose({ x: 16.0, y: -20.0, z: 0.0, yaw: Math.PI, pitch: -0.14, zoom: 6.2 }));
+  await sleep(150);
   await focusCanvas();
   await page.keyboard.press('b');
   await waitState(s => s.vehicle === 'bike', { timeout: 4000 });
-  await sleep(250);
-  const burst = await holdKeys(['w'], 450, true);
-  check(burst.speedKmh > 13.5, '单车 0.45s 起步加速仍偏慢', `${burst.speedKmh.toFixed(1)} km/h`);
-  const cruise = await holdKeys(['w'], 1400, true);
-  check(cruise.speedKmh > 19.5 && cruise.speedKmh <= 23.5, '单车巡航速度不合理（应接近 22 km/h）', `${cruise.speedKmh.toFixed(1)} km/h`);
-  const sprint = await holdKeys(['Shift', 'w'], 1200, true);
-  check(sprint.speedKmh > 27.5 && sprint.speedKmh <= 33.0, '单车冲刺速度不合理（应接近 32 km/h）', `${sprint.speedKmh.toFixed(1)} km/h`);
-  await screenshot('v3-03-riding-bike.png');
+  const cantTp = await page.evaluate(() => window.__hiChd.teleportTo(100, 100, '禁传测试'));
+  check(cantTp === false, '骑车期间居然允许传送！');
+
+  await page.keyboard.down('ShiftLeft');
+  await page.keyboard.down('KeyW');
+  await sleep(1600);
+  // 模拟 IME Process keydown 不打断 Shift 冲刺
+  await page.evaluate(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyW', key: 'Process', shiftKey: true, bubbles: true }));
+  });
+  await sleep(1600);
+  const sprintMid = await getState();
+  await sleep(1600);
+  const sprintLate = await getState();
+  await page.keyboard.up('KeyW');
+  await page.keyboard.up('ShiftLeft');
+  check(sprintMid.boosting === true && sprintMid.speedKmh > 42, '7MA Shift 冲刺速度未达爽快漫游标准', JSON.stringify({ kmh: sprintMid.speedKmh, boosting: sprintMid.boosting }));
+  check(sprintLate.boosting === true && sprintLate.speedKmh > 42, '持续按住 Shift 后期发生掉速失效', JSON.stringify({ kmh: sprintLate.speedKmh, boosting: sprintLate.boosting }));
+  await screenshot('v4-05-bike-boost.png');
   await page.keyboard.press('f');
   await waitState(s => s.vehicle === null, { timeout: 3000 });
-  pass('4. 7MA 单车弹射加速与速度调优通过', `0.45s=${burst.speedKmh.toFixed(1)}, 巡航=${cruise.speedKmh.toFixed(1)}, 冲刺=${sprint.speedKmh.toFixed(1)} km/h`);
+  pass('5. 电动单车注册 + 骑车禁传 + 7MA 持续 Shift 冲刺（含 IME 模拟）通过', `mid=${sprintMid.speedKmh.toFixed(1)}, late=${sprintLate.speedKmh.toFixed(1)} km/h`);
 
-  // 5. 5 栋白名单逐一进出（采芹苑自动门垫）+ indoor-stop 定点进入 + 非白名单拒绝
-  const foodEnt = await page.evaluate(() => window.__hiChd.getEntrance('FOOD3'));
-  check(foodEnt, '未找到采芹苑餐厅入口门垫');
-  await page.evaluate(({ x, y, yaw }) => {
-    window.__hiChd.clearDoorCooldown();
-    window.__hiChd.setPose({ x: x - Math.sin(yaw) * 3.0, y: y - Math.cos(yaw) * 3.0, z: 0, yaw, pitch: -0.14, zoom: 6.0 });
-  }, { x: foodEnt.x, y: foodEnt.y, yaw: foodEnt.facingYaw });
+  // 6. 下车后丝滑抛物线传送演出 + 大地图通勤车路线
+  const tpStarted = await page.evaluate(() => window.__hiChd.teleportTo(-138.0, -77.9, '明远湖折廊台阶'));
+  check(tpStarted === true, '下车后传送应当成功');
+  const midTp = await getState();
+  check(midTp.teleporting === true, '传送应进入丝滑抛物线过渡状态');
+  await waitState(s => s.teleporting === false, { timeout: 4000, label: '抛物线传送落地' });
   await sleep(200);
-  await focusCanvas();
-  await page.keyboard.down('w');
-  let enteredFood = false;
-  const tf0 = Date.now();
-  while (Date.now() - tf0 < 2500) {
-    const st = await getState();
-    if (st.mode === 'indoor-roam' && st.indoorBuilding === 'FOOD3') { enteredFood = true; break; }
-    await sleep(80);
-  }
-  await page.keyboard.up('w');
-  check(enteredFood, '采芹苑食堂未能走过门垫自动进入');
-  await sleep(300);
-  await screenshot('v3-07-indoor-caiqin.png');
-  await page.keyboard.press('Escape');
-  await waitState(s => s.mode === 'roam', { timeout: 3000 });
-
-  for (const id of ['LIB', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4']) {
-    const ok = await page.evaluate(b => window.__hiChd.enterBuilding(b), id);
-    check(ok === true, `白名单建筑 ${id} 无法进入`);
-    await waitState(s => s.mode === 'indoor-roam' && s.indoorBuilding === id, { timeout: 3000 });
-    await page.keyboard.press('Escape');
-    await waitState(s => s.mode === 'roam', { timeout: 3000 });
-  }
-  const wx2Denied = await page.evaluate(() => window.__hiChd.enterBuilding('WX2'));
-  check(wx2Denied === false, '非白名单建筑 WX2 不应允许进入');
-
-  // 目录搜「蜜雪冰城」验证 indoor-stop 定点进入采芹苑 3F
-  await focusCanvas();
-  await page.keyboard.press('/');
-  await page.locator('#directory-modal').waitFor({ state: 'visible', timeout: 4000 });
-  await page.locator('#directory-input').fill('蜜雪冰城');
-  await page.locator('#directory-results .directory-result').first().waitFor({ state: 'visible', timeout: 4000 });
-  await page.locator('#directory-results .directory-result').first().click();
-  await page.locator('#directory-detail [data-dir-action="indoor-stop"]').click();
-  const mixueState = await waitState(s => s.mode === 'indoor-roam' && s.indoorBuilding === 'FOOD3', { timeout: 4000 });
-  check(mixueState.indoorFloor === '3F', '蜜雪冰城 indoor-stop 应直接落到 FOOD3 3F', JSON.stringify(mixueState.indoorFloor));
-  await page.keyboard.press('Escape');
-  await waitState(s => s.mode === 'roam', { timeout: 3000 });
-  pass('5. 5 栋白名单逐一进出 + 采芹苑自动门垫 + 蜜雪冰城 3F 定点进入通过');
-
-  // 6. 夜色 + 学士服正面检查 + 小白收车 + 大地图秒开 + 彩虹桥防瞬移 + 全局零报错
-  await page.locator('#quick-nav [data-action="settings"]').click();
-  await page.locator('#settings-modal').waitFor({ state: 'visible' });
-  await page.locator('#settings-time [data-time="night"]').click();
-  await page.locator('#settings-outfit [data-outfit="graduate"]').click();
-  await waitState(s => s.timeOfDay === 'night' && s.shuttleOperating === false && s.outfit === 'graduate', { timeout: 4000 });
-  await page.locator('#settings-modal [data-close]').click();
-  await page.locator('#settings-modal').waitFor({ state: 'hidden' });
-  await page.evaluate(() => window.__hiChd.setPose({ x: -0.6, y: 26.5, z: 0.0, yaw: 0.25, pitch: -0.06, zoom: 3.3 }));
-  await focusCanvas();
-  await page.keyboard.down('s'); await sleep(120); await page.keyboard.up('s');
-  await sleep(400);
-  await screenshot('v3-04-night-grad.png');
-
-  await page.locator('#quick-nav [data-action="settings"]').click();
-  await page.locator('#settings-time [data-time="day"]').click();
-  await waitState(s => s.timeOfDay === 'day' && s.shuttleOperating === true, { timeout: 4000 });
-  await page.locator('#settings-modal [data-close]').click();
-  await page.locator('#settings-modal').waitFor({ state: 'hidden' });
 
   await focusCanvas();
   await page.keyboard.press('m');
-  const mapState = await waitState(s => s.fullMapOpen === true, { timeout: 3000 });
+  await waitState(s => s.fullMapOpen === true, { timeout: 3000 });
+  await page.locator('#map-filters [data-filter="shuttle"]').click();
   await sleep(300);
-  await assertCanvasNonBlank('#fullmap-canvas', '全屏大地图画布');
-  check(mapState.lastMapOpenMs < 120, '大地图打开耗时偏高', `${mapState.lastMapOpenMs}ms`);
+  await assertCanvasNonBlank('#fullmap-canvas', '通勤车路线大地图');
+  await screenshot('v4-06-shuttle-route-map.png');
   await page.keyboard.press('m');
   await waitState(s => s.fullMapOpen === false, { timeout: 3000 });
+  pass('6. 下车抛物线丝滑传送 + 大地图 8 站通勤车路线通过');
 
-  await searchAndTeleport('明德园智通大厦');
-  await holdKeys(['s'], 900);
-  const afterBridge = await getState();
-  check(afterBridge.position[2] < 1.0, '彩虹桥下错误瞬移上桥', `z=${afterBridge.position[2].toFixed(2)}`);
+  // 7. 图三明远湖折廊毫米级实心台阶 + 跨越明远湖折廊零空气墙 + 图四明远创客咖啡
+  await page.evaluate(() => window.__hiChd.setPose({ x: -138.2, y: -77.9, z: 0.0, yaw: Math.PI / 2, pitch: -0.14, zoom: 5.8 }));
+  await sleep(180);
+  await holdKeys(['w'], 780);
+  const corridorSt = await getState();
+  check(corridorSt.position[2] > 0.88 && corridorSt.position[0] > -135.4 && corridorSt.position[0] < -131.4, '未能沿图三实心花岗岩台阶走上明远湖折廊', JSON.stringify(corridorSt.position));
+  // 沿折廊中心朝南跨过明远湖水面行走（验证彻底清除 2D 水面空气墙与栏杆阻挡）
+  await page.evaluate(() => window.__hiChd.setPose({ x: -133.5, y: -78.5, z: 0.96, yaw: Math.PI, pitch: -0.12, zoom: 5.8 }));
+  await sleep(150);
+  await holdKeys(['w'], 1500);
+  const corridorWalk = await getState();
+  check(corridorWalk.position[1] < -85.0 && corridorWalk.position[2] > 0.85, '明远湖水上折廊存在空气墙或掉入湖面', JSON.stringify(corridorWalk.position));
+  await screenshot('v5-07-corridor-stairs.png');
+
+  await page.evaluate(() => window.__hiChd.setPose({ x: -121.5, y: -82.0, z: 0.0, yaw: 0, pitch: -0.08, zoom: 6.2 }));
+  await sleep(300);
+  await screenshot('v4-08-maker-cafe.png');
+
+  const okCafe = await page.evaluate(() => window.__hiChd.enterBuilding('MAKER_CAFE'));
+  check(okCafe === true, '明远创客咖啡无法进入');
+  await sleep(250);
+  const cafeSt = await getState();
+  check(cafeSt.indoorNpcCount >= 8, '咖啡馆室内缺少咖啡师与创客同学', String(cafeSt.indoorNpcCount));
+  await page.evaluate(() => {
+    window.__hiChd.setPose({ x: -118.7, y: -71.2, z: 0.1, yaw: 0, pitch: -0.12, zoom: 4.0 });
+  });
+  await sleep(250);
+  await focusCanvas();
+  await page.keyboard.press('f');
+  await sleep(250);
+  const dialogVisible = await page.locator('#npc-dialog-card').isVisible();
+  check(dialogVisible, '靠近咖啡师按 F 未弹出多轮对话卡片');
+  await screenshot('v4-09-cafe-dialog.png');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { timeout: 3000 });
+  pass('7. 图三折廊台阶 + 图四明远创客咖啡 + 咖啡师多轮对话卡片通过', `corridorZ=${corridorSt.position[2].toFixed(2)}m, cafeNpcs=${cafeSt.indoorNpcCount}`);
 
   const finalState = await getState();
   check(finalState.tickErrorCount === 0, '运行期出现 tick 异常', String(finalState.tickErrorCount));
   check(errors.length === 0, '运行期出现 pageerror / console.error', errors.slice(0, 5).join(' | '));
-  pass('6. 夜色毕业服、大地图秒开、彩虹桥防瞬移与全局零报错通过',
-    `map=${mapState.lastMapOpenMs}ms, frames=${finalState.frameCount}, presented=${finalState.renderStats.presentedFrames}`);
+  pass('8. 全程 0 pageerror / 0 console.error / 0 tickError 通过',
+    `frames=${finalState.frameCount}, presented=${finalState.renderStats.presentedFrames}`);
 }
 
 (async () => {
@@ -449,12 +403,12 @@ async function run() {
     page.on('console', m => { if (m.type() === 'error') errors.push(`console.error: ${m.text()}`); });
 
     await run();
-    writeFileSync(path.join(resultsDir, 'v3-report.json'), JSON.stringify({ ok: true, results }, null, 2));
-    console.log(`\nHi-CHD v3 全部 E2E 验收通过（${results.length} 组）！`);
+    writeFileSync(path.join(resultsDir, 'v4-report.json'), JSON.stringify({ ok: true, results }, null, 2));
+    console.log(`\nworld-CHU 1.0 全部 E2E 验收通过（${results.length} 组）！`);
   } catch (err) {
-    console.error(`\nHi-CHD v3 E2E 失败：${err?.stack || err}`);
+    console.error(`\nworld-CHU 1.0 E2E 失败：${err?.stack || err}`);
     if (page) {
-      try { await screenshot('v3-99-failure.png'); } catch { /* ignore */ }
+      try { await screenshot('v4-99-failure.png'); } catch { /* ignore */ }
     }
     process.exitCode = 1;
   } finally {

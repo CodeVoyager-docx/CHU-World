@@ -44,12 +44,12 @@ describe('1.68m HiBUAA 同款方正像素风主角', () => {
     expect(Math.abs(normal.x)).toBeLessThan(0.01);
     expect(Math.abs(normal.z)).toBeLessThan(0.01);
 
-    for (const id of ['changda-blue', 'autumn-knit', 'campus-sport', 'graduate']) {
+    for (const id of ['changda-blue', 'm-autumn-knit', 'campus-sport', 'f-sakura-knit', 'f-graduate', 'graduate']) {
       expect(avatar.setOutfit(id)).toBe(id);
     }
     expect(avatar.gradGroup.visible).toBe(true);
     expect(avatar.gownGroup.visible).toBe(true);
-    expect(avatar.cycleOutfit()).toBe('changda-blue');
+    expect(avatar.cycleOutfit()).toBe('campus-sport');
     avatar.setTransform(10, 20, 0, Math.PI / 2, true, 0.18);
     expect(avatar.root.position.x).toBeLessThan(10);
     expect(avatar.visual.rotation.y).toBeCloseTo(0.18, 4);

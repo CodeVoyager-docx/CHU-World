@@ -24,6 +24,9 @@ export class FullMapModal {
     this.hoverSite = null;
     this.stations = this.model.stations;
     this.shuttles = [];
+    this.shuttleLoop = null;
+    this.showShuttleRoute = false;
+    this.canTeleport = true;
     this.baseCache = null;
     this.lastOpenMs = 0;
     this.isOpen = false;
@@ -57,6 +60,21 @@ export class FullMapModal {
     if (this.isOpen) this._render();
   }
 
+  setShuttleLoop(loop) {
+    this.shuttleLoop = loop ?? null;
+    if (this.isOpen) this._render();
+  }
+
+  setCanTeleport(allowed) {
+    this.canTeleport = Boolean(allowed);
+    if (this.isOpen) this._renderSide();
+  }
+
+  setPlayer(player) {
+    this.player = player ? { x: player.x, y: player.y, yaw: player.yaw ?? 0, heading: player.heading ?? player.yaw ?? 0 } : null;
+    if (this.isOpen) this._render();
+  }
+
   _bind() {
     this.root.querySelectorAll('[data-close]').forEach(btn => btn.addEventListener('click', () => this.close()));
     this.root.addEventListener('click', e => {
@@ -67,8 +85,29 @@ export class FullMapModal {
       if (stationBtn) {
         const st = this.stations.find(s => s.id === stationBtn.dataset.stationTeleport);
         if (st) {
+          if (!this.canTeleport) {
+            this.callbacks.onTeleport?.({ x: st.x ?? st.safeX, y: st.y ?? st.safeY, label: `${st.name} 7MA 停放点`, station: true });
+            return;
+          }
           this.close();
           this.callbacks.onTeleport?.({ x: st.x ?? st.safeX, y: st.y ?? st.safeY, label: `${st.name} 7MA 停放点`, station: true });
+        }
+      }
+      const shuttleStopBtn = e.target.closest('[data-shuttle-stop]');
+      if (shuttleStopBtn) {
+        const stopIdx = Number(shuttleStopBtn.dataset.shuttleStop);
+        const st = this.shuttleLoop?.stops?.[stopIdx];
+        if (st) {
+          this._centerOn(st.x, st.y, 2.0);
+        }
+      }
+      const shuttleTpBtn = e.target.closest('[data-shuttle-tp]');
+      if (shuttleTpBtn) {
+        const stopIdx = Number(shuttleTpBtn.dataset.shuttleTp);
+        const st = this.shuttleLoop?.stops?.[stopIdx];
+        if (st) {
+          if (this.canTeleport) this.close();
+          this.callbacks.onTeleport?.({ x: st.x, y: st.y, label: `小白站 · ${st.name}` });
         }
       }
     });
@@ -128,6 +167,10 @@ export class FullMapModal {
     document.getElementById('map-zoom-in').addEventListener('click', () => { this.viewport.zoomAt(this.width / 2, this.height / 2, 1.35, this.width, this.height); this._render(); });
     document.getElementById('map-zoom-out').addEventListener('click', () => { this.viewport.zoomAt(this.width / 2, this.height / 2, 0.74, this.width, this.height); this._render(); });
     document.getElementById('map-fit').addEventListener('click', () => { this.viewport.fit(this.width, this.height, 36); this._render(); });
+    document.getElementById('map-toggle-shuttle')?.addEventListener('change', e => {
+      this.showShuttleRoute = Boolean(e.target.checked);
+      this._render();
+    });
 
     this.searchInput.addEventListener('input', () => {
       this.query = this.searchInput.value.trim();
@@ -210,6 +253,7 @@ export class FullMapModal {
     const counts = new Map();
     for (const f of MAP_FILTERS) {
       if (f.id === 'all') counts.set(f.id, this.index.sites.length);
+      else if (f.id === 'shuttle') counts.set(f.id, this.shuttleLoop?.stops?.length ?? 8);
       else if (f.id === 'bikes') counts.set(f.id, this.stations.length);
       else counts.set(f.id, this.index.getSitesForFilter(f.id).length);
     }
@@ -221,11 +265,16 @@ export class FullMapModal {
     this.filtersEl.querySelectorAll('[data-filter]').forEach(btn => {
       btn.addEventListener('click', () => {
         this.filter = btn.dataset.filter;
+        if (this.filter === 'shuttle') {
+          this.showShuttleRoute = true;
+          const cb = document.getElementById('map-toggle-shuttle');
+          if (cb) cb.checked = true;
+        }
         if (this.filter !== 'bikes' && this.selectedStation) { this.selectedStation = null; }
         this.selectedSite = null;
         this._renderFilters();
         this._renderSide();
-        if (this.filter !== 'all') {
+        if (this.filter !== 'all' && this.filter !== 'shuttle') {
           const sites = this.index.getSitesForFilter(this.filter);
           if (sites.length) {
             const b = this.model.bounds;
@@ -242,7 +291,7 @@ export class FullMapModal {
   }
 
   _activeSiteIds() {
-    if (this.filter === 'bikes') return [];
+    if (this.filter === 'bikes' || this.filter === 'shuttle') return [];
     if (this.filter === 'all') return null;
     return this.index.getSitesForFilter(this.filter).map(s => s.id);
   }
@@ -251,27 +300,51 @@ export class FullMapModal {
     if (!this.isOpen || !this.width || !this.height) return;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    const showShuttle = this.filter === 'shuttle' || this.showShuttleRoute;
     drawCampusMap(ctx, this.width, this.height, this.viewport, this.model, {
       activeSiteIds: this._activeSiteIds(),
       selectedId: this.selectedSite?.id ?? null,
       hoverId: this.hoverSite?.id ?? null,
       stations: this.stations,
       shuttles: this.shuttles,
+      shuttleLoop: this.shuttleLoop,
+      showShuttleRoute: showShuttle,
+      highlightShuttleRoute: this.filter === 'shuttle' || this.showShuttleRoute,
       baseCache: this.baseCache,
+      player: this.player ?? null,
       activeStationId: this.selectedStation?.id ?? null,
-      showStations: true,
-      labels: this.filter !== 'bikes',
+      showStations: this.filter !== 'shuttle',
+      labels: this.filter !== 'bikes' && this.filter !== 'shuttle',
       grid: true,
       background: '#e8e5dc',
     });
   }
 
   _renderSide() {
+    if (this.filter === 'shuttle' && !this.selectedSite && !this.selectedStation) {
+      const stops = this.shuttleLoop?.stops ?? [];
+      const rows = stops.map((st, i) => `
+        <div class="shuttle-stop-row">
+          <button type="button" class="shuttle-stop-name" data-shuttle-stop="${i}">
+            <span class="stop-num">${i + 1}</span>
+            <span>${escapeHtml(st.name)}</span>
+          </button>
+          <button type="button" class="shuttle-stop-tp ${this.canTeleport ? '' : 'is-disabled'}" data-shuttle-tp="${i}">${this.canTeleport ? '传送' : '需下车'}</button>
+        </div>
+      `).join('');
+      this.sideCard.innerHTML = `
+        <span class="side-eyebrow">校园环线 · 08:00–21:30 运营</span>
+        <h3>小白通勤车路线</h3>
+        <p>共 8 个固定站台，每站停靠 8 秒。靠近小白按 <kbd>F</kbd> 免费乘车观光。</p>
+        <div class="shuttle-stop-list">${rows}</div>
+      `;
+      return;
+    }
     if (this.selectedSite) {
       const site = this.selectedSite;
       this.sideCard.innerHTML = renderSiteCard(site, {
         indoor: Boolean(this.index.getIndoorAccess(site.id)),
-        canTeleport: true,
+        canTeleport: this.canTeleport,
         locate: true,
       });
       return;
@@ -284,7 +357,7 @@ export class FullMapModal {
         <p>蓝白 7MA 实体车队停放点，靠近任一车辆按 <kbd>F</kbd> 扫码解锁骑走；也可直接传送到停放点附近。</p>
         <div class="map-side-tags"><span class="side-tag">7MA 小蓝车</span><span class="side-tag">${st.bikes ?? 2} 辆实体车</span><span class="side-tag">光柱传送</span></div>
         <dl class="map-side-meta"><dt>坐标</dt><dd>${(st.x ?? st.safeX).toFixed(1)}, ${(st.y ?? st.safeY).toFixed(1)} m</dd><dt>站点</dt><dd>${escapeHtml(st.short || st.name)}</dd></dl>
-        <div class="map-side-actions"><button class="primary-button" data-station-teleport="${escapeHtml(st.id)}" type="button">传送至 7MA 站点</button></div>
+        <div class="map-side-actions"><button class="primary-button ${this.canTeleport ? '' : 'is-disabled'}" data-station-teleport="${escapeHtml(st.id)}" type="button">${this.canTeleport ? '传送至 7MA 站点' : '下车后可传送'}</button></div>
       `;
       return;
     }
@@ -295,7 +368,7 @@ export class FullMapModal {
     const site = this.index.byId.get(key);
     if (!site) return;
     if (action === 'teleport') {
-      this.close();
+      if (this.canTeleport) this.close();
       this.callbacks.onTeleport?.({ x: site.x, y: site.y, label: site.name, siteId: site.id });
     } else if (action === 'indoor') {
       this.close();
@@ -356,7 +429,7 @@ export class FullMapModal {
       this._selectStation(station);
       return;
     }
-    this.close();
+    if (this.canTeleport) this.close();
     this.callbacks.onTeleport?.({ x: world.x, y: world.y, label: '大地图选点' });
   }
 

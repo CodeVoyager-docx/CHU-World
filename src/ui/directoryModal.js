@@ -30,6 +30,7 @@ export class DirectoryModal {
     this.query = '';
     this.items = [];
     this.selectedIndex = -1;
+    this.canTeleport = true;
     this.stations = index.getMapModel().stations;
     this._emptyDetail = this.detailEl.innerHTML;
     this._bind();
@@ -38,6 +39,11 @@ export class DirectoryModal {
   setStations(stations) {
     this.stations = stations;
     if (this.isOpen) this._renderResults();
+  }
+
+  setCanTeleport(allowed) {
+    this.canTeleport = Boolean(allowed);
+    if (this.isOpen && this.selectedIndex >= 0) this._renderDetail(this.items[this.selectedIndex]);
   }
 
   _bind() {
@@ -162,7 +168,7 @@ export class DirectoryModal {
           <p>此处有 ${st.bikes ?? 2} 辆实体 7MA 小蓝车，带地标指示牌。靠近车辆按 <kbd>F</kbd> 扫码解锁；也可以直接传送到站点。</p>
           <div class="map-side-tags"><span class="side-tag">7MA 小蓝车</span><span class="side-tag">扫码解锁</span><span class="side-tag">可再次骑走</span></div>
           <div class="detail-actions">
-            <button class="primary-button" data-dir-action="teleport-station" type="button">传送至停放点</button>
+            <button class="primary-button ${this.canTeleport ? '' : 'is-disabled'}" data-dir-action="teleport-station" type="button">${this.canTeleport ? '传送至停放点' : '下车后可传送'}</button>
           </div>
         </div>`;
       return;
@@ -181,7 +187,7 @@ export class DirectoryModal {
             ${access ? `<span class="side-tag">可进入室内</span>` : ''}
           </div>
           <div class="detail-actions">
-            <button class="primary-button" data-dir-action="teleport-site" type="button">传送至此</button>
+            <button class="primary-button ${this.canTeleport ? '' : 'is-disabled'}" data-dir-action="teleport-site" type="button">${this.canTeleport ? '传送至此' : '下车后可传送'}</button>
             ${access ? '<button class="secondary-button" data-dir-action="indoor" type="button">进入楼内</button>' : ''}
             <button class="secondary-button" data-dir-action="map" type="button">在大地图查看</button>
           </div>
@@ -217,13 +223,13 @@ export class DirectoryModal {
   _runAction(action, item) {
     if (action === 'teleport-station') {
       const st = item.station;
-      this.close();
+      if (this.canTeleport) this.close();
       this.callbacks.onTeleport?.({ x: st.x ?? st.safeX, y: st.y ?? st.safeY, label: `${st.name} 7MA 停放点`, station: true });
       return;
     }
     const site = item.site;
     if (action === 'teleport-site' && site) {
-      this.close();
+      if (this.canTeleport) this.close();
       this.callbacks.onTeleport?.({ x: site.x, y: site.y, label: site.name, siteId: site.id });
     } else if (action === 'indoor' && site) {
       this.close();

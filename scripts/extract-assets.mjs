@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /**
- * Hi-CHD 无损资产拆包器。
+ * world-CHU 无损资产拆包器。
  * 只读 3D资产：CHD渭水校区自由漫游.html（兼容历史文件名），把 68 段内嵌资产写入 public/assets/。
  * 默认幂等：manifest 完整且全部产物存在时直接跳过；仅在缺失或 --force 时读取源文件拆包。
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -66,19 +67,69 @@ function writeAsset(relPath, bytes, manifestAssets) {
   manifestAssets.push(relPath.replaceAll(path.sep, '/'));
 }
 
-function resolveSourcePath() {
+function listWorktreeRoots() {
+  const dirs = [];
+  try {
+    const out = execFileSync('git', ['worktree', 'list', '--porcelain'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    for (const line of out.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) {
+        const wt = line.slice('worktree '.length).trim();
+        if (wt && path.resolve(wt) !== path.resolve(root)) dirs.push(wt);
+      }
+    }
+  } catch { /* ignore */ }
+  return dirs;
+}
+
+function isAssetsDirComplete(dir) {
+  const mp = path.join(dir, 'manifest.json');
+  if (!existsSync(mp)) return false;
+  try {
+    const manifest = JSON.parse(readFileSync(mp, 'utf8'));
+    if (!Array.isArray(manifest.assets) || manifest.assets.length < REQUIRED_OCTET_COUNT) return false;
+    return manifest.assets.every(rel => existsSync(path.join(dir, rel)));
+  } catch {
+    return false;
+  }
+}
+
+function resolveSourceInDir(dir) {
   for (const name of SOURCE_CANDIDATES) {
-    const candidate = path.join(root, name);
+    const candidate = path.join(dir, name);
     if (existsSync(candidate)) return candidate;
   }
   try {
-    for (const entry of readdirSync(root, { withFileTypes: true })) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.html')) continue;
-      const candidate = path.join(root, entry.name);
+      const candidate = path.join(dir, entry.name);
       if (statSync(candidate).size > 20 * 1024 * 1024) return candidate;
     }
   } catch { /* ignore */ }
   return null;
+}
+
+function resolveSourcePath() {
+  const local = resolveSourceInDir(root);
+  if (local) return local;
+  for (const wt of listWorktreeRoots()) {
+    const found = resolveSourceInDir(wt);
+    if (found) return found;
+  }
+  return null;
+}
+
+function tryReuseWorktreeAssets() {
+  if (force || existsSync(assetsDir)) return false;
+  for (const wt of listWorktreeRoots()) {
+    const otherAssets = path.join(wt, 'public', 'assets');
+    if (isAssetsDirComplete(otherAssets)) {
+      mkdirSync(path.dirname(assetsDir), { recursive: true });
+      symlinkSync(otherAssets, assetsDir, 'dir');
+      console.log(`[extract-assets] 已复用主工作区资产：${otherAssets}`);
+      return true;
+    }
+  }
+  return false;
 }
 
 function canSkip(resolvedSourcePath) {
@@ -99,6 +150,9 @@ function canSkip(resolvedSourcePath) {
 const sourcePath = resolveSourcePath();
 if (canSkip(sourcePath)) {
   console.log('[extract-assets] 资产已完整，跳过拆包（使用 --force 可强制重抽）。');
+  process.exit(0);
+}
+if (tryReuseWorktreeAssets()) {
   process.exit(0);
 }
 if (!sourcePath) {

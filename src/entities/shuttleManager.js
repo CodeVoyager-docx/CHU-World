@@ -269,8 +269,36 @@ export class ShuttleManager {
     this.signGroups = [];
     this.ridingBus = null;
     this.night = false;
+    this._yieldTargetsProvider = null;
 
     this._initStopsAndBuses();
+  }
+
+  /** 注册前方防撞礼让检测回调：返回 [{ x, y, radius, onYield? }]（玩家/NPC/车辆）。 */
+  setYieldTargetsProvider(fn) {
+    this._yieldTargetsProvider = typeof fn === 'function' ? fn : null;
+  }
+
+  _hasForwardObstacle(bus) {
+    if (!this._yieldTargetsProvider) return false;
+    const fx = Math.sin(bus.heading);
+    const fy = Math.cos(bus.heading);
+    const rx = Math.cos(bus.heading);
+    const ry = -Math.sin(bus.heading);
+    const targets = this._yieldTargetsProvider(bus) ?? [];
+    for (let i = 0; i < targets.length; i++) {
+      const t = targets[i];
+      const dx = t.x - bus.x;
+      const dy = t.y - bus.y;
+      const fwd = dx * fx + dy * fy;
+      const side = Math.abs(dx * rx + dy * ry);
+      const pad = t.radius ?? 0.5;
+      if (fwd > 0.2 && fwd < 9.5 + pad && side < 2.3 + pad) {
+        if (typeof t.onYield === 'function') t.onYield(bus);
+        return true;
+      }
+    }
+    return false;
   }
 
   _initStopsAndBuses() {
@@ -355,6 +383,7 @@ export class ShuttleManager {
         bus.z = 0.08;
         bus.heading = 0;
         if (bus.live) bus.live.setPose(bus.x, bus.y, bus.z, bus.heading, 0, 1);
+        this.collision?.setObbObstacle?.(bus.id, bus.x, bus.y, 1.12, 2.95, bus.heading, bus !== this.ridingBus, 'shuttle');
         continue;
       }
 
@@ -370,16 +399,28 @@ export class ShuttleManager {
       } else {
         const nextInfo = this._nextStopInfo(bus.distance);
         bus.nextStopIndex = nextInfo.index;
-        // 进站前 14m 平滑减速
-        const targetSpeed = nextInfo.ahead < 14
-          ? Math.max(1.8, (nextInfo.ahead / 14) * SHUTTLE_SCHEDULE.CRUISE_SPEED)
-          : SHUTTLE_SCHEDULE.CRUISE_SPEED;
-        bus.speed += (targetSpeed - bus.speed) * Math.min(1, dt * 3.5);
-        bus.distance = (bus.distance + bus.speed * dt) % totalLength;
-        bus.status = 'moving';
+        const blocked = this._hasForwardObstacle(bus);
+        bus.yielding = blocked;
+        if (blocked) {
+          bus.speed = Math.max(0, bus.speed - 14.0 * dt);
+          bus.yieldHold = 0.25;
+          bus.status = 'yielding';
+        } else if (bus.yieldHold > 0) {
+          bus.yieldHold = Math.max(0, bus.yieldHold - dt);
+          bus.speed = Math.max(0, bus.speed - 6.0 * dt);
+          bus.status = 'yielding';
+        } else {
+          // 进站前 14m 平滑减速
+          const targetSpeed = nextInfo.ahead < 14
+            ? Math.max(1.8, (nextInfo.ahead / 14) * SHUTTLE_SCHEDULE.CRUISE_SPEED)
+            : SHUTTLE_SCHEDULE.CRUISE_SPEED;
+          bus.speed += (targetSpeed - bus.speed) * Math.min(1, dt * 3.5);
+          bus.distance = (bus.distance + bus.speed * dt) % totalLength;
+          bus.status = 'moving';
+        }
 
         const checkAfter = this._nextStopInfo(bus.distance);
-        if (nextInfo.ahead <= 1.6 || (checkAfter.index !== nextInfo.index && nextInfo.ahead < 5.5)) {
+        if (!blocked && (nextInfo.ahead <= 1.6 || (checkAfter.index !== nextInfo.index && nextInfo.ahead < 5.5))) {
           bus.distance = nextInfo.stop.distance;
           bus.speed = 0;
           bus.dwellTimer = SHUTTLE_SCHEDULE.DWELL_SECONDS;
@@ -394,6 +435,7 @@ export class ShuttleManager {
       bus.z = 0.08;
       bus.heading = pose.heading;
       if (bus.live) bus.live.setPose(bus.x, bus.y, bus.z, bus.heading, 0, 1);
+      this.collision?.setObbObstacle?.(bus.id, bus.x, bus.y, 1.12, 2.95, bus.heading, bus !== this.ridingBus, 'shuttle');
     }
   }
 
