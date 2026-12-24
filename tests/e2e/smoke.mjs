@@ -2,7 +2,7 @@
 /**
  * CHU-World 1.0 全面对标 hibuaa.com 真实 Chrome WebGL 端到端全链路验收。
  * 覆盖全部新老需求与用户补充的每一项 Bug：
- * 1. 首屏双树 BVH + 零地面绿标 + 16 栋可进建筑 + 200+ 多元/36 骑行/增补单车电动车
+ * 1. 首屏双树 BVH + 零地面绿标 + 16 栋可进建筑 + 200+ 多元/72 骑行/增补单车电动车
  * 2. 1951 二层连桥下方零空气墙 + 东门外边界顶墙零弹回 + 天行健北侧绿坡挡墙不穿模
  * 3. 21A 草丛无站人 + 下沉广场走下阶梯稳定保持 -5.188m 不跳回上层
  * 4. 逸夫图书馆平滑坡道大台阶无抖动 + 零绿标走真实双扇玻璃门进出 + 采芹苑多门进出与防回头误退 + 室内人群
@@ -126,13 +126,14 @@ async function assertCanvasNonBlank(selector, label) {
 async function run() {
   await page.goto(baseURL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   const s0 = await waitState(s => s.ready === true, { timeout: 90_000, label: 'WebGL + 双树 BVH ready' });
-  await sleep(600);
+  await page.locator('#welcome-start').click();
+  await page.locator('#welcome-modal').waitFor({ state: 'hidden' });
 
-  // 1. 首屏校验 + BVH 双树 stats + 200+ NPC + 36 骑行 + 16 栋可进建筑 + 增补单车/电动车
+  // 1. 首屏校验 + BVH 双树 stats + 200+ NPC + 72 骑行 + 16 栋可进建筑 + 增补单车/电动车
   const bvh = await page.evaluate(() => window.__CHUWorld.getBvhStats());
   check(s0.bvhReady === true && bvh.floorReady === true, '双树 BVH 未完整就绪', JSON.stringify(bvh));
   check(s0.npcCount >= 200, 'NPC 总量应 >= 200', String(s0.npcCount));
-  check(s0.cyclistCount === 36, '骑行学生数量应为 36', String(s0.cyclistCount));
+  check(s0.cyclistCount === 72, '骑行学生数量应为 72', String(s0.cyclistCount));
   check(s0.enterableBuildingCount >= 50, '可进入建筑数量应 >= 50', String(s0.enterableBuildingCount));
   check(s0.catCount === 28, '校园猫咪数量应为 28', String(s0.catCount));
   check(s0.extraVehicleCount >= 40, '增补单车/电动车数量异常', String(s0.extraVehicleCount));
@@ -143,7 +144,7 @@ async function run() {
   // 验证撸猫交互
   const petRes = await page.evaluate(() => window.__CHUWorld.petNearestCat());
   check(petRes && petRes.text.length > 2, '撸猫交互未返回喵叫反馈');
-  pass('1. 首屏双树 BVH + 200+ 多元 NPC + 36 骑行 + 50+ 栋可进建筑 + 28 只校园猫咪就绪',
+  pass('1. 首屏双树 BVH + 200+ 多元 NPC + 72 骑行 + 50+ 栋可进建筑 + 28 只校园猫咪就绪',
     `bvh=${bvh.triangles}/${bvh.floorTriangles} tris (${bvh.buildMs}ms), npcs=${s0.npcCount}, cats=${s0.catCount}, buildings=${s0.enterableBuildingCount}`);
 
   // 2. 1951 二层连桥零空气墙 + 东门外边界顶墙零弹回 + 天行健北侧绿坡挡墙不穿模
@@ -293,13 +294,16 @@ async function run() {
     `maxStep=${maxStep.toFixed(2)}m, libInNpcs=${libIndoor.indoorNpcCount}, foodDoors=${foodDoors.length}`);
 
   // 5. 7MA 单车爽快速度 + 模拟中文 IME 持续按住 Shift 不掉速（开阔南北主干道朝南直通南门，净空 >180m）
+  // Reload to start the sprint with fresh outdoor traffic after the indoor scenarios.
+  await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await waitState(s => s.ready === true, { timeout: 90_000, label: 'WebGL + BVH ready for sprint' });
   const hasEbike = await page.evaluate(() => Boolean(window.__CHUWorld.findNearestBike(true)));
   check(hasEbike, '未注册任何可用电动单车');
   await page.evaluate(() => window.__CHUWorld.setPose({ x: 16.0, y: -20.0, z: 0.0, yaw: Math.PI, pitch: -0.14, zoom: 6.2 }));
   await sleep(150);
   await focusCanvas();
   await page.keyboard.press('b');
-  await waitState(s => s.vehicle === 'bike', { timeout: 4000 });
+  const sprintStart = await waitState(s => s.vehicle === 'bike', { timeout: 4000 });
   const cantTp = await page.evaluate(() => window.__CHUWorld.teleportTo(100, 100, '禁传测试'));
   check(cantTp === false, '骑车期间居然允许传送！');
 
@@ -316,7 +320,7 @@ async function run() {
   const sprintLate = await getState();
   await page.keyboard.up('KeyW');
   await page.keyboard.up('ShiftLeft');
-  check(sprintMid.boosting === true && sprintMid.speedKmh > 42, '7MA Shift 冲刺速度未达爽快漫游标准', JSON.stringify({ kmh: sprintMid.speedKmh, boosting: sprintMid.boosting }));
+  check(sprintMid.boosting === true && sprintMid.speedKmh > 42, '7MA Shift 冲刺速度未达爽快漫游标准', JSON.stringify({ kmh: sprintMid.speedKmh, boosting: sprintMid.boosting, start: sprintStart.position, position: sprintMid.position, velocity: sprintMid.velocity }));
   check(sprintLate.boosting === true && sprintLate.speedKmh > 42, '持续按住 Shift 后期发生掉速失效', JSON.stringify({ kmh: sprintLate.speedKmh, boosting: sprintLate.boosting }));
   await screenshot('v4-05-bike-boost.png');
   await page.keyboard.press('f');
@@ -394,7 +398,7 @@ async function run() {
     browser = await chromium.launch({
       executablePath: chromePath,
       headless: true,
-      args: ['--no-proxy-server', '--ignore-gpu-blocklist', '--enable-webgl', '--enable-unsafe-swiftshader', '--use-angle=metal', '--window-size=1440,900'],
+      args: ['--no-proxy-server', '--ignore-gpu-blocklist', '--enable-webgl', '--enable-unsafe-swiftshader', process.platform === 'win32' ? '--use-angle=d3d11' : '--use-angle=metal', '--window-size=1440,900'],
     });
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
     page = await ctx.newPage();
