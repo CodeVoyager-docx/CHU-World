@@ -1,5 +1,5 @@
 /**
- * Hi-CHD v2 校园渲染器（Three.js r160 / WebGL2）
+ * CHU-World v2 校园渲染器（Three.js r160 / WebGL2）
  * - 完整保留原版 48 块几何、paint/材质 ID、烘焙遮挡、4 时段、透明玻璃 pass、复色法线、南门校徽/花坛、彩虹桥流光
  * - 接入原版 tex-crowns Cycles 树冠图集 + woodland 远景林木
  * - 过滤室外僵直静态路人（仅保留室内“阅读 · *”读者）
@@ -262,22 +262,22 @@ export class CampusRenderer {
 
   _initDynamicLights() {
     this.sunLight = new THREE.DirectionalLight(0xfff1d2, 2.55);
-    this.sunLight.name = 'HiCHD Sun Light';
+    this.sunLight.name = 'CHU-World Sun Light';
     this.sunLight.position.copy(this._sunDirection()).multiplyScalar(1000);
     this.sunLight.target.position.set(0, 0, 0);
     this.scene.add(this.sunLight, this.sunLight.target);
 
     this.hemiLight = new THREE.HemisphereLight(0xbddcff, 0x7f705c, 1.25);
-    this.hemiLight.name = 'HiCHD Hemisphere Z-Up';
+    this.hemiLight.name = 'CHU-World Hemisphere Z-Up';
     this.hemiLight.position.set(0, 0, 1);
     this.scene.add(this.hemiLight);
 
     this.ambientLight = new THREE.AmbientLight(0xffffff, 0.62);
-    this.ambientLight.name = 'HiCHD Ambient Fill';
+    this.ambientLight.name = 'CHU-World Ambient Fill';
     this.scene.add(this.ambientLight);
 
     this.rimLight = new THREE.DirectionalLight(0xd8ebff, 0.45);
-    this.rimLight.name = 'HiCHD Back Rim Fill';
+    this.rimLight.name = 'CHU-World Back Rim Fill';
     this.rimLight.position.set(-550, 820, 620);
     this.rimLight.target.position.set(0, 0, 0);
     this.scene.add(this.rimLight, this.rimLight.target);
@@ -308,7 +308,7 @@ export class CampusRenderer {
       blending: THREE.NormalBlending,
     });
     const pts = new THREE.Points(geo, mat);
-    pts.name = 'HiCHD Weather Particles';
+    pts.name = 'CHU-World Weather Particles';
     pts.frustumCulled = false;
     pts.visible = false;
     pts.renderOrder = 80;
@@ -536,7 +536,7 @@ export class CampusRenderer {
     );
     this.background.frustumCulled = false;
     this.background.renderOrder = 100000;
-    this.background.name = 'HiCHD Sky';
+    this.background.name = 'CHU-World Sky';
     this.scene.add(this.background);
     this._initBridgeLeds();
     this._applyTimePreset(0, true);
@@ -860,7 +860,7 @@ export class CampusRenderer {
       side: THREE.DoubleSide,
     });
     const canopyMesh = new THREE.Mesh(cells, mat);
-    canopyMesh.name = 'HiCHD Cycles 树冠图集';
+    canopyMesh.name = 'CHU-World Cycles 树冠图集';
     canopyMesh.renderOrder = 44;
     canopyMesh.frustumCulled = false;
     this.treeDeck = canopyMesh;

@@ -537,7 +537,7 @@ export class BvhWorldCollider {
       this.geometry = wallRes.geometry;
       this.bvh = wallRes.bvh;
       this.mesh = new THREE.Mesh(wallRes.geometry);
-      this.mesh.name = 'HiCHD BVH Wall Collider';
+      this.mesh.name = 'CHU-World BVH Wall Collider';
       this.ready = true;
     }
 

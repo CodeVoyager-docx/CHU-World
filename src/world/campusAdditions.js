@@ -1,5 +1,5 @@
 /**
- * Hi-CHD v4 程序化校园补强（100% 不修改原始只读 HTML 资产）：
+ * CHU-World v4 程序化校园补强（100% 不修改原始只读 HTML 资产）：
  * 1) 图三：明远湖折廊东西两侧栏杆无损内存开洞 + 6 级浅灰花岗岩踏步台阶与暖木扶手
  * 2) 图四：明远教学楼 A 栋临湖首层「明远创客咖啡」室外店面（招牌/雨棚/外摆桌椅/黑板立牌）与可进入室内咖啡馆
  * 3) 在教学楼/食堂/宿舍/1951/操场/明远湖边增补 160+ 辆高精度共享单车与电动单车（复用原版模板）
@@ -756,7 +756,7 @@ export function buildCampusAdditions(renderer, collision, elevation = null) {
   const scene = renderer?.scene;
   if (!scene) return null;
   const root = new THREE.Group();
-  root.name = 'HiCHD 校园补强场景';
+  root.name = 'CHU-World 校园补强场景';
   buildMingyuanCorridorStairs(root);
   buildTeachingGlassEntrances(root);
   buildWX3SharedLobby(root);

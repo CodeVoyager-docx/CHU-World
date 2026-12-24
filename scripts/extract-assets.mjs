@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * world-CHU 无损资产拆包器。
+ * CHU-World 无损资产拆包器。
  * 只读 3D资产：CHD渭水校区自由漫游.html（兼容历史文件名），把 68 段内嵌资产写入 public/assets/。
  * 默认幂等：manifest 完整且全部产物存在时直接跳过；仅在缺失或 --force 时读取源文件拆包。
  */

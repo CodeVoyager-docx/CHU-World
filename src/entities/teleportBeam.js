@@ -66,7 +66,7 @@ export class TeleportEffectManager {
 
   spawnBeam(x, y, z = 0, duration = 1.2) {
     const group = new THREE.Group();
-    group.name = 'HiCHD 光柱传送';
+    group.name = 'CHU-World 光柱传送';
     group.position.set(x, y, z);
     const start = performance.now() * 0.001;
 

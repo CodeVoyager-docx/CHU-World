@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title world-CHU 1.0 · 长安大学渭水校区
+title CHU-World 1.0 · 长安大学渭水校区
 cd /d "%~dp0"
 
 where node >nul 2>nul
@@ -16,7 +16,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo 正在启动 world-CHU 1.0 · 长安大学渭水校区…
+echo 正在启动 CHU-World 1.0 · 长安大学渭水校区…
 node "scripts\serve-dist.mjs"
 if errorlevel 1 (
   echo.

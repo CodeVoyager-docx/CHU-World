@@ -1,0 +1,384 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-22T17:46:16.832Z",
+  "source": {
+    "name": "自由漫游分享版.html",
+    "size": 44647209,
+    "mtimeMs": 1797704626000,
+    "sha256": "f0f547277c16b334342d5c4d2213b32aa3470a6e555734ada8c29bff46cc977a"
+  },
+  "counts": {
+    "octetScripts": 68,
+    "geoChunks": 48,
+    "materialTextures": 9,
+    "skyTextures": 3,
+    "crownAtlases": 1,
+    "crownMetadata": 1,
+    "shaders": 4
+  },
+  "assets": [
+    "crowns-meta.json",
+    "geo0.bin.gz",
+    "geo1.bin.gz",
+    "geo10.bin.gz",
+    "geo11.bin.gz",
+    "geo12.bin.gz",
+    "geo13.bin.gz",
+    "geo14.bin.gz",
+    "geo15.bin.gz",
+    "geo16.bin.gz",
+    "geo17.bin.gz",
+    "geo18.bin.gz",
+    "geo19.bin.gz",
+    "geo2.bin.gz",
+    "geo20.bin.gz",
+    "geo21.bin.gz",
+    "geo22.bin.gz",
+    "geo23.bin.gz",
+    "geo24.bin.gz",
+    "geo25.bin.gz",
+    "geo26.bin.gz",
+    "geo27.bin.gz",
+    "geo28.bin.gz",
+    "geo29.bin.gz",
+    "geo3.bin.gz",
+    "geo30.bin.gz",
+    "geo31.bin.gz",
+    "geo32.bin.gz",
+    "geo33.bin.gz",
+    "geo34.bin.gz",
+    "geo35.bin.gz",
+    "geo36.bin.gz",
+    "geo37.bin.gz",
+    "geo38.bin.gz",
+    "geo39.bin.gz",
+    "geo4.bin.gz",
+    "geo40.bin.gz",
+    "geo41.bin.gz",
+    "geo42.bin.gz",
+    "geo43.bin.gz",
+    "geo44.bin.gz",
+    "geo45.bin.gz",
+    "geo46.bin.gz",
+    "geo47.bin.gz",
+    "geo5.bin.gz",
+    "geo6.bin.gz",
+    "geo7.bin.gz",
+    "geo8.bin.gz",
+    "geo9.bin.gz",
+    "meta.json.gz",
+    "occl.bin.gz",
+    "shaders/crownShader.glsl",
+    "shaders/crownVertex.glsl",
+    "shaders/meshShader.glsl",
+    "shaders/resolveShader.glsl",
+    "tex-crowns.webp",
+    "tex-day.jpg",
+    "tex-dusk.jpg",
+    "tex-gategranite.jpg",
+    "tex-grass.jpg",
+    "tex-pave.jpg",
+    "tex-plaster.jpg",
+    "tex-road.jpg",
+    "tex-stone.jpg",
+    "tex-sunset.jpg",
+    "tex-tile.jpg",
+    "tex-wall.jpg",
+    "tex-wood.jpg"
+  ],
+  "binary": {
+    "meta": "meta.json.gz",
+    "occl": "occl.bin.gz"
+  },
+  "geo": [
+    {
+      "id": "geo0",
+      "file": "geo0.bin.gz",
+      "last": 6
+    },
+    {
+      "id": "geo1",
+      "file": "geo1.bin.gz",
+      "last": 18
+    },
+    {
+      "id": "geo2",
+      "file": "geo2.bin.gz",
+      "last": 41
+    },
+    {
+      "id": "geo3",
+      "file": "geo3.bin.gz",
+      "last": 56
+    },
+    {
+      "id": "geo4",
+      "file": "geo4.bin.gz",
+      "last": 69
+    },
+    {
+      "id": "geo5",
+      "file": "geo5.bin.gz",
+      "last": 87
+    },
+    {
+      "id": "geo6",
+      "file": "geo6.bin.gz",
+      "last": 97
+    },
+    {
+      "id": "geo7",
+      "file": "geo7.bin.gz",
+      "last": 114
+    },
+    {
+      "id": "geo8",
+      "file": "geo8.bin.gz",
+      "last": 128
+    },
+    {
+      "id": "geo9",
+      "file": "geo9.bin.gz",
+      "last": 142
+    },
+    {
+      "id": "geo10",
+      "file": "geo10.bin.gz",
+      "last": 152
+    },
+    {
+      "id": "geo11",
+      "file": "geo11.bin.gz",
+      "last": 165
+    },
+    {
+      "id": "geo12",
+      "file": "geo12.bin.gz",
+      "last": 174
+    },
+    {
+      "id": "geo13",
+      "file": "geo13.bin.gz",
+      "last": 182
+    },
+    {
+      "id": "geo14",
+      "file": "geo14.bin.gz",
+      "last": 193
+    },
+    {
+      "id": "geo15",
+      "file": "geo15.bin.gz",
+      "last": 204
+    },
+    {
+      "id": "geo16",
+      "file": "geo16.bin.gz",
+      "last": 238
+    },
+    {
+      "id": "geo17",
+      "file": "geo17.bin.gz",
+      "last": 301
+    },
+    {
+      "id": "geo18",
+      "file": "geo18.bin.gz",
+      "last": 374
+    },
+    {
+      "id": "geo19",
+      "file": "geo19.bin.gz",
+      "last": 430
+    },
+    {
+      "id": "geo20",
+      "file": "geo20.bin.gz",
+      "last": 455
+    },
+    {
+      "id": "geo21",
+      "file": "geo21.bin.gz",
+      "last": 461
+    },
+    {
+      "id": "geo22",
+      "file": "geo22.bin.gz",
+      "last": 465
+    },
+    {
+      "id": "geo23",
+      "file": "geo23.bin.gz",
+      "last": 487
+    },
+    {
+      "id": "geo24",
+      "file": "geo24.bin.gz",
+      "last": 509
+    },
+    {
+      "id": "geo25",
+      "file": "geo25.bin.gz",
+      "last": 523
+    },
+    {
+      "id": "geo26",
+      "file": "geo26.bin.gz",
+      "last": 543
+    },
+    {
+      "id": "geo27",
+      "file": "geo27.bin.gz",
+      "last": 561
+    },
+    {
+      "id": "geo28",
+      "file": "geo28.bin.gz",
+      "last": 581
+    },
+    {
+      "id": "geo29",
+      "file": "geo29.bin.gz",
+      "last": 588
+    },
+    {
+      "id": "geo30",
+      "file": "geo30.bin.gz",
+      "last": 598
+    },
+    {
+      "id": "geo31",
+      "file": "geo31.bin.gz",
+      "last": 606
+    },
+    {
+      "id": "geo32",
+      "file": "geo32.bin.gz",
+      "last": 615
+    },
+    {
+      "id": "geo33",
+      "file": "geo33.bin.gz",
+      "last": 623
+    },
+    {
+      "id": "geo34",
+      "file": "geo34.bin.gz",
+      "last": 629
+    },
+    {
+      "id": "geo35",
+      "file": "geo35.bin.gz",
+      "last": 665
+    },
+    {
+      "id": "geo36",
+      "file": "geo36.bin.gz",
+      "last": 686
+    },
+    {
+      "id": "geo37",
+      "file": "geo37.bin.gz",
+      "last": 765
+    },
+    {
+      "id": "geo38",
+      "file": "geo38.bin.gz",
+      "last": 841
+    },
+    {
+      "id": "geo39",
+      "file": "geo39.bin.gz",
+      "last": 956
+    },
+    {
+      "id": "geo40",
+      "file": "geo40.bin.gz",
+      "last": 969
+    },
+    {
+      "id": "geo41",
+      "file": "geo41.bin.gz",
+      "last": 986
+    },
+    {
+      "id": "geo42",
+      "file": "geo42.bin.gz",
+      "last": 1055
+    },
+    {
+      "id": "geo43",
+      "file": "geo43.bin.gz",
+      "last": 1086
+    },
+    {
+      "id": "geo44",
+      "file": "geo44.bin.gz",
+      "last": 1113
+    },
+    {
+      "id": "geo45",
+      "file": "geo45.bin.gz",
+      "last": 1180
+    },
+    {
+      "id": "geo46",
+      "file": "geo46.bin.gz",
+      "last": 1225
+    },
+    {
+      "id": "geo47",
+      "file": "geo47.bin.gz",
+      "last": 1243
+    }
+  ],
+  "textures": {
+    "wood": "tex-wood.jpg",
+    "pave": "tex-pave.jpg",
+    "road": "tex-road.jpg",
+    "grass": "tex-grass.jpg",
+    "stone": "tex-stone.jpg",
+    "wall": "tex-wall.jpg",
+    "plaster": "tex-plaster.jpg",
+    "tile": "tex-tile.jpg",
+    "gategranite": "tex-gategranite.jpg"
+  },
+  "skies": {
+    "day": "tex-day.jpg",
+    "sunset": "tex-sunset.jpg",
+    "dusk": "tex-dusk.jpg"
+  },
+  "crowns": "tex-crowns.webp",
+  "crownsMeta": "crowns-meta.json",
+  "crownsMetaData": {
+    "names": [
+      "侧柏1 · 针叶",
+      "修剪灌丛 1 · 枝叶",
+      "初秋银杏 1 · 枝叶",
+      "垂柳 1 · 枝叶",
+      "垂柳 2 · 枝叶",
+      "广玉兰 1 · 枝叶",
+      "广玉兰 2 · 枝叶",
+      "广玉兰 3 · 枝叶",
+      "悬铃木 1 · 枝叶",
+      "悬铃木 2 · 枝叶",
+      "新植行道树 1 · 枝叶",
+      "樱花 1 · 枝叶",
+      "紫叶李 1 · 枝叶",
+      "紫叶李 2 · 枝叶",
+      "银杏 1 · 枝叶",
+      "银杏 2 · 枝叶",
+      "雪松1 · 针叶",
+      "雪松2 · 针叶"
+    ],
+    "cols": 9,
+    "rows": 8,
+    "pitch": 14.35
+  },
+  "shaders": {
+    "crownVertex": "shaders/crownVertex.glsl",
+    "crownShader": "shaders/crownShader.glsl",
+    "meshShader": "shaders/meshShader.glsl",
+    "resolveShader": "shaders/resolveShader.glsl"
+  }
+}

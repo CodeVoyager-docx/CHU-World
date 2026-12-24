@@ -1,8 +1,8 @@
-# world-CHU 1.0 · 长安大学渭水校区 3D 校园漫游
+# CHU-World 1.0 · 长安大学渭水校区 3D 校园漫游
 
 > **说明**：本项目并非还原校园实景，仅为 3D 校园漫游游戏，且可能存在 bug。
 
-**world-CHU 1.0** 是一款基于 **Vite + Three.js + three-mesh-bvh** 构建的浏览器端 3D 校园自由漫游应用，打开网页即可在长安大学渭水校区自由走动、骑共享单车/电动单车、开车、搭乘校园通勤车「小白」、进入教学楼/图书馆/食堂/宿舍/商街，还可以开启自由飞行登上所有建筑房顶并解锁「蜘蛛侠飞丝」彩蛋！
+**CHU-World 1.0** 是一款基于 **Vite + Three.js + three-mesh-bvh** 构建的浏览器端 3D 校园自由漫游应用，打开网页即可在长安大学渭水校区自由走动、骑共享单车/电动单车、开车、搭乘校园通勤车「小白」、进入教学楼/图书馆/食堂/宿舍/商街，还可以开启自由飞行登上所有建筑房顶并解锁「蜘蛛侠飞丝」彩蛋！
 
 ---
 
@@ -30,14 +30,14 @@
 > 前提：电脑已安装 **Node.js LTS**（前往 <https://nodejs.org/> 下载安装即可）。
 
 ### macOS
-1. 双击项目根目录的 **`启动 world-CHU.command`**。
+1. 双击项目根目录的 **`启动 CHU-World.command`**。
 2. 脚本会自动启动本地静态服务并在浏览器打开漫游页面。
 3. 关闭终端窗口或在终端按 `Ctrl + C` 即可退出。
 
-> 若 macOS 提示“无法打开，因为来自身份不明的开发者”，右键文件 → 选择「打开」，或在终端执行一次 `chmod +x "启动 world-CHU.command"`。
+> 若 macOS 提示“无法打开，因为来自身份不明的开发者”，右键文件 → 选择「打开」，或在终端执行一次 `chmod +x "启动 CHU-World.command"`。
 
 ### Windows
-1. 双击项目根目录的 **`启动 world-CHU.bat`**。
+1. 双击项目根目录的 **`启动 CHU-World.bat`**。
 2. 命令行窗口会自动启动本地服务并打开默认浏览器。
 3. 按 `Ctrl + C` 或直接关闭窗口即可退出。
 
@@ -92,9 +92,9 @@ npm start
 
 | 场景 | 需要发/传的东西 | 不需要发/传的东西 |
 | :--- | :--- | :--- |
-| **1. 发给朋友本地玩**（打成 `.zip`） | `dist/`、`scripts/serve-dist.mjs`、`启动 world-CHU.command`（Mac）、`启动 world-CHU.bat`（Win） | `src/`、`tests/`、`node_modules/`、`public/`、45MB 原始 `*.html` |
+| **1. 发给朋友本地玩**（打成 `.zip`） | `dist/`、`scripts/serve-dist.mjs`、`启动 CHU-World.command`（Mac）、`启动 CHU-World.bat`（Win） | `src/`、`tests/`、`node_modules/`、`public/`、45MB 原始 `*.html` |
 | **2. 直接拖到公网**（Cloudflare Pages / Netlify） | **只传 `dist/` 文件夹**（约 39MB） | 其他所有文件和文件夹都不用 |
-| **3. 开源到 GitHub / 自动部署**（Vercel / GitHub Pages） | `src/`、`index.html`、`package.json`、`package-lock.json`、`vite.config.js`、`scripts/`、`启动 world-CHU.*`、`README.md`、实体 **`public/assets/`**（约 31MB，需从 `.gitignore` 移除忽略） | `node_modules/`、`dist/`、`test-results/`、45MB 原始 `*.html`（如 `自由漫游分享版.html`） |
+| **3. 开源到 GitHub / 自动部署**（Vercel / GitHub Pages） | `src/`、`index.html`、`package.json`、`package-lock.json`、`vite.config.js`、`scripts/`、`启动 CHU-World.*`、`README.md`、实体 **`public/assets/`**（约 31MB，已纳入仓库版本控制） | `node_modules/`、`dist/`、`test-results/`、45MB 原始 `*.html`（如 `自由漫游分享版.html`） |
 
 - 架构与二次开发规范见：[项目介绍与规范（还原真实）.md](./项目介绍与规范（还原真实）.md)。
 
@@ -103,12 +103,12 @@ npm start
 ## 目录结构
 
 ```text
-world-CHU/
+CHU-World/
 ├── index.html                        # 入口页面、引导弹窗、HUD 骨架
-├── package.json                      # 项目配置与 npm 脚本（world-chu 1.0.0）
+├── package.json                      # 项目配置与 npm 脚本（CHU-World 1.0.0）
 ├── vite.config.js                    # Vite 构建与 Vitest 配置（base: './'）
-├── 启动 world-CHU.command            # macOS 一键启动器
-├── 启动 world-CHU.bat                # Windows 一键启动器
+├── 启动 CHU-World.command            # macOS 一键启动器
+├── 启动 CHU-World.bat                # Windows 一键启动器
 ├── scripts/
 │   ├── extract-assets.mjs            # 可选：从只读源 HTML 无损拆包 68 段资产
 │   └── serve-dist.mjs                # 跨平台零依赖静态服务（正确处理 .gz）
@@ -140,7 +140,7 @@ world-CHU/
 │   ├── ui/                           # HUD、小地图、大地图、搜索目录、设置面板
 │   └── styles/main.css               # 昼夜自适应毛玻璃样式
 ├── tests/                            # 单元测试（54 用例）与 Playwright E2E 脚本
-└── 项目介绍与规范（还原真实）.md      # 二次开发规范、历史 Bug 清单与实景还原建议
+└── 项目介绍与规范（还原真实）.md         # 二次开发规范、历史 Bug 清单与实景还原建议
 ```
 
 ---

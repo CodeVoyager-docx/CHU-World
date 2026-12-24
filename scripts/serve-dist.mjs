@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * world-CHU 本地静态服务与一键浏览器启动器。
+ * CHU-World 本地静态服务与一键浏览器启动器。
  * 零外部依赖；对 .gz 资产返回 application/octet-stream 且不附带 Content-Encoding，避免双重解压。
  */
 import http from 'node:http';
@@ -41,17 +41,17 @@ function ensureBuilt() {
     return;
   }
   if (!existsSync(path.join(root, 'node_modules'))) {
-    console.log('[world-CHU] 检测到首次运行，正在安装依赖…');
+    console.log('[CHU-World] 检测到首次运行，正在安装依赖…');
     const r = spawnSync(npmCmd, ['install'], { cwd: root, stdio: 'inherit' });
     if (r.status !== 0) process.exit(r.status || 1);
   }
   if (!existsSync(manifestPath)) {
-    console.log('[world-CHU] 正在检查/拆包三维校园资产…');
+    console.log('[CHU-World] 正在检查/拆包三维校园资产…');
     const r = spawnSync(process.execPath, [path.join(root, 'scripts', 'extract-assets.mjs')], { cwd: root, stdio: 'inherit' });
     if (r.status !== 0) process.exit(r.status || 1);
   }
   if (!existsSync(distIndexPath)) {
-    console.log('[world-CHU] 未发现 dist/，正在自动构建生产包…');
+    console.log('[CHU-World] 未发现 dist/，正在自动构建生产包…');
     const r = spawnSync(npmCmd, ['run', 'build'], { cwd: root, stdio: 'inherit' });
     if (r.status !== 0) process.exit(r.status || 1);
   }
@@ -96,7 +96,7 @@ function createStaticServer() {
       'Content-Type': mime,
       'Content-Length': stat.size,
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
-      'X-World-CHU-Server': '1',
+      'X-CHU-World-Server': '1',
     };
     res.writeHead(200, headers);
     if (method === 'HEAD') {
@@ -107,24 +107,24 @@ function createStaticServer() {
   });
 }
 
-async function isWorldChuRunning(port) {
+async function isCHUWorldRunning(port) {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/`, { method: 'HEAD' });
-    return res.ok && res.headers.get('x-world-chu-server') === '1';
+    return res.ok && res.headers.get('x-chu-world-server') === '1';
   } catch {
     return false;
   }
 }
 
 function openBrowser(url) {
-  if (process.env.WORLD_CHU_NO_OPEN === '1' || process.env.HI_CHD_NO_OPEN === '1') return;
+  if (process.env.CHU_WORLD_NO_OPEN === '1') return;
   const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
   const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
   try {
     const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
     child.unref();
   } catch {
-    console.log(`[world-CHU] 请手动在浏览器打开：${url}`);
+    console.log(`[CHU-World] 请手动在浏览器打开：${url}`);
   }
 }
 
@@ -149,9 +149,9 @@ async function main() {
   const basePort = Number(process.env.PORT || 4173);
   const maxPort = basePort + 17;
 
-  if (await isWorldChuRunning(basePort)) {
+  if (await isCHUWorldRunning(basePort)) {
     const url = `http://127.0.0.1:${basePort}`;
-    console.log(`[world-CHU] 检测到本地服务已在运行，正在为你直接打开：${url}`);
+    console.log(`[CHU-World] 检测到本地服务已在运行，正在为你直接打开：${url}`);
     openBrowser(url);
     return;
   }
@@ -164,9 +164,9 @@ async function main() {
       break;
     } catch (err) {
       if (err && err.code === 'EADDRINUSE') {
-        if (await isWorldChuRunning(p)) {
+        if (await isCHUWorldRunning(p)) {
           const url = `http://127.0.0.1:${p}`;
-          console.log(`[world-CHU] 检测到本地服务已在运行，正在为你直接打开：${url}`);
+          console.log(`[CHU-World] 检测到本地服务已在运行，正在为你直接打开：${url}`);
           openBrowser(url);
           return;
         }
@@ -176,20 +176,20 @@ async function main() {
     }
   }
   if (!chosenPort) {
-    console.error(`[world-CHU] 端口 ${basePort}-${maxPort} 均被占用，请关闭部分程序后重试。`);
+    console.error(`[CHU-World] 端口 ${basePort}-${maxPort} 均被占用，请关闭部分程序后重试。`);
     process.exit(1);
   }
 
   const url = `http://127.0.0.1:${chosenPort}`;
   console.log(`\n========================================`);
-  console.log(`  world-CHU 1.0 长安大学渭水校区 3D 校园漫游`);
+  console.log(`  CHU-World 1.0 长安大学渭水校区 3D 校园漫游`);
   console.log(`  已启动：${url}`);
   console.log(`  关闭方式：在此窗口按 Ctrl + C 即可退出`);
   console.log(`========================================\n`);
   openBrowser(url);
 
   const shutdown = () => {
-    console.log('\n[world-CHU] 正在关闭本地服务…');
+    console.log('\n[CHU-World] 正在关闭本地服务…');
     server.close(() => process.exit(0));
     setTimeout(() => process.exit(0), 1000).unref();
   };
@@ -198,6 +198,6 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error('[world-CHU] 启动失败：', err);
+  console.error('[CHU-World] 启动失败：', err);
   process.exit(1);
 });

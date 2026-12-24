@@ -69,7 +69,7 @@ let lastTickErrLogAt = 0;
 let lastOcclusionHintAt = 0;
 let flightDaySeconds = 0;
 let flightNightHintShown = false;
-try { flightNightHintShown = localStorage.getItem('hi-chd-flight-night-hint') === '1'; } catch { /* ignore */ }
+try { flightNightHintShown = localStorage.getItem('CHU-World-flight-night-hint') === '1'; } catch { /* ignore */ }
 let spiderBadgeVisible = false;
 let webTargetHit = null;
 let nextWebProbeAt = 0;
@@ -149,7 +149,7 @@ function closeWelcomeModal({ markSeen = true } = {}) {
   if (!modal || modal.hidden) return;
   modal.hidden = true;
   if (markSeen) {
-    try { localStorage.setItem('hi-chd-onboarding-done', '1'); } catch { /* ignore */ }
+    try { localStorage.setItem('CHU-World-onboarding-done', '1'); } catch { /* ignore */ }
   }
   handleModalClosed();
 }
@@ -440,8 +440,8 @@ function setOutfit(id, { announce = true } = {}) {
   app.outfit = chosen;
   if (preset.gender) app.gender = preset.gender;
   try {
-    localStorage.setItem('hi-chd-gender', app.gender);
-    localStorage.setItem('hi-chd-outfit', app.outfit);
+    localStorage.setItem('CHU-World-gender', app.gender);
+    localStorage.setItem('CHU-World-outfit', app.outfit);
   } catch { /* ignore */ }
   settings?.setState({ gender: app.gender, outfit: chosen });
   if (announce) hud.toast(`已换装：${preset.name}`, { tone: 'success' });
@@ -1666,7 +1666,7 @@ function tick(now, initial = false) {
     flightDaySeconds += dt;
     if (flightDaySeconds >= 60) {
       flightNightHintShown = true;
-      try { localStorage.setItem('hi-chd-flight-night-hint', '1'); } catch { /* ignore */ }
+      try { localStorage.setItem('CHU-World-flight-night-hint', '1'); } catch { /* ignore */ }
       hud.toast('飞行模式下，夜晚的长大更美丽哦～', { duration: 4800 });
     }
   }
@@ -1797,7 +1797,7 @@ function frame(now) {
     app.tickErrorCount++;
     if (now - lastTickErrLogAt > 2000) {
       lastTickErrLogAt = now;
-      console.error('[world-CHU] frame tick error:', err);
+      console.error('[CHU-World] frame tick error:', err);
     }
     try {
       renderer?.present(camera, { dt: 1 / 60, dynamic: false, indoor: app.mode === 'indoor-roam' });
@@ -1894,7 +1894,7 @@ async function boot() {
     onJump: () => { if (app.ready && !anyModalOpen() && !app.teleportAnim) jumpQueued = true; },
     onPhotoExit: () => exitPhotoMode(),
   });
-  hud.setProgress(0.02, '读取 world-CHU 资产清单');
+  hud.setProgress(0.02, '读取 CHU-World 资产清单');
   loader = new AssetLoader(null, (fraction, label) => hud.setProgress(fraction, label));
 
   core = await loader.loadCore();
@@ -2015,8 +2015,8 @@ async function boot() {
   const spawnSafe = collision.findNearestSafeGround(SPAWN_POINT.x, SPAWN_POINT.y, 1.5) ?? SPAWN_POINT;
   app.player = createPlayerState(spawnSafe.x, spawnSafe.y, elevation.sample(spawnSafe.x, spawnSafe.y, 0), SPAWN_POINT.yaw);
   try {
-    const savedGender = localStorage.getItem('hi-chd-gender');
-    const savedOutfit = localStorage.getItem('hi-chd-outfit');
+    const savedGender = localStorage.getItem('CHU-World-gender');
+    const savedOutfit = localStorage.getItem('CHU-World-outfit');
     if (savedGender === 'male' || savedGender === 'female') app.gender = savedGender;
     if (savedOutfit && OUTFIT_PRESETS.some(o => o.id === savedOutfit)) app.outfit = savedOutfit;
   } catch { /* ignore */ }
@@ -2041,12 +2041,12 @@ async function boot() {
   setTimeout(() => {
     hud.finishLoading();
     let seen = false;
-    try { seen = localStorage.getItem('hi-chd-onboarding-done') === '1'; } catch { /* ignore */ }
+    try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
     if (!seen) openWelcomeModal();
   }, 60);
 }
 
-window.__hiChd = Object.freeze({
+window.__CHUWorld = Object.freeze({
   version: '0.4.0',
   getState: getPublicState,
   teleportTo: (x, y, label = '测试定位', opts = {}) => teleportTo({ x, y, label, ...opts }),
@@ -2099,6 +2099,6 @@ window.__hiChd = Object.freeze({
 
 boot().catch(error => {
   app.bootError = String(error?.stack || error?.message || error);
-  console.error('[world-CHU] 启动失败', error);
+  console.error('[CHU-World] 启动失败', error);
   hud?.showLoadingError(error);
 });

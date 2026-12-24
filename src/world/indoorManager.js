@@ -1,5 +1,5 @@
 /**
- * Hi-CHD v5 零绿标 · 纯 3D 门洞与原地无缝进出管理器。
+ * CHU-World v5 零绿标 · 纯 3D 门洞与原地无缝进出管理器。
  * 1) 零地面渲染物体，无历史 armedExits / portal 垫片
  * 2) 维护关键建筑门洞豁免盒与安全出口（传送 / Esc 回退）
  * 3) findEnterableSiteContaining / distanceOutsideSite 驱动全校任意敞开 3D 门与连廊原地无缝进出

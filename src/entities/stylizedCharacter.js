@@ -1,5 +1,5 @@
 /**
- * Hi-CHD v3 HiBUAA 同款可爱方正像素风学生角色（精确 1.68m 真实校园身高，脚底 z = 0，面朝 +Y）。
+ * CHU-World v3 HiBUAA 同款可爱方正像素风学生角色（精确 1.68m 真实校园身高，脚底 z = 0，面朝 +Y）。
  * - 极简高性能：全校主角 + 50 名 NPC 共享模块级单位 BoxGeometry / PlaneGeometry，单人仅 ~10 个 Mesh
  * - 清晰像素五官：独立 +Y 正面 32×32 NearestFilter 贴图，眼睛永远清晰亮晶晶（昼夜均可见）
  * - 4 款立体像素发型（short / side / ponytail / bob）与 4 套长大主题穿搭（含毕业学士服）
@@ -625,7 +625,7 @@ export function createStylizedCharacter(initialConfig = {}) {
   };
 
   const root = new THREE.Group();
-  root.name = 'HiCHD 像素学生';
+  root.name = 'CHU-World 像素学生';
   const visual = new THREE.Group();
   root.add(visual);
 

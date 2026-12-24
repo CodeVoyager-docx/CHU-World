@@ -1,5 +1,5 @@
 /**
- * Hi-CHD v4 相机控制器：
+ * CHU-World v4 相机控制器：
  * - 垂直平滑滤波（彻底消除上下图书馆/室内楼梯的镜头抖动）
  * - 三段式抛物线高空传送运镜（startTeleportFlight / updateTeleportFlight）
  * - 碰撞微震反馈（addBump）

@@ -1,4 +1,4 @@
-/** Hi-CHD v2 极简 HUD：左上状态、右上 4 键、底部 34px PC 操作栏、右下紧凑胶囊、NPC 气泡。 */
+/** CHU-World v2 极简 HUD：左上状态、右上 4 键、底部 34px PC 操作栏、右下紧凑胶囊、NPC 气泡。 */
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
 }
