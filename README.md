@@ -1,5 +1,7 @@
 # CHU-World 1.0 · 长安大学渭水校区 3D 校园漫游
 
+[![开始漫游](https://img.shields.io/badge/%E2%96%B6-%E5%BC%80%E5%A7%8B%E6%BC%AB%E6%B8%B8-167347?style=for-the-badge)](https://yuqilou1.github.io/CHU-World/)
+
 > **说明**：本项目并非还原校园实景，仅为 3D 校园漫游游戏，且可能存在 bug。
 
 **CHU-World 1.0** 是一款基于 **Vite + Three.js + three-mesh-bvh** 构建的浏览器端 3D 校园自由漫游应用，打开网页即可在长安大学渭水校区自由走动、骑共享单车/电动单车、开车、搭乘校园通勤车「小白」、进入教学楼/图书馆/食堂/宿舍/商街，还可以开启自由飞行登上所有建筑房顶并解锁「蜘蛛侠飞丝」彩蛋！
