@@ -25,6 +25,16 @@ function distance2D(ax, ay, bx, by) {
   return Math.hypot(ax - bx, ay - by);
 }
 
+function polygonArea(poly) {
+  const ring = poly?.[0];
+  if (!Array.isArray(ring) || ring.length < 3) return Infinity;
+  let area = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    area += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+  }
+  return Math.abs(area) * 0.5;
+}
+
 function featurePolygon(feature) {
   if (!feature?.geometry) return null;
   if (feature.geometry.type === 'Polygon') return toPolygon(feature.geometry.coordinates);
@@ -164,7 +174,7 @@ export function buildCampusIndex(meta) {
       polygon: MAKER_CAFE_META.polygon,
       width: 14.0,
       depth: 6.1,
-      aliases: ['明远创客咖啡', '创客咖啡', '咖啡', '咖啡馆', '明远咖啡', 'maker coffee', 'cafe'],
+      aliases: ['明远创客咖啡', '创客咖啡', '咖啡', '咖啡馆', '明远咖啡', 'maker coffee', 'maker', 'cafe'],
     };
     sites.push(cafeSite);
   }
@@ -285,12 +295,19 @@ export function buildCampusIndex(meta) {
       searchText: norm(`${site.name} ${site.id} ${site.group ?? ''} ${site.note ?? ''} ${(site.aliases ?? []).join(' ')}`),
     });
   }
-  // 室内视点（食堂楼层、图书馆阅览层、生活荟等）同样可被目录搜索。
+  // 室内视点（食堂楼层、图书馆阅览层、生活荟等）同样可被目录搜索（P1-14：按所属建筑类型精确赋予别名）。
   for (const stop of stops) {
     if (!stop.inside || !stop.key || !Array.isArray(stop.eye) || !Array.isArray(stop.target)) continue;
     if (!indoorAccess.has(stop.key)) continue;
     const site = byId.get(stop.key);
     if (!site) continue;
+    const extraAliases = [];
+    if (site.category === 'dining' || /^FOOD/.test(site.id)) extraAliases.push('食堂', '餐厅');
+    if (site.id === 'LIB') extraAliases.push('图书馆', '阅览室');
+    if (site.group === '学生公寓' || site.category === 'dorm') extraAliases.push('宿舍', '公寓');
+    if (site.group === '教学楼' || site.category === 'teaching') extraAliases.push('教室', '教学楼');
+    if (site.category === 'commercial' || /1951|商业街|生活荟/.test(site.name)) extraAliases.push('商业街', '店铺');
+    const viewAliases = [...new Set([stop.name, site.name, stop.note, ...extraAliases].filter(Boolean))];
     searchItems.push({
       id: `view:${stop.key}:${stop.name}`,
       key: stop.name,
@@ -303,9 +320,9 @@ export function buildCampusIndex(meta) {
       y: stop.eye[1],
       site,
       stop,
-      aliases: [stop.name, site.name, stop.note, '食堂', '餐厅', '阅览室', '宿舍', '教室'],
+      aliases: viewAliases,
       indoor: true,
-      searchText: norm(`${stop.name} ${site.name} ${stop.group ?? ''} ${stop.note ?? ''} 食堂 餐厅 阅览室 宿舍 教室`),
+      searchText: norm(`${stop.name} ${site.name} ${stop.group ?? ''} ${stop.note ?? ''} ${extraAliases.join(' ')}`),
     });
   }
 
@@ -391,6 +408,7 @@ export function buildCampusIndex(meta) {
     byId,
     featureById,
     roomsBySite,
+    stopsBySite,
     stopsByBuilding,
     indoorAccess,
     searchItems,
@@ -432,12 +450,20 @@ export function buildCampusIndex(meta) {
     },
 
     hitTestSite(x, y) {
+      let bestPoly = null, bestArea = Infinity;
       let best = null, bestDist = Infinity;
       for (const site of sites) {
-        if (site.polygon && pointInPolygon(x, y, site.polygon)) return site;
+        if (site.polygon && pointInPolygon(x, y, site.polygon)) {
+          const area = polygonArea(site.polygon);
+          if (area < bestArea) {
+            bestArea = area;
+            bestPoly = site;
+          }
+        }
         const d = distance2D(x, y, site.x, site.y);
         if (d < bestDist) { bestDist = d; best = site; }
       }
+      if (bestPoly) return bestPoly;
       return bestDist <= 8 ? best : null;
     },
 

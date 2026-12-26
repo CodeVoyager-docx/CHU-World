@@ -88,11 +88,12 @@ describe('校园索引、搜索与室内视点', () => {
       expect(im2._isVerifiedDoor(md), `${tid} mainDoor verified`).toBe(true);
       expect(pointInPolygon(md.returnPos.x, md.returnPos.y, site.polygon), `${tid} returnPos outside`).toBe(false);
     }
-    // 1951 商业街 1 号楼 2F walkPolygon 须覆盖二层连桥（含 x=425, y=336）
+    // #9：1951 商业街 1 号楼 2F walkPolygon 严格收紧至二层玻璃大门内真实封闭室（排除二层露天连桥 x=425, y=336）
     const shop1 = im2.getBuildingFloors('B1202005649');
     const shop2f = shop1?.floors?.find(f => f.level === 2);
     expect(shop2f).toBeTruthy();
-    expect(pointInPolygon(425, 336, shop2f.walkPolygon)).toBe(true);
+    expect(pointInPolygon(shop2f.x, shop2f.y, shop2f.walkPolygon)).toBe(true);
+    expect(pointInPolygon(425, 336, shop2f.walkPolygon)).toBe(false);
     // v5 无缝进出：准确识别体育馆 / 修远一区 / 修远三区 / 修远四区真实楼内坐标与外部距离
     expect(im2.findEnterableSiteContaining(-1070, -142)?.id).toBe('GYM');
     for (const sid of ['WX1', 'WX3', 'WX4']) {

@@ -9,12 +9,21 @@
 export const PHYSICS = Object.freeze({
   WALK_SPEED: 5.8,
   RUN_SPEED: 11.2,
+  CROUCH_SPEED: 2.8,
+  PRONE_SPEED: 1.3,
+  STAND_HEIGHT: 1.68,
+  CROUCH_HEIGHT: 1.20,
+  PRONE_HEIGHT: 0.65,
+  STAND_EYE_HEIGHT: 1.56,
+  CROUCH_EYE_HEIGHT: 1.05,
+  PRONE_EYE_HEIGHT: 0.42,
   WALK_ACCEL: 38,
   RUN_ACCEL: 54,
   WALK_DECEL: 40,
   AIR_ACCEL: 9.5,
   JUMP_SPEED: 6.4,
   GRAVITY: -18.5,
+  AUTO_FLIGHT_AIR_TIME: 1.6,
   FLY_SPEED: 10.5,
   FLY_SPRINT_SPEED: 19.5,
   FLY_VERT_SPEED: 8.5,
@@ -41,9 +50,27 @@ export const PHYSICS = Object.freeze({
   CAR_ACCEL: 13.5,
   CAR_SPRINT_ACCEL: 20.5,
   CAR_BRAKE: 22.0,
-  CAR_RADIUS: 1.9,
-  PLAYER_RADIUS: 0.42,
+  CAR_RADIUS: 0.95,
+  PLAYER_RADIUS: 0.32,
 });
+
+// U-08：多圆近似 OBB 脚印（单车前后双圆 r=0.34m，汽车前后三圆 r=0.95m）
+export const BIKE_FOOTPRINTS = Object.freeze([
+  Object.freeze({ offset: 0.52, r: 0.34 }),
+  Object.freeze({ offset: -0.52, r: 0.34 }),
+]);
+
+export const CAR_FOOTPRINTS = Object.freeze([
+  Object.freeze({ offset: 1.35, r: 0.95 }),
+  Object.freeze({ offset: 0.0, r: 0.95 }),
+  Object.freeze({ offset: -1.35, r: 0.95 }),
+]);
+
+export const SHUTTLE_FOOTPRINTS = Object.freeze([
+  Object.freeze({ offset: 1.95, r: 1.04 }),
+  Object.freeze({ offset: 0.0, r: 1.06 }),
+  Object.freeze({ offset: -1.95, r: 1.04 }),
+]);
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -63,6 +90,24 @@ export function dampAngle(current, target, lambda, dt) {
   return current + delta * (1 - Math.exp(-lambda * dt));
 }
 
+export function getStanceHeight(stance) {
+  if (stance === 'prone') return PHYSICS.PRONE_HEIGHT;
+  if (stance === 'crouch') return PHYSICS.CROUCH_HEIGHT;
+  return PHYSICS.STAND_HEIGHT;
+}
+
+export function getStanceEyeHeight(stance) {
+  if (stance === 'prone') return PHYSICS.PRONE_EYE_HEIGHT;
+  if (stance === 'crouch') return PHYSICS.CROUCH_EYE_HEIGHT;
+  return PHYSICS.STAND_EYE_HEIGHT;
+}
+
+export function getStanceSpeed(stance) {
+  if (stance === 'prone') return PHYSICS.PRONE_SPEED;
+  if (stance === 'crouch') return PHYSICS.CROUCH_SPEED;
+  return PHYSICS.WALK_SPEED;
+}
+
 export function createPlayerState(x = 0, y = 0, z = 0, heading = 0) {
   return {
     x, y, z,
@@ -71,6 +116,9 @@ export function createPlayerState(x = 0, y = 0, z = 0, heading = 0) {
     onGround: true,
     jumpCount: 0,
     takeoffZ: z,
+    airborneTime: 0,
+    stance: 'stand', // 'stand' | 'crouch' | 'prone'
+    capsuleHeight: PHYSICS.STAND_HEIGHT,
     flying: false,
     flightEntered: false,
     flightExited: false,
@@ -159,7 +207,10 @@ function moveAgainstCollision(state, dx, dy, radius, collision, options = {}) {
     state.hitActors = res.hitActors ?? [];
     return { ...res, boundaryHit: false, waterHit: false };
   }
-  const result = collision.moveCircle(startX, startY, dx, dy, radius, ['building', 'water'], state.z ?? 0, options);
+  const blockTypes = options.allowWaterEntry ? ['building'] : ['building', 'water'];
+  const result = (options.footprints && typeof collision.moveMultiCircle === 'function')
+    ? collision.moveMultiCircle(startX, startY, dx, dy, state.heading ?? 0, options.footprints, blockTypes, state.z ?? 0, options)
+    : collision.moveCircle(startX, startY, dx, dy, radius, blockTypes, state.z ?? 0, options);
   state.x = result.x;
   state.y = result.y;
   state.collisionHit = result.hit;
@@ -198,6 +249,8 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
 
   // 飞行模式：Space 上升 / C 下降 / WASD(+Shift) 自由水平飞行 / 无按键悬停 / 落地自动退出
   if (state.flying) {
+    state.stance = 'stand';
+    state.capsuleHeight = PHYSICS.STAND_HEIGHT;
     const flyMax = running ? PHYSICS.FLY_SPRINT_SPEED : PHYSICS.FLY_SPEED;
     const flyVert = running ? PHYSICS.FLY_SPRINT_VERT_SPEED : PHYSICS.FLY_VERT_SPEED;
     const targetVx = dirX * flyMax;
@@ -212,6 +265,7 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
 
     const flyUp = Boolean(input.flyUp);
     const flyDown = Boolean(input.flyDown);
+    state.airborneTime = 0;
     state.vz = (flyUp ? flyVert : 0) - (flyDown ? flyVert : 0);
 
     const prevZ = state.z;
@@ -251,18 +305,37 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
       state.flying = false;
       state.flightExited = true;
       state.landed = true;
+      // P2-15：室外飞行落地若困入非开放封闭建筑空壳（z < 2.0），自动推出至最近安全地面
+      if (!options.indoorFloorSampler && state.z < 2.0 && collision && typeof collision.containsBuilding === 'function') {
+        const hitBld = collision.containsBuilding(state.x, state.y);
+        const isOpen = hitBld && options.enterableIds?.has?.(hitBld.id);
+        if (hitBld && !isOpen) {
+          const safe = collision.findNearestSafeGround(state.x, state.y, 0.85, { allowOutsideBoundary: true });
+          if (safe) {
+            state.x = safe.x;
+            state.y = safe.y;
+            const safeZ = elevation ? groundHeight(elevation, safe.x, safe.y, 0, 0) : 0;
+            state.z = Number.isFinite(safeZ) ? safeZ : 0;
+            state.takeoffZ = state.z;
+          }
+        }
+      }
     }
     state.actualSpeed = Math.hypot(state.vx, state.vy);
     state.run = running && moving;
     return state;
   }
 
-  const maxSpeed = running ? PHYSICS.RUN_SPEED : PHYSICS.WALK_SPEED;
+  const stance = state.stance === 'prone' ? 'prone' : (state.stance === 'crouch' ? 'crouch' : 'stand');
+  state.stance = stance;
+  state.capsuleHeight = getStanceHeight(stance);
+  const canRunNow = running && stance === 'stand';
+  const maxSpeed = canRunNow ? PHYSICS.RUN_SPEED : getStanceSpeed(stance);
   const targetVx = dirX * maxSpeed;
   const targetVy = dirY * maxSpeed;
 
   const accel = state.onGround
-    ? (moving ? (running ? PHYSICS.RUN_ACCEL : PHYSICS.WALK_ACCEL) : PHYSICS.WALK_DECEL)
+    ? (moving ? (canRunNow ? PHYSICS.RUN_ACCEL : PHYSICS.WALK_ACCEL) : PHYSICS.WALK_DECEL)
     : (moving ? PHYSICS.AIR_ACCEL : 2.8);
   const maxDelta = accel * dt;
   const dvx = targetVx - state.vx;
@@ -280,6 +353,8 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
 
   if (input.jumpPressed) {
     if (state.onGround) {
+      state.stance = 'stand';
+      state.capsuleHeight = PHYSICS.STAND_HEIGHT;
       state.takeoffZ = state.z;
       state.vz = PHYSICS.JUMP_SPEED;
       state.onGround = false;
@@ -297,7 +372,15 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
   const prevY = state.y;
   const prevZ = state.z;
   const isAirborne = !state.onGround || Boolean(input.jumpPressed);
-  const moveOpts = isAirborne ? { ...options, skipRailings: true } : options;
+  if (isAirborne) {
+    state.airborneTime = (Number.isFinite(state.airborneTime) ? state.airborneTime : 0) + dt;
+  } else {
+    state.airborneTime = 0;
+  }
+  // Round 9 Stage 2 (#4)：玩家步行跳过低矮装饰灌丛圆形空气墙（NPC 与停放车队仍严格避让灌丛），彻底消除 23 号公寓等门口草丛空气墙
+  const moveOpts = isAirborne
+    ? { ...options, excludeLayer: options.excludeLayer ?? 'bush', skipRailings: true, allowWaterEntry: Boolean(options.allowJumpIntoWater), takeoffZ: state.takeoffZ, height: state.capsuleHeight }
+    : { ...options, excludeLayer: options.excludeLayer ?? 'bush', height: state.capsuleHeight };
   const result = moveAgainstCollision(state, state.vx * dt, state.vy * dt, PHYSICS.PLAYER_RADIUS, collision, moveOpts);
   // 关键修复：仅剥离朝墙法向的速度分量，严禁使用 (newX - oldX) / dt 反算导致东门等处把人弹飞！
   if (result.hit) {
@@ -322,11 +405,16 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
     const sampled = options.indoorFloorSampler(state.x, state.y, state.z, prevZ);
     const prevSampled = options.indoorFloorSampler(prevX, prevY, prevZ, prevZ);
     floorBelowForFlight = Number.isFinite(sampled) ? sampled : null;
-    // 1) 若玩家站在高于当前楼层地面的栏杆/书车上且前方是本层安全地板，无条件允许走下来！
-    const steppingOffPropToFloor = Number.isFinite(sampled) && sampled >= curFloorZ - 0.45 && state.z > curFloorZ + 0.35;
-    // 2) 仅在「贴地行走未起跳」时保留防误坠保护；起跳/空中越过任何建筑或楼梯护栏绝不空气墙回拉，直接进入飞行模式！
+    // 1) 仅当站在本层低矮家具/书车上（z <= curFloorZ + 1.15）且前方是本层平地（|sampled - curFloorZ| <= 0.32）才允许直接走下，
+    //    严禁在宿舍/教学楼楼梯上行至半层以上时误触发，彻底封堵贴楼梯栏杆一侧直接踩空跌落（#10）！
+    const steppingOffPropToFloor = Number.isFinite(sampled)
+      && state.z > curFloorZ + 0.35
+      && state.z <= curFloorZ + 1.15
+      && Math.abs(sampled - curFloorZ) <= 0.32;
+    // 2) 仅在「贴地行走未起跳」时保留防误坠保护（单帧侧向跌落 > 0.68m 即拦截，正常下梯每步 <= 0.32m 丝滑通行）；
+    //    起跳/空中越过任何建筑或楼梯护栏绝不空气墙回拉，直接进入飞行模式！
     const missingHighFloor = !isAirborne && !steppingOffPropToFloor && state.z > 2.0 && Number.isFinite(prevSampled) && !Number.isFinite(sampled);
-    const stairSideDrop = !isAirborne && !steppingOffPropToFloor && state.onGround && state.z > 0.55 && Number.isFinite(prevSampled) && (!Number.isFinite(sampled) || sampled < state.z - 1.45);
+    const stairSideDrop = !isAirborne && !steppingOffPropToFloor && state.onGround && state.z > 0.55 && Number.isFinite(prevSampled) && (!Number.isFinite(sampled) || sampled < state.z - 0.68);
     if (missingHighFloor || stairSideDrop) {
       state.x = prevX;
       state.y = prevY;
@@ -334,10 +422,10 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
       state.vy = 0;
       groundZ = state.z;
     } else {
-      groundZ = Number.isFinite(sampled) ? sampled : curFloorZ;
+      groundZ = Number.isFinite(sampled) ? sampled : (isAirborne ? 0 : curFloorZ);
     }
-    // 空中主动起跳越过楼层/楼梯护栏进入悬空区域 -> 自动进入飞行模式（走下矮护栏/小推车仍自然落地）
-    if (isAirborne && !state.flying && !steppingOffPropToFloor && (state.jumpCount > 0 || state.vz < -2.5)) {
+    // 空中悬空超过 AUTO_FLIGHT_AIR_TIME 秒且越过楼层/楼梯护栏进入悬空区域 -> 自动进入飞行模式（U-14 禁飞室内禁用自动起飞）
+    if (!options.forbidAutoFlight && isAirborne && !state.flying && !steppingOffPropToFloor && state.airborneTime >= PHYSICS.AUTO_FLIGHT_AIR_TIME && (state.jumpCount > 0 || state.vz < -2.5)) {
       const takeoff = Number.isFinite(state.takeoffZ) ? state.takeoffZ : prevZ;
       const droppedIntoVoid = (!Number.isFinite(floorBelowForFlight) && state.z > 1.35)
         || (Number.isFinite(floorBelowForFlight) && takeoff - floorBelowForFlight > 1.25 && state.z > floorBelowForFlight + 1.0);
@@ -345,6 +433,7 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
         state.flying = true;
         state.flightEntered = true;
         state.onGround = false;
+        state.airborneTime = 0;
         state.vz = Math.max(0, state.vz * 0.25);
         state.actualSpeed = Math.hypot(state.vx, state.vy);
         state.run = running && moving;
@@ -356,19 +445,20 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
   } else {
     groundZ = groundHeight(elevation, state.x, state.y, state.z, prevZ);
     floorBelowForFlight = groundZ;
-    // 贴地行走遇高处悬崖防误滑落；主动起跳越过护栏/平台边缘 -> 零空气墙并自动进入飞行模式！
+    // 贴地行走遇高处悬崖防误滑落；空中连续悬空超过 AUTO_FLIGHT_AIR_TIME 秒且离地 >1m 才自动切入飞行，避免短跳/台阶误判
     if (state.onGround && !input.jumpPressed && state.z > 1.25 && groundZ < state.z - 0.95) {
       state.x = prevX;
       state.y = prevY;
       state.vx = 0;
       state.vy = 0;
       groundZ = state.z;
-    } else if (isAirborne && !state.flying) {
+    } else if (!options.forbidAutoFlight && isAirborne && !state.flying && state.airborneTime >= PHYSICS.AUTO_FLIGHT_AIR_TIME) {
       const takeoff = Number.isFinite(state.takeoffZ) ? state.takeoffZ : prevZ;
       if (takeoff - groundZ > 1.25 && state.z > groundZ + 1.0) {
         state.flying = true;
         state.flightEntered = true;
         state.onGround = false;
+        state.airborneTime = 0;
         state.vz = Math.max(0, state.vz * 0.25);
         state.actualSpeed = Math.hypot(state.vx, state.vy);
         state.run = running && moving;
@@ -387,6 +477,7 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
       state.takeoffZ = groundZ;
       state.vz = 0;
       state.jumpCount = 0;
+      state.airborneTime = 0;
     }
   }
   if (!state.onGround) {
@@ -397,12 +488,13 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
       state.vz = 0;
       state.onGround = true;
       state.jumpCount = 0;
+      state.airborneTime = 0;
       state.landed = true;
     }
   }
 
   state.actualSpeed = Math.hypot(state.vx, state.vy);
-  state.run = running && moving;
+  state.run = canRunNow && moving;
   return state;
 }
 
@@ -417,8 +509,9 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
   if (!dt) return state;
 
   const isEbike = Boolean(input.isEbike);
-  const cruiseSpeed = isEbike ? PHYSICS.EBIKE_CRUISE_SPEED : PHYSICS.BIKE_CRUISE_SPEED;
-  const sprintSpeed = isEbike ? PHYSICS.EBIKE_SPRINT_SPEED : PHYSICS.BIKE_SPRINT_SPEED;
+  const customMaxMs = Number.isFinite(input.maxSpeedKmh) ? (input.maxSpeedKmh / 3.6) : null;
+  const cruiseSpeed = isEbike ? (customMaxMs ? customMaxMs * 0.78 : PHYSICS.EBIKE_CRUISE_SPEED) : PHYSICS.BIKE_CRUISE_SPEED;
+  const sprintSpeed = isEbike ? (customMaxMs ?? PHYSICS.EBIKE_SPRINT_SPEED) : PHYSICS.BIKE_SPRINT_SPEED;
   const baseAccel = isEbike ? PHYSICS.EBIKE_ACCEL : PHYSICS.BIKE_ACCEL;
   const sprintAccel = isEbike ? PHYSICS.EBIKE_SPRINT_ACCEL : PHYSICS.BIKE_SPRINT_ACCEL;
 
@@ -475,7 +568,10 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
   const prevZ = state.z;
   const dirX = Math.sin(state.heading);
   const dirY = Math.cos(state.heading);
-  const result = moveAgainstCollision(state, dirX * state.speed * dt, dirY * state.speed * dt, PHYSICS.BIKE_RADIUS, collision, { height: 1.55 });
+  const result = moveAgainstCollision(state, dirX * state.speed * dt, dirY * state.speed * dt, 0.34, collision, {
+    height: 1.55,
+    footprints: BIKE_FOOTPRINTS,
+  });
   if (result.hit) {
     state.wallHit = true;
     const prevSpeed = Math.abs(state.speed);
@@ -484,11 +580,13 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
     if (nLen > 1e-4) {
       const ux = nx / nLen, uy = ny / nLen;
       const vn = (dirX * state.speed) * ux + (dirY * state.speed) * uy;
-      if (vn < -1.5) state.impactStrength = Math.min(1, -vn / 11);
-      // 保留切向滑动分量（刮墙顺滑减速不瞬停卡死）
-      const align = Math.abs(dirX * ux + dirY * uy);
-      if (align > 0.72) state.speed *= 0.2;
-      else state.speed *= Math.max(0.35, 1 - align * 0.65);
+      // P2-14：仅当速度朝障碍推进（vn < 0）时才削减速度，倒车/脱困（vn >= 0）绝不清零粘死！
+      if (vn < 0) {
+        if (vn < -1.5) state.impactStrength = Math.min(1, -vn / 11);
+        const align = Math.abs(dirX * ux + dirY * uy);
+        if (align > 0.72) state.speed *= 0.2;
+        else state.speed *= Math.max(0.35, 1 - align * 0.65);
+      }
     } else if (prevSpeed > 1.5) {
       state.speed *= 0.35;
     }
@@ -536,10 +634,16 @@ export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, ele
   state.steer += (steerInput - state.steer) * (1 - Math.exp(-9.5 * dt));
   if (Math.abs(state.steer) < 0.002) state.steer = 0;
 
-  const cap = wantsSprint ? PHYSICS.CAR_SPRINT_SPEED : PHYSICS.CAR_MAX_SPEED;
-  const accel = wantsSprint ? PHYSICS.CAR_SPRINT_ACCEL : PHYSICS.CAR_ACCEL;
+  const isShuttle = Boolean(input.isShuttle);
+  const customMaxMs = Number.isFinite(input.maxSpeedKmh) ? (input.maxSpeedKmh / 3.6) : null;
+  const baseMax = isShuttle ? 9.2 : (customMaxMs ? customMaxMs * 0.78 : PHYSICS.CAR_MAX_SPEED);
+  const sprintMax = isShuttle ? 13.2 : (customMaxMs ?? PHYSICS.CAR_SPRINT_SPEED);
+  const cap = wantsSprint ? sprintMax : baseMax;
+  const accel = isShuttle
+    ? (wantsSprint ? 9.5 : 6.8)
+    : (wantsSprint ? PHYSICS.CAR_SPRINT_ACCEL : PHYSICS.CAR_ACCEL);
   state.braking = forward < -0.05 && state.speed > 0.3;
-  state.boosting = wantsSprint && forward > 0.05 && state.speed > PHYSICS.CAR_MAX_SPEED * 0.72;
+  state.boosting = wantsSprint && forward > 0.05 && state.speed > baseMax * 0.72;
 
   if (forward > 0.05) {
     if (state.speed < 0) state.speed = Math.min(0, state.speed + PHYSICS.CAR_BRAKE * dt);
@@ -553,22 +657,53 @@ export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, ele
     else state.speed -= Math.sign(state.speed) * drag;
   }
 
-  if (!wantsSprint && state.speed > PHYSICS.CAR_MAX_SPEED) {
-    state.speed = Math.max(PHYSICS.CAR_MAX_SPEED, state.speed - 4.0 * dt);
+  if (!wantsSprint && state.speed > baseMax) {
+    state.speed = Math.max(baseMax, state.speed - 4.0 * dt);
   }
 
   const absSpeed = Math.abs(state.speed);
   if (absSpeed > 0.15 && Math.abs(state.steer) > 0.001) {
-    const turnScale = clamp(absSpeed / 3.2, 0.25, 1) * (1.42 - 0.36 * clamp(absSpeed / PHYSICS.CAR_SPRINT_SPEED, 0, 1));
+    const steerFactor = isShuttle ? 1.15 : 1.42;
+    const turnScale = clamp(absSpeed / 3.2, 0.25, 1) * (steerFactor - 0.34 * clamp(absSpeed / sprintMax, 0, 1));
     state.heading += state.steer * turnScale * dt * Math.sign(state.speed);
   }
 
   const prevZ = state.z;
   const dirX = Math.sin(state.heading);
   const dirY = Math.cos(state.heading);
-  const result = moveAgainstCollision(state, dirX * state.speed * dt, dirY * state.speed * dt, PHYSICS.CAR_RADIUS, collision, {
-    height: 1.6,
+  // Round 9 (#1 & #9)：小白通勤车默认开启无敌穿墙穿人模式；普通汽车按 X 自由开关，关闭后立刻恢复全量建筑+NPC 碰撞
+  const invincible = Boolean(isShuttle ? input.invincible !== false : input.invincible);
+  if (invincible) {
+    state.x += dirX * state.speed * dt;
+    state.y += dirY * state.speed * dt;
+    state.wallHit = false;
+    state.boundaryHit = false;
+    state.waterHit = false;
+    state.actorHit = false;
+    state.impactStrength = 0;
+    state.hitActors = [];
+    const inBuildingOrWater = Boolean(
+      collision?.containsBuilding?.(state.x, state.y)
+      || collision?.containsWater?.(state.x, state.y),
+    );
+    if (inBuildingOrWater) {
+      // 无敌穿墙严格贴地平稳过渡，严禁沿室内楼板/屋顶逐帧爬高（防取消无敌后卡在半空跳过地面碰撞）
+      const targetZ = 0.08;
+      state.z = prevZ + (targetZ - prevZ) * Math.min(1, dt * 10);
+    } else {
+      const groundBaseZ = Math.min(Number.isFinite(prevZ) ? prevZ : 0, 0.55);
+      state.z = groundHeight(elevation, state.x, state.y, groundBaseZ, groundBaseZ);
+    }
+    state.speedKmh = Math.abs(state.speed) * 3.6;
+    return state;
+  }
+
+  const result = moveAgainstCollision(state, dirX * state.speed * dt, dirY * state.speed * dt, isShuttle ? 1.06 : PHYSICS.CAR_RADIUS, collision, {
+    height: isShuttle ? 2.3 : 1.6,
     useBvh: true,
+    useFullBuildings: true,
+    solidActors: true,
+    footprints: isShuttle ? SHUTTLE_FOOTPRINTS : CAR_FOOTPRINTS,
   });
   if (result.hit) {
     state.wallHit = true;
@@ -577,10 +712,13 @@ export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, ele
     if (nLen > 1e-4) {
       const ux = nx / nLen, uy = ny / nLen;
       const vn = (dirX * state.speed) * ux + (dirY * state.speed) * uy;
-      if (vn < -1.8) state.impactStrength = Math.min(1, -vn / 14);
-      const align = Math.abs(dirX * ux + dirY * uy);
-      if (align > 0.72) state.speed = 0;
-      else state.speed *= Math.max(0.25, 1 - align * 0.75);
+      // P2-14：仅当速度指向障碍内部（vn < 0）时衰减车速，倒车脱困不受阻粘死
+      if (vn < 0) {
+        if (vn < -1.8) state.impactStrength = Math.min(1, -vn / 14);
+        const align = Math.abs(dirX * ux + dirY * uy);
+        if (align > 0.72) state.speed = 0;
+        else state.speed *= Math.max(0.25, 1 - align * 0.75);
+      }
     } else {
       state.speed *= 0.2;
     }
@@ -593,4 +731,85 @@ export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, ele
 
 export function getBikeSpeedKmh(state) {
   return Math.abs(state?.speed ?? 0) * 3.6;
+}
+
+/**
+ * Round 6 (U-21 / Bugfix)：全新游泳模式物理步进（常规 2.6 m/s，Shift 加速 4.2 m/s）。
+ * - 严格约束在天然湖泊/游泳馆水域内缩安全边界内，彻底禁止人物走出水域仍在游泳
+ * - 前进自由泳吃水抬高至水面层（-0.38m）完整展现手脚全身划水细节，静止平滑沉至踩水深度（-0.86m）
+ * - 游到水域边界并继续朝岸前进 >= 0.12s 时立即置 state.swimAutoExit = true 触发顺滑上岸
+ */
+export function stepSwim(state, input, dtRaw, pool, pointInPolyFn = null, closestPointFn = null) {
+  const dt = Math.min(Number(dtRaw) || 0, 0.05);
+  state.swimAutoExit = false;
+  if (!dt || !pool) return state;
+
+  let forward = clamp1(input?.forward ?? 0);
+  let strafe = clamp1(input?.strafe ?? 0);
+  const mag = Math.hypot(forward, strafe);
+  if (mag > 1) { forward /= mag; strafe /= mag; }
+  const sprint = Boolean(input?.run);
+  const yaw = Number.isFinite(input?.yaw) ? input.yaw : state.heading;
+  const sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const dirX = sy * forward + cy * strafe;
+  const dirY = cy * forward - sy * strafe;
+  const moving = Math.hypot(dirX, dirY) > 0.01;
+
+  const maxSpeed = sprint ? 4.2 : 2.6;
+  const targetVx = dirX * maxSpeed;
+  const targetVy = dirY * maxSpeed;
+  const accel = moving ? 8.5 : 6.0;
+  const maxD = accel * dt;
+  const dvx = targetVx - (state.vx ?? 0);
+  const dvy = targetVy - (state.vy ?? 0);
+  const dvLen = Math.hypot(dvx, dvy);
+  if (dvLen <= maxD || dvLen < 1e-9) {
+    state.vx = targetVx;
+    state.vy = targetVy;
+  } else {
+    state.vx = (state.vx ?? 0) + (dvx / dvLen) * maxD;
+    state.vy = (state.vy ?? 0) + (dvy / dvLen) * maxD;
+  }
+  if (moving) state.heading = dampAngle(state.heading, Math.atan2(dirX, dirY), 10, dt);
+
+  const edgeInset = 0.42;
+  const isStrictlyInWater = (x, y) => {
+    if (typeof pointInPolyFn === 'function' && !pointInPolyFn(x, y, pool.polygon)) return false;
+    if (typeof closestPointFn === 'function') {
+      const edge = closestPointFn(x, y, pool.polygon);
+      if (edge && edge.distance < edgeInset) return false;
+    }
+    return true;
+  };
+
+  const nx = state.x + state.vx * dt;
+  const ny = state.y + state.vy * dt;
+  if (isStrictlyInWater(nx, ny)) {
+    state.x = nx;
+    state.y = ny;
+    state.swimPushEdgeTime = 0;
+  } else {
+    // 贴近水域边缘：单轴微滑并计时；只要玩家继续朝岸边前进 >= 0.12s 即立刻顺滑上岸
+    const inX = isStrictlyInWater(nx, state.y);
+    const inY = isStrictlyInWater(state.x, ny);
+    if (inX) state.x = nx;
+    if (inY) state.y = ny;
+    if (moving) {
+      state.swimPushEdgeTime = (state.swimPushEdgeTime ?? 0) + dt;
+      if (state.swimPushEdgeTime >= 0.12) {
+        state.swimAutoExit = true;
+        state.swimPushEdgeTime = 0;
+      }
+    }
+  }
+
+  // 前进自由泳抬升身体齐水面（-0.38m），静止平滑过渡回踩水深度（-0.86m）
+  const targetDraft = moving ? 0.38 : 0.86;
+  const targetZ = (pool.waterZ ?? -0.18) - targetDraft;
+  state.z = Number.isFinite(state.z) ? state.z + (targetZ - state.z) * Math.min(1, dt * 8) : targetZ;
+  state.vz = 0;
+  state.onGround = false;
+  state.actualSpeed = Math.hypot(state.vx, state.vy);
+  state.run = sprint && moving;
+  return state;
 }

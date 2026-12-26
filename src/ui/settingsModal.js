@@ -1,7 +1,98 @@
-/** 设置面板：时段、天气、校园时钟（小白 08:00–21:30）、男女各 10 套穿搭、活动、画质、灵敏度与主题。 */
+/** 设置面板：时段、天气、校园时钟（小白 07:30–21:00）、男女各 10 套穿搭、活动、画质、灵敏度、主题、版本更新记录与 Contributor。 */
 import {
-  ACTIVITY_PRESETS, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, TIME_PRESETS, UI_THEMES, WEATHER_PRESETS,
+  ACTIVITY_PRESETS, APP_VERSION, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, TIME_PRESETS, UI_THEMES, WEATHER_PRESETS,
 } from '../world/constants.js';
+import { CHANGELOG_ENTRIES } from './changelogData.js';
+
+export function renderChangelogInto(container, entries = CHANGELOG_ENTRIES) {
+  if (!container || typeof document === 'undefined') return;
+  container.textContent = '';
+  for (const entry of entries) {
+    const details = document.createElement('details');
+    details.className = 'changelog-item';
+    if (entry.defaultOpen) details.open = true;
+
+    const summary = document.createElement('summary');
+    summary.className = 'changelog-summary';
+
+    const verEl = document.createElement('strong');
+    verEl.className = 'changelog-ver';
+    verEl.textContent = `v${entry.version}`;
+    summary.appendChild(verEl);
+
+    if (entry.tag) {
+      const tagEl = document.createElement('span');
+      tagEl.className = 'changelog-tag';
+      tagEl.textContent = entry.tag;
+      summary.appendChild(tagEl);
+    }
+
+    if (entry.date) {
+      const dateEl = document.createElement('span');
+      dateEl.className = 'changelog-date';
+      dateEl.textContent = entry.date;
+      summary.appendChild(dateEl);
+    }
+    details.appendChild(summary);
+
+    const body = document.createElement('div');
+    body.className = 'changelog-body';
+
+    if (entry.summary) {
+      const intro = document.createElement('p');
+      intro.className = 'changelog-intro';
+      intro.textContent = entry.summary;
+      body.appendChild(intro);
+    }
+
+    for (const grp of entry.groups ?? []) {
+      const grpWrap = document.createElement('div');
+      grpWrap.className = 'changelog-group';
+
+      const grpTitle = document.createElement('h4');
+      grpTitle.textContent = grp.title;
+      grpWrap.appendChild(grpTitle);
+
+      const ul = document.createElement('ul');
+      for (const line of grp.items ?? []) {
+        const li = document.createElement('li');
+        li.textContent = line;
+        ul.appendChild(li);
+      }
+      grpWrap.appendChild(ul);
+      body.appendChild(grpWrap);
+    }
+
+    details.appendChild(body);
+    container.appendChild(details);
+  }
+}
+
+async function copyTextSafely(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch { /* fallback below */ }
+  }
+  if (typeof document !== 'undefined') {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand?.('copy');
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 
 function formatMinutes(m) {
   const total = ((Math.floor(m) % 1440) + 1440) % 1440;
@@ -28,6 +119,9 @@ export class SettingsModal {
     this.sensitivityEl = document.getElementById('settings-sensitivity');
     this.sensitivityValue = document.getElementById('settings-sensitivity-value');
     this.guideBtn = document.getElementById('settings-open-guide');
+    this.versionBadge = document.getElementById('settings-version-badge');
+    this.changelogList = document.getElementById('settings-changelog-list');
+    this.copyQqBtn = document.getElementById('copy-qq-btn');
     this.isOpen = false;
     this.state = {
       time: 'day', weather: 'clear', clockMinutes: SHUTTLE_SCHEDULE.DEFAULT_MINUTES,
@@ -50,6 +144,8 @@ export class SettingsModal {
     this.activityEl.innerHTML = ACTIVITY_PRESETS.map(o => `<button type="button" data-activity="${o.id}" title="${o.description}">${o.name}</button>`).join('');
     this.qualityEl.innerHTML = QUALITY_PRESETS.map(o => `<button type="button" data-quality="${o.id}">${o.name}</button>`).join('');
     this.themeEl.innerHTML = UI_THEMES.map(o => `<button type="button" data-theme="${o.id}">${o.name}</button>`).join('');
+    if (this.versionBadge) this.versionBadge.textContent = `v${APP_VERSION}`;
+    if (this.changelogList) renderChangelogInto(this.changelogList, CHANGELOG_ENTRIES);
   }
 
   _renderOutfits() {
@@ -93,6 +189,11 @@ export class SettingsModal {
     this.guideBtn?.addEventListener('click', () => {
       this.close();
       this.callbacks.onOpenGuide?.();
+    });
+    this.copyQqBtn?.addEventListener('click', async () => {
+      const qq = this.copyQqBtn.dataset.copyQq || '1512496086';
+      const ok = await copyTextSafely(qq);
+      this.callbacks.onCopyNotice?.(ok ? `已复制 QQ：${qq}` : `请手动复制 QQ：${qq}`);
     });
     this.activityEl.addEventListener('click', e => {
       const b = e.target.closest('[data-activity]'); if (!b) return;

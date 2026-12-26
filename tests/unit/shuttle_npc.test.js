@@ -12,15 +12,23 @@ import * as THREE from 'three';
 const meta = JSON.parse(gunzipSync(readFileSync(new URL('../../public/assets/meta.json.gz', import.meta.url))).toString('utf8'));
 
 describe('小白运营时钟与 8 站真实路网环线', () => {
-  it('严格执行 08:00–21:30 运营时段', () => {
-    const clock = new CampusClock(7 * 60 + 59);
+  it('严格执行 07:30–21:00 发车时段（U-25 新规）', () => {
+    const clock = new CampusClock(7 * 60 + 29);
     expect(clock.isShuttleOperating()).toBe(false);
-    clock.setMinutes(8 * 60);
+    expect(clock.isAcceptingNewDispatch()).toBe(false);
+    clock.setMinutes(7 * 60 + 30);
     expect(clock.isShuttleOperating()).toBe(true);
-    clock.setMinutes(21 * 60 + 29);
+    expect(clock.isAcceptingNewDispatch()).toBe(true);
+    clock.setMinutes(20 * 60 + 59);
     expect(clock.isShuttleOperating()).toBe(true);
-    clock.setMinutes(21 * 60 + 30);
-    expect(clock.isShuttleOperating()).toBe(false);
+    clock.setMinutes(21 * 60);
+    expect(clock.isAcceptingNewDispatch()).toBe(true);
+    clock.setMinutes(21 * 60 + 1);
+    expect(clock.isAcceptingNewDispatch()).toBe(false);
+    // 末班在途跑完回库窗口内允许继续运行
+    expect(clock.isShuttleOperating(21 * 60 + 18)).toBe(true);
+    clock.setMinutes(22 * 60);
+    expect(clock.isShuttleOperating(21 * 60 + 18)).toBe(false);
   });
 
   it('Dijkstra 沿真实 OSM 路网连接 8 站形成闭合环线', () => {
@@ -44,8 +52,9 @@ describe('多元动态 NPC 生态与 300+ 对话库', () => {
       const elevation = createElevationField(meta.data);
       const mgr = new NpcManager(scene, meta.data, collision, elevation);
 
-      expect(mgr.npcs.length).toBeGreaterThanOrEqual(420);
-      expect(mgr.cyclists.length).toBe(72);
+      expect(mgr.npcs.length).toBeGreaterThanOrEqual(950);
+      expect(mgr.cyclists.length).toBeGreaterThanOrEqual(110);
+      expect(mgr.cyclists.length).toBeLessThanOrEqual(135);
 
       const roles = new Set(mgr.npcs.map(n => n.role));
       expect(roles.has('student')).toBe(true);

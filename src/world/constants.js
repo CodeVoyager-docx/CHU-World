@@ -1,5 +1,7 @@
 /** 全局常量：坐标单位均为米，+X 东、+Y 北、+Z 上。 */
 
+export const APP_VERSION = '2.0.0';
+
 export const SPAWN_POINT = Object.freeze({
   x: -0.6,
   y: 26.5,
@@ -29,30 +31,32 @@ export const BIKE_STATIONS = Object.freeze([
   { id: 'st14', name: '乾健体育馆广场', x: -1030.0, y: -88.0, bikes: 2, short: '体育馆' },
 ]);
 
-/** 小白校园通勤车固定 8 站（运营时间 08:00–21:30） */
+/** 小白校园通勤车固定 8 站（运营时间 07:30–21:00，21:00 末班发车跑完回库；严格对齐图16 官方逆时针外环蓝虚线） */
 export const SHUTTLE_STOPS = Object.freeze([
-  { id: 'sh-south', name: '南门站', short: '南门', x: 29.4, y: -230.8 },
-  { id: 'sh-lib', name: '逸夫图书馆站', short: '图书馆', x: -32.2, y: 38.1 },
-  { id: 'sh-mingyuan', name: '明远·修远站', short: '明远修远', x: -156.1, y: 4.9 },
-  { id: 'sh-zilan', name: '鸿翔园·滋兰苑站', short: '滋兰苑', x: -462.0, y: -4.4 },
-  { id: 'sh-caiqin', name: '采芹苑·21号楼站', short: '21号楼', x: -861.5, y: 49.5 },
-  { id: 'sh-north', name: '北门·1951商业街站', short: '北门1951', x: 417.5, y: 267.6 },
-  { id: 'sh-shuhui', name: '朝晖园·树蕙园站', short: '树蕙园', x: 450.7, y: 112.1 },
-  { id: 'sh-east', name: '东门站', short: '东门', x: 749.9, y: -57.8 },
+  { id: 'sh-south', name: '南门·明远南站', short: '南门', x: -15.9, y: -261.1 },
+  { id: 'sh-east-south', name: '北辰南·东南试验区站', short: '东南区', x: 613.7, y: -291.6 },
+  { id: 'sh-shuhui', name: '树蕙园·东门外站', short: '树蕙园', x: 613.7, y: 32.4 },
+  { id: 'sh-zhaohui', name: '朝晖园·东体育场站', short: '朝晖园', x: 608.7, y: 226.9 },
+  { id: 'sh-north', name: '1951商业街·天行健站', short: '1951', x: 455.0, y: 285.1 },
+  { id: 'sh-lib-north', name: '逸夫图书馆北·修远北站', short: '图书馆北', x: -115.2, y: 255.0 },
+  { id: 'sh-zilan', name: '鸿翔园·滋兰苑站', short: '滋兰苑', x: -558.5, y: 168.1 },
+  { id: 'sh-caiqin', name: '采芹苑·西体育馆站', short: '采芹苑', x: -862.0, y: -2.6 },
 ]);
 
 export const SHUTTLE_SCHEDULE = Object.freeze({
-  OPEN_MINUTES: 8 * 60,        // 08:00
-  CLOSE_MINUTES: 21 * 60 + 30, // 21:30
-  DEFAULT_MINUTES: 9 * 60,     // 09:00
+  FIRST_DEPART_MINUTES: 7 * 60 + 30, // 07:30 首班发车
+  LAST_DEPART_MINUTES: 21 * 60,      // 21:00 末班发车（跑完本圈回库）
+  OPEN_MINUTES: 7 * 60 + 30,         // 兼容别名：07:30
+  CLOSE_MINUTES: 21 * 60,            // 兼容别名：21:00
+  DEFAULT_MINUTES: 9 * 60,           // 09:00
   DWELL_SECONDS: 8,
   CRUISE_SPEED: 6.2,
-  BUS_COUNT: 4,
+  BUS_COUNT: 7,
 });
 
-/** 开放绝大多数校园建筑自由进入（60+ 栋：图书馆/四大食堂/12 教学楼/25 公寓含 21A&21B/体育馆/游泳馆/1951 商街/地标/创客咖啡） */
+/** 开放绝大多数校园建筑自由进入（65+ 栋：图书馆/四大食堂/12 教学楼/公路学院/25 公寓含 21A&21B/体育馆/游泳馆/1951 商街/生活配套/创客咖啡） */
 export const ENTERABLE_IDS = Object.freeze([
-  'LIB', 'LIB-W', 'BC', 'BCC', 'SVC', 'ART',
+  'LIB', 'LIB-W', 'BC', 'BCC', 'SVC', 'ART', 'ROAD',
   'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4',
   'WMA', 'WMB', 'WMC', 'WMD', 'WME',
   'WX1', 'WX2', 'WX3', 'WX4',
@@ -62,9 +66,36 @@ export const ENTERABLE_IDS = Object.freeze([
   'D21A', 'D21B', 'D22', 'D23A', 'D23B',
   'GYM', 'SWIM',
   'B1202005649', 'HS2', 'B1202005653', 'B1202005650', 'B1202005652',
+  'B255892580', 'B393548955', 'B1202005693', 'B1547090977',
   'MAKER_CAFE',
 ]);
 export const ENTERABLE_ID_SET = new Set(ENTERABLE_IDS);
+
+/**
+ * Round 6 (U-14)：室内禁飞区精确集合（39 栋：全部 25 栋宿舍楼 + 4 大食堂 + 乾健体育馆/游泳馆 + 1951 商业街 5 栋 + 创客咖啡 + 东西区生活配套商铺）。
+ * 教学楼（WMA–WME / WX1–WX4 / WH1–WH2 / WT）、图书馆、北辰楼及室外露天区域均保持允许飞行。
+ */
+export const FLIGHT_BANNED_INDOOR_IDS = Object.freeze([
+  'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4',
+  'D01', 'D02', 'D03', 'D04', 'D05', 'D06', 'D07', 'D08', 'D09', 'D10',
+  'D11', 'D12', 'D13', 'D14', 'D15', 'D16', 'D17', 'D18', 'D19', 'D20',
+  'D21A', 'D21B', 'D22', 'D23A', 'D23B',
+  'GYM', 'SWIM',
+  'B1202005649', 'HS2', 'B1202005653', 'B1202005650', 'B1202005652',
+  'B255892580', 'B393548955',
+  'MAKER_CAFE',
+]);
+export const FLIGHT_BANNED_INDOOR_SET = new Set(FLIGHT_BANNED_INDOOR_IDS);
+
+export function isFlightBannedSite(site) {
+  if (!site) return false;
+  const id = typeof site === 'string' ? site : site.id;
+  if (id && FLIGHT_BANNED_INDOOR_SET.has(id)) return true;
+  if (typeof site === 'object') {
+    if (site.group === '学生公寓' || site.group === '商业街') return true;
+  }
+  return false;
+}
 
 export const OUTFIT_PRESETS = Object.freeze([
   // 男生穿搭（10 套）

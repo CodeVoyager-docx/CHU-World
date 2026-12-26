@@ -3,6 +3,8 @@
  * 逸夫图书馆平滑斜坡大台阶（彻底消除逐级跳高抖动）/ 明远湖折廊东西花岗岩台阶与廊面 (0.96m)。
  */
 
+import { getCorridorElevation } from './mingyuanCorridorCurve.js';
+
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
@@ -84,8 +86,13 @@ export class ElevationField {
     const v = s * lx + c * ly;
     const zRef = Number.isFinite(currentZ) ? currentZ : 0;
 
-    // 1. 三跑主阶梯（西向下行 m.datum -> m.lower）
-    if (Math.abs(v - m.centre) < m.half + 0.15 && u >= m.bottom - 1.85 && u <= m.top + 1.85) {
+    // 1. 三跑主阶梯（西向下行 m.datum -> m.lower）与东侧入口地坪平缓衔接（U-23 修复图14鸿渐园入口陷地）
+    if (Math.abs(v - m.centre) < m.half + 0.35 && u >= m.bottom - 1.85 && u <= m.top + 3.2) {
+      if (u > m.top + 0.65) {
+        // 入口上沿过渡带：平滑从外侧地坪 0.0 过渡到平台 m.datum (0.272m)，消除脚没入地砖断层
+        const blend = clamp((m.top + 3.2 - u) / 2.55, 0, 1);
+        return m.datum * blend;
+      }
       let t = m.top - u;
       let n = 0;
       for (const steps of m.flights) {
@@ -96,7 +103,7 @@ export class ElevationField {
       return m.datum + ((m.lower - m.datum) * n) / m.steps;
     }
 
-    // 2. 商铺门槛微台阶（仅当角色已在下沉层时生效）
+    // 2. 商铺门槛微台阶与地下商业街室内走廊（U-23 修复图13跨入商业街门槛后跌回 -5.188m 陷地）
     if (zRef <= -1.2) {
       if (u > m.front - 2.11 && u < m.front + 1.21 && v > -0.81 && v < 6.024) {
         return m.lower + (m.indoor - m.lower) * clamp((u - m.front + 0.566) / 0.614, 0, 1);
@@ -107,14 +114,25 @@ export class ElevationField {
       if (u > -36.411 && u < m.top && v > 15.12 && v < 18.22) {
         return m.lower + (m.indoor - m.lower) * clamp((v - 15.738) / 0.487, 0, 1);
       }
+      // 跨过东侧商业街大门进入室内长廊（v∈[-0.81, 6.024]）保持 m.indoor (-4.906m)，不再跌回露天广场 m.lower (-5.188m)
+      if (u >= m.front + 0.05 && u <= -10.0 && v >= -0.81 && v <= 6.024) {
+        return m.indoor;
+      }
+      // 南侧（咖啡/简餐/小炒）与北侧室内商铺保持 m.indoor
+      if (u >= -44.0 && u <= m.front + 0.2 && v <= -9.4 && v >= -24.0) {
+        return m.indoor;
+      }
+      if (u >= -36.5 && u <= m.top + 2.0 && v >= 16.3 && v <= 22.0) {
+        return m.indoor;
+      }
     }
 
     // 3. 西侧折返坡道（衔接 m.lower <-> m.rampBase <-> m.datum）
-    // 关键修复（图四）：严格增加 zRef 高度门控，站在底层广场 -5.188m 靠近花池往前走时绝不被吸上二层坡道！
+    // P2-16：允许在坡道上起跳/二段跳（zRef <= rampZ + 3.6）稳落回坡道，同时底层广场 zRef < rampZ - 0.95 绝不被误吸上坡！
     const rampBase = m.rampBase;
     if (u > -38.936 && u < -36.279 && v > 7.86 && v < 13.83) {
       const rampZ = m.lower + (rampBase - m.lower) * clamp((v - 9.556) / 0.646, 0, 1);
-      if (zRef >= rampZ - 0.9 && zRef <= rampZ + 0.85) {
+      if (zRef >= rampZ - 0.9 && zRef <= rampZ + 3.6) {
         return rampZ;
       }
     }
@@ -124,7 +142,7 @@ export class ElevationField {
       const rampZ = v <= 0.019
         ? mid
         : (u < -40.98 ? mid + (m.datum - mid) * t : (v > 10.119 ? rampBase : mid + (rampBase - mid) * t));
-      if (zRef >= rampZ - 0.95 && zRef <= rampZ + 0.85) {
+      if (zRef >= rampZ - 0.95 && zRef <= rampZ + 3.6) {
         return rampZ;
       }
     }
@@ -134,10 +152,8 @@ export class ElevationField {
       return m.lower;
     }
 
-    // 5. 关键修复（图四/图七/图八 21A/21B 露天天井无顶棚区）：
-    //    在主下沉庭院露天天井（u∈[-42.5, -30.5], v∈[-9.2, 15.8]）及阶梯南缘天井（u∈[-31.5, -16.2], v∈[7.8, 15.2]）内，
-    //    无论当前 zRef 为多少，无条件返回 m.lower (-5.188m)！跳出任意段栏杆均按真实重力落入负一层，彻底告别悬空！
-    const inMainOpenPit = u >= -42.5 && u <= -30.5 && v >= -9.2 && v <= 15.8;
+    // 5. P2-16：将主露天天井西边界收紧至 u >= -38.94，彻底避免西侧折返坡道（u∈[-43.25,-38.94]）跳跃穿板摔落 -5.188m
+    const inMainOpenPit = u >= -38.94 && u <= -30.5 && v >= -9.2 && v <= 15.8;
     const inStairSouthPit = u >= -31.5 && u <= -16.2 && v >= 7.8 && v <= 15.2;
     const inStairWell = u >= m.bottom - 0.8 && u <= m.top + 0.2 && Math.abs(v - m.centre) < m.half + 0.15;
     if (inMainOpenPit || inStairSouthPit || inStairWell) {
@@ -173,28 +189,11 @@ export class ElevationField {
   }
 
   /**
-   * 明远湖折廊东西新台阶与水上折廊甲板（经 3D 顶点毫米级实测校准）：
-   * - 西侧台阶：x ∈ [-137.75, -135.25], y ∈ [-79.55, -76.25], z: 0 → 0.96m
-   * - 东侧台阶：x ∈ [-131.65, -129.15], y ∈ [-79.55, -76.25], z: 0.96 → 0
-   * - 折廊南北段：x ∈ [-135.45, -131.45], y ∈ [-114.2, -64.8], z: 0.96m
-   * - 折廊东西段与八角亭：x ∈ [-179.5, -135.0], y ∈ [-120.8, -114.2], z: 0.96m
+   * Round 7 (U-07 / U-28)：明远湖折廊东西花岗岩台阶与 C1 连续圆弧/直段甲板（z = 0.96m），
+   * 与 mingyuanCorridorCurve.js 单一中心线模型完全同源，彻底消除旧直角锯齿高程框。
    */
   mingyuanCorridorElevation(x, y) {
-    if (y >= -79.55 && y <= -76.25) {
-      if (x >= -137.75 && x <= -135.25) {
-        return 0.96 * clamp((x - (-137.75)) / 2.5, 0, 1);
-      }
-      if (x >= -131.65 && x <= -129.15) {
-        return 0.96 * clamp(((-129.15) - x) / 2.5, 0, 1);
-      }
-    }
-    if (x >= -135.45 && x <= -131.45 && y >= -114.2 && y <= -64.8) {
-      return 0.96;
-    }
-    if (x >= -179.5 && x <= -135.0 && y >= -120.8 && y <= -114.2) {
-      return 0.96;
-    }
-    return null;
+    return getCorridorElevation(x, y);
   }
 
   /**

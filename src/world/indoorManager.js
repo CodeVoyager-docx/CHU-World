@@ -7,6 +7,69 @@
 import { ENTERABLE_ID_SET } from '../world/constants.js';
 import { closestPointOnPolygon, pointInPolygon, polygonBounds, toPolygon } from '../physics/collision.js';
 
+// Round 7/8 Bugfix (#9)：1951 商业街 1/2 号楼 2F 真实封闭室内轮廓（局部基准 (444.1, 279.92), rot=0.44，精确对齐玻璃大门门槛线，彻底排除门外 15–19m 露天 2F 露台）
+const _1951_COS = Math.cos(0.44);
+const _1951_SIN = Math.sin(0.44);
+function local1951ToWorldRing(uvPts) {
+  return uvPts.map(([u, v]) => [
+    444.1 + u * _1951_COS - v * _1951_SIN,
+    279.92 + u * _1951_SIN + v * _1951_COS,
+  ]);
+}
+export const FLOOR_2F_POLYGONS = Object.freeze({
+  // 1 号楼 2F（临窗简餐）：北侧玻璃双开门门槛精确位于 v = 31.82，东门 u = -8.65
+  B1202005649: toPolygon(local1951ToWorldRing([
+    [-38.0, 12.30],
+    [-8.65, 11.75],
+    [-8.65, 20.25],
+    [-11.35, 20.25],
+    [-11.35, 31.82],
+    [-18.65, 31.82],
+    [-25.00, 25.35],
+    [-33.50, 18.30],
+    [-38.00, 12.80],
+  ])),
+  // 2 号楼 2F（L 形非凸封闭室）：南门 v = 54.06、东翼玻璃门 u = -9.72、中厅临露台双开门 v = 63.92
+  HS2: toPolygon(local1951ToWorldRing([
+    [-14.20, 54.06],
+    [-9.72, 54.06],
+    [-9.72, 63.92],
+    [-2.84, 63.92],
+    [-2.84, 74.92],
+    [-4.81, 74.92],
+    [-4.81, 82.04],
+    [-10.75, 82.04],
+    [-10.75, 74.65],
+    [-12.90, 74.65],
+    [-14.20, 63.92],
+  ])),
+});
+
+// Round 9 Stage 2 (#4)：北门 23 号公寓 1F 统一纳入双座共享门厅 [209]（x∈[579.85, 591.85], y∈[335.365, 366.625]），
+// 踏入东侧玻璃大门（x=591.85, y≈350.90）即无缝切换第一人称，跨出大门即切回第三人称！
+export const FLOOR_1F_POLYGONS = Object.freeze({
+  D23A: toPolygon([
+    [533.865, 317.035],
+    [602.415, 317.035],
+    [602.415, 335.365],
+    [591.85, 335.365],
+    [591.85, 366.625],
+    [579.85, 366.625],
+    [579.85, 335.365],
+    [533.865, 335.365],
+  ]),
+  D23B: toPolygon([
+    [533.865, 366.625],
+    [579.85, 366.625],
+    [579.85, 335.365],
+    [591.85, 335.365],
+    [591.85, 366.625],
+    [602.415, 366.625],
+    [602.415, 384.955],
+    [533.865, 384.955],
+  ]),
+});
+
 // 实测自 geo*.bin.gz 12 栋教学楼首层真实玻璃大门 / 门厅入口坐标（替代原包围盒南边中点误投窗户）
 const VERIFIED_TEACHING_MAIN_DOORS = {
   WMA: { x: -200.5, y: -68.0, label: '南正门' },
@@ -70,9 +133,11 @@ export class IndoorManager {
       const returnX = extra.returnX ?? (outX - inDx * 2.2);
       const returnY = extra.returnY ?? (outY - inDy * 2.2);
 
-      const safeRet = this.collision?.isSafe?.(returnX, returnY, 0.55)
+      const safeRet = outZ >= 2.8
         ? { x: returnX, y: returnY }
-        : (this.collision?.findNearestSafeGround?.(returnX, returnY, 0.55) ?? { x: outX, y: outY });
+        : (this.collision?.isSafe?.(returnX, returnY, 0.55)
+          ? { x: returnX, y: returnY }
+          : (this.collision?.findNearestSafeGround?.(returnX, returnY, 0.55) ?? { x: outX, y: outY }));
 
       const lineX = extra.lineX ?? ((outX + inX) * 0.5);
       const lineY = extra.lineY ?? ((outY + inY) * 0.5);
@@ -121,8 +186,8 @@ export class IndoorManager {
     };
 
     if (site.id === 'LIB') {
-      // 逸夫图书馆：完整覆盖二层正门左右两扇敞开的玻璃门（x∈[-10.6, 4.6], 门面 y=85.50）
-      addDoor('main', '二层正门', true, -3.0, 84.8, 4.36, 0, 7.6, {
+      // 逸夫图书馆：U-04/P1-03 收窄至中心真实敞开玻璃双开门洞（x∈[-5.65, -0.35], halfW=2.65），杜绝两侧玻璃幕墙提前吸人
+      addDoor('main', '二层正门', true, -3.0, 84.8, 4.36, 0, 2.65, {
         inX: -3.0, inY: 86.2, inZ: 4.36,
         lineX: -3.0, lineY: 85.5,
         spawnX: -3.0, spawnY: 91.0,
@@ -185,6 +250,49 @@ export class IndoorManager {
         halfD: 2.2, exitHalfD: 2.1,
         entryLevel: 1,
       });
+    } else if (site.id === 'D23A' || site.id === 'D23B') {
+      // Round 9 Stage 2 (#4)：北门 23 号公寓双座共享门厅 [209] 东侧真实敞开玻璃双开门（x=591.85, y∈[349.80, 352.00]）
+      addDoor('main', '23号公寓共享门厅正门', true, 593.0, 350.9, 0.31, -Math.PI / 2, 1.45, {
+        inX: 590.5, inY: 350.9, inZ: 0.31,
+        lineX: 591.85, lineY: 350.9,
+        enterHalfW: 1.55,
+        outsideTol: 0.25, insideTol: 1.15,
+        spawnX: 589.2, spawnY: site.id === 'D23A' ? 348.5 : 353.3,
+        returnX: 594.6, returnY: 350.9,
+        halfD: 1.6, exitHalfD: 1.6,
+        entryLevel: 1,
+      });
+    } else if (site.id === 'HS2') {
+      // 1951 商业街 · 2 号楼（泡芙盒子 / 一只酸奶牛 / 轻食窗口 / 悸动烧仙草）：
+      // 彻底移除误建在波纹金属侧墙上的宽幅假门，严格按 [481] 实测敞开玻璃大门洞（门宽 1.66m，半宽 0.78m，门外容差 0.06m）设定，
+      // 确保撞两侧实体墙或固定玻璃绝不触发进入，仅在真实踏入大门边界时平稳进店！
+      const inYawEast = Math.atan2(-Math.cos(0.44), -Math.sin(0.44)); // -2.011 rad（垂直门面朝室内 -u）
+      const addShopDoor = (suffix, label, isMain, lx, ly, yaw) => {
+        const dx = Math.sin(yaw);
+        const dy = Math.cos(yaw);
+        addDoor(suffix, label, isMain, lx - dx * 0.7, ly - dy * 0.7, 0.31, yaw, 0.82, {
+          inX: lx + dx * 0.9,
+          inY: ly + dy * 0.9,
+          inZ: 0.31,
+          lineX: lx,
+          lineY: ly,
+          enterHalfW: 0.78,
+          outsideTol: 0.06,
+          insideTol: 0.85,
+          spawnX: lx + dx * 1.15,
+          spawnY: ly + dy * 1.15,
+          returnX: lx - dx * 1.55,
+          returnY: ly - dy * 1.55,
+          halfD: 1.0,
+          exitHalfD: 1.1,
+          entryLevel: 1,
+        });
+      };
+      addShopDoor('puff-box', '泡芙盒子正门', true, 413.17, 338.94, inYawEast);
+      addShopDoor('yogurt-cow', '一只酸奶牛正门', false, 410.88, 343.95, inYawEast);
+      addShopDoor('light-food', '轻食窗口正门', false, 414.76, 330.01, inYawEast);
+      addShopDoor('grass-jelly', '悸动烧仙草正门', false, 406.24, 349.15, inYawEast);
+      addShopDoor('south-door', '2号楼南门', false, 409.52, 321.05, -0.44);
     } else {
       const isDining = /^FOOD/.test(site.id);
       const mainHalfW = isDining ? 6.0 : 4.2;
@@ -292,6 +400,30 @@ export class IndoorManager {
           inX: -481.7, inY: 64.2, spawnX: -481.7, spawnY: 67.2, returnX: -481.7, returnY: 60.4,
         });
       }
+      // Round 7/8 Bugfix (#11.2)：树蕙园（FOOD1）撤销原 x=508 假门，改为西南侧真实外部楼梯 2F & 3F 敞开大门入口
+      if (site.id === 'FOOD1') {
+        addDoor('2f-sw', '2F 西南外部楼梯入口', false, 477.6, 50.1, 4.63, 0, 2.1, {
+          inX: 477.6, inY: 51.8, inZ: 4.63,
+          lineX: 477.6, lineY: 50.85,
+          enterHalfW: 2.0,
+          outsideTol: 0.45, insideTol: 1.15,
+          spawnX: 477.6, spawnY: 53.8,
+          returnX: 477.6, returnY: 49.6,
+          halfD: 1.4, exitHalfD: 1.6,
+          entryLevel: 2,
+        });
+        addDoor('3f-sw', '3F 西南外部楼梯入口', false, 474.25, 50.1, 8.95, 0, 1.8, {
+          inX: 474.25, inY: 51.8, inZ: 8.95,
+          lineX: 474.25, lineY: 50.85,
+          enterHalfW: 1.75,
+          outsideTol: 0.45, insideTol: 1.15,
+          spawnX: 474.25, spawnY: 53.8,
+          returnX: 474.25, returnY: 49.6,
+          halfD: 1.4, exitHalfD: 1.6,
+          entryLevel: 3,
+        });
+      }
+      // Round 7/8 Bugfix (#11.1)：天行健（FOOD4）彻底删除全部外部 2F 楼梯与外门，仅从 1F 大门入内走室内西侧 U 型楼梯上 2F
 
       if (!doors.length) {
         const fallback = this.collision?.findSafeEntranceForSite?.(site, 1.2);
@@ -320,8 +452,12 @@ export class IndoorManager {
   /** 判断某个门洞是否经过真实 3D 坐标核实（仅核实过的门允许 BVH 豁免盒与显式触发，杜绝假侧门贴墙瞬间穿进宿舍/教学楼！）。 */
   _isVerifiedDoor(d) {
     if (!d) return false;
-    if (['LIB', 'MAKER_CAFE', 'D21A', 'D21B', 'WH1', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'GYM', 'SWIM'].includes(d.siteId)) {
-      return true;
+    if ([
+      'LIB', 'MAKER_CAFE', 'D21A', 'D21B', 'D23A', 'D23B', 'WH1', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'GYM', 'SWIM',
+      'ROAD', 'HS2',
+      'B255892580', 'B393548955', 'B1202005693', 'B1547090977', 'BC', 'BCC', 'SVC', 'ART', 'LIB-W',
+    ].includes(d.siteId)) {
+      return d.isMain || ['LIB', 'WH1', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'GYM', 'SWIM', 'HS2'].includes(d.siteId);
     }
     // 放行全部 12 栋教学楼经实测校准的真实正门（绝不放行宿舍 14/15 或教学楼推断假侧门）
     return Boolean(d.isMain && VERIFIED_TEACHING_MAIN_DOORS[d.siteId]);
@@ -348,15 +484,30 @@ export class IndoorManager {
     }
   }
 
+  /** 按高度 z 返回该建筑在该层的精确室内轮廓（1951 1/2 号楼 2F 收紧至玻璃门内；23 号公寓 1F 纳入双座共享门厅 [209]）。 */
+  getSitePolygonAtZ(site, z = 0) {
+    const pz = Number.isFinite(z) ? z : 0;
+    if (pz >= 3.6 && site?.id && FLOOR_2F_POLYGONS[site.id]) {
+      return FLOOR_2F_POLYGONS[site.id];
+    }
+    if (pz < 3.4 && site?.id && FLOOR_1F_POLYGONS[site.id]) {
+      return FLOOR_1F_POLYGONS[site.id];
+    }
+    return toPolygon(site?.polygon ?? site?.poly);
+  }
+
   /** 查询 (x, y, z) 是否位于某栋开放建筑轮廓内（地下负一层 z < -1.5 或站在屋顶上方时绝不误判进入室内！）。 */
   findEnterableSiteContaining(x, y, z = 0) {
     const pz = z ?? 0;
     if (pz < -1.5) return null;
     for (let i = 0; i < this._enterableMeta.length; i++) {
       const m = this._enterableMeta[i];
-      const b = m.bounds;
+      const activePoly = (pz >= 3.6 && FLOOR_2F_POLYGONS[m.site.id])
+        ? FLOOR_2F_POLYGONS[m.site.id]
+        : ((pz < 3.4 && FLOOR_1F_POLYGONS[m.site.id]) ? FLOOR_1F_POLYGONS[m.site.id] : m.poly);
+      const b = activePoly === m.poly ? m.bounds : polygonBounds(activePoly);
       if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
-      if (!pointInPolygon(x, y, m.poly)) continue;
+      if (!pointInPolygon(x, y, activePoly)) continue;
       const floors = this.getBuildingFloors(m.site.id)?.floors;
       if (floors?.length) {
         let maxFloorZ = -Infinity;
@@ -370,12 +521,27 @@ export class IndoorManager {
     return null;
   }
 
-  /** 返回点在建筑轮廓外的距离；位于轮廓内部则返回 0。 */
-  distanceOutsideSite(x, y, site) {
-    const poly = toPolygon(site?.polygon ?? site?.poly);
+  /** 返回点在建筑该层室内轮廓外的距离；位于轮廓内部则返回 0。 */
+  distanceOutsideSite(x, y, site, z = 0) {
+    const poly = this.getSitePolygonAtZ(site, z);
     if (!poly) return Infinity;
     if (pointInPolygon(x, y, poly)) return 0;
     return closestPointOnPolygon(x, y, poly).distance;
+  }
+
+  /**
+   * U-06 & Round 7/8 Bugfix (#9)：严格门线/外沿退出检测：
+   * - 1951 1/2 号楼二层以精确玻璃大门门槛为界，滞回 0.18m，跨出大门一步到 2F 露台即瞬切第三人称；
+   * - 修远一/二开放走廊滞回 0.30m，其余建筑 0.36m。
+   */
+  checkAutoExit(player, site) {
+    if (!player || !site) return false;
+    const pz = player.z ?? 0;
+    const distOut = this.distanceOutsideSite(player.x, player.y, site, pz);
+    if (distOut <= 0) return false;
+    const is1951Upper = pz >= 3.6 && Boolean(FLOOR_2F_POLYGONS[site.id]);
+    const threshold = is1951Upper ? 0.18 : ((site.id === 'WX1' || site.id === 'WX2') ? 0.30 : 0.36);
+    return distOut > threshold;
   }
 
   getDoorsForSite(siteId) {
@@ -456,7 +622,8 @@ export class IndoorManager {
       const isDorm21 = siteId === 'D21A' || siteId === 'D21B';
 
       const is1951Shop = /^B12020056(49|50|52|53)$|^HS2$/.test(siteId);
-      const shop2fPoly = [[[384, 273], [452, 273], [452, 382], [384, 382]]];
+      const shop2fPoly = FLOOR_2F_POLYGONS[siteId] ?? [[[384, 273], [452, 273], [452, 382], [384, 382]]];
+      const d23LobbyPoly = FLOOR_1F_POLYGONS[siteId] ?? null;
       for (const lvl of access.levels) {
         const view = this.index.getIndoorView(siteId, { level: lvl, room: 1 });
         const floorZ = view ? Math.max(-4.5, (view.eye?.[2] ?? 1.8) - 1.52) : 0;
@@ -470,7 +637,7 @@ export class IndoorManager {
           y: eyeY,
           z: floorZ,
           yaw: view ? Math.atan2(view.target[0] - eyeX, view.target[1] - eyeY) : 0,
-          walkPolygon: (is1951Shop && lvl >= 2) ? shop2fPoly : (site.polygon ?? (view?.roomPolygon ?? makeCenterBoxPoly(eyeX, eyeY, 2.8, 3.8))),
+          walkPolygon: (is1951Shop && lvl >= 2) ? shop2fPoly : ((lvl === 1 && d23LobbyPoly) ? d23LobbyPoly : (site.polygon ?? (view?.roomPolygon ?? makeCenterBoxPoly(eyeX, eyeY, 2.8, 3.8)))),
           walkInset: 0.38,
           isHall: false,
         });
@@ -509,7 +676,7 @@ export class IndoorManager {
           y: s.eye[1],
           z: lvl === 1 && isGroundHall ? Math.min(floorZ, 0.45) : floorZ,
           yaw: Math.atan2(s.target[0] - s.eye[0], s.target[1] - s.eye[1]),
-          walkPolygon: site.polygon ?? makeCenterBoxPoly(s.eye[0], s.eye[1], 4.5, 4.5),
+          walkPolygon: (lvl === 1 && d23LobbyPoly) ? d23LobbyPoly : (site.polygon ?? makeCenterBoxPoly(s.eye[0], s.eye[1], 4.5, 4.5)),
           walkInset: 0.38,
           isHall: isGroundHall,
         });
@@ -561,7 +728,7 @@ export class IndoorManager {
     // 逸夫图书馆 / 四大食堂 / 1951 商铺 stops 型建筑（LIB 南界延伸至 y=85.2 紧贴两扇敞开玻璃大门；1951 2F 覆盖整座二层连桥露台！）
     const libHallPoly = [[[-43.0, 85.2], [37.0, 85.2], [37.0, 105.5], [-43.0, 105.5]]];
     const is1951Shop = /^B12020056(49|50|52|53)$|^HS2$/.test(siteId);
-    const shop2fPoly = [[[384, 273], [452, 273], [452, 382], [384, 382]]];
+    const shop2fPoly = FLOOR_2F_POLYGONS[siteId] ?? [[[384, 273], [452, 273], [452, 382], [384, 382]]];
     const byLevel = new Map();
     for (const s of access.stops) {
       const lvl = Number.isFinite(Number(s.level)) ? Number(s.level) : 1;
@@ -581,6 +748,23 @@ export class IndoorManager {
           isHall: true,
         });
       }
+    }
+    // U-06 & Round 7/8 Bugfix (#9)：1951 商业街 1/2/3/5 号楼二层逻辑楼层（实测地坪 z ≈ 4.85m）
+    if (is1951Shop && !byLevel.has(2)) {
+      const f1 = byLevel.get(1);
+      const c2f = FLOOR_2F_POLYGONS[siteId] ? polygonBounds(FLOOR_2F_POLYGONS[siteId]) : null;
+      byLevel.set(2, {
+        level: 2,
+        label: '2F',
+        name: `${site.name} · 2F 室内店铺`,
+        x: c2f ? (c2f.minX + c2f.maxX) * 0.5 : (f1?.x ?? site.x),
+        y: c2f ? (c2f.minY + c2f.maxY) * 0.5 : (f1?.y ?? site.y),
+        z: 4.85,
+        yaw: f1?.yaw ?? 0,
+        walkPolygon: shop2fPoly,
+        walkInset: 0.35,
+        isHall: true,
+      });
     }
     const floors = [...byLevel.values()].sort((a, b) => a.level - b.level);
     return { site, floors, defaultIndex: 0, stops: access.stops };

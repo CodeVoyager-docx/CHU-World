@@ -10,7 +10,11 @@
 import * as THREE from 'three';
 import { decodeChunk } from './assetLoader.js';
 import { BvhWorldCollider } from '../physics/bvhCollider.js';
-import { carveCorridorStairOpenings } from './campusAdditions.js';
+import {
+  carveCanteenStructures,
+  carveCorridorStairOpenings,
+  carveMakerCafeWallOpening,
+} from './campusAdditions.js';
 
 const TEXTURE_KEYS = ['wood', 'pave', 'road', 'grass', 'stone', 'wall', 'plaster', 'tile'];
 const QUALITY_INDEX = { low: 0, normal: 1, high: 2 };
@@ -78,6 +82,50 @@ function isDriveableCarSpec(spec) {
 function isRideableBikeSpec(spec) {
   if (spec.g !== 'bike') return false;
   return /^(共享单车|助力单车|电动单车)/.test(spec.name || '');
+}
+
+const BAKED_SHUTTLE_DRIVER_COLORS = new Set([
+  '193,136,102,0', // 司机皮肤
+  '38,52,65,10',   // 司机上衣
+  '54,61,68,10',   // 司机裤装
+  '23,25,27,0',    // 司机头发
+  '44,45,50,10',   // 司机下肢/鞋
+  '52,100,129,10', // 司机衣领
+  '185,128,94,0',  // 司机面部细节
+  '37,31,27,0',
+  '53,38,36,0',
+  '101,59,50,0',
+  '173,115,80,0',
+  '178,112,94,0',
+]);
+
+/**
+ * Round 4：精准剔除 690 号「白色校园摆渡车 · 双折门小白」中烘焙的写实低模司机三角面（原地退化，保持 cuts 完整不变），
+ * 保留方向盘、仪表台与驾驶座椅，交由 ShuttleManager 统一挂载像素风司机装束 NPC。
+ */
+export function stripBakedShuttleDriver(spec, xyz, colors, ind) {
+  if (!spec || !xyz?.length || !colors?.length || !ind?.length) return { ind, removed: 0 };
+  const c0 = spec.c ?? [0, 0, 0];
+  const out = ind.slice();
+  let removed = 0;
+  for (let i = 0; i + 2 < out.length; i += 3) {
+    const a = out[i], b = out[i + 1], d = out[i + 2];
+    const keyA = `${colors[a * 4]},${colors[a * 4 + 1]},${colors[a * 4 + 2]},${colors[a * 4 + 3]}`;
+    const keyB = `${colors[b * 4]},${colors[b * 4 + 1]},${colors[b * 4 + 2]},${colors[b * 4 + 3]}`;
+    const keyD = `${colors[d * 4]},${colors[d * 4 + 1]},${colors[d * 4 + 2]},${colors[d * 4 + 3]}`;
+    if (!BAKED_SHUTTLE_DRIVER_COLORS.has(keyA) && !BAKED_SHUTTLE_DRIVER_COLORS.has(keyB) && !BAKED_SHUTTLE_DRIVER_COLORS.has(keyD)) {
+      continue;
+    }
+    const lx = (xyz[a * 3] + xyz[b * 3] + xyz[d * 3]) / 3 + c0[0];
+    const ly = (xyz[a * 3 + 1] + xyz[b * 3 + 1] + xyz[d * 3 + 1]) / 3 + c0[1];
+    const lz = (xyz[a * 3 + 2] + xyz[b * 3 + 2] + xyz[d * 3 + 2]) / 3 + c0[2];
+    if (lx >= -0.72 && lx <= -0.10 && ly >= 0.82 && ly <= 1.98 && lz >= 0.42 && lz <= 1.82) {
+      out[i + 1] = a;
+      out[i + 2] = a;
+      removed++;
+    }
+  }
+  return { ind: removed ? out : ind, removed };
 }
 
 function cameraCacheKey(camera, width, height) {
@@ -173,6 +221,45 @@ function buildGateBed(spec, xyz, colors, ind) {
   ];
 }
 
+const CAR_ROAD_HIGHWAYS = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'service']);
+
+function extractCarRoadSegments(data) {
+  const segs = [];
+  for (const f of data?.features ?? []) {
+    if (f?.geometry?.type !== 'LineString') continue;
+    if (!CAR_ROAD_HIGHWAYS.has(f.properties?.highway)) continue;
+    const pts = f.geometry.coordinates;
+    if (!Array.isArray(pts) || pts.length < 2) continue;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (!a || !b) continue;
+      segs.push([a[0], a[1], b[0], b[1]]);
+    }
+  }
+  return segs;
+}
+
+function minDistToSegments(px, py, segs) {
+  let best2 = Infinity;
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    const ax = s[0], ay = s[1], bx = s[2], by = s[3];
+    const dx = bx - ax, dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    let t = l2 > 1e-9 ? ((px - ax) * dx + (py - ay) * dy) / l2 : 0;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const ex = px - (ax + t * dx);
+    const ey = py - (ay + t * dy);
+    const d2 = ex * ex + ey * ey;
+    if (d2 < best2) best2 = d2;
+  }
+  return Math.sqrt(best2);
+}
+
+const ACTIVITY_COLLIDE_GROUPS = new Set(['wall', 'hero', 'floor', 'terrace', 'basement', 'sport', 'park', 'court']);
+
 export class CampusRenderer {
   constructor(canvas, loader, core) {
     this.canvas = canvas;
@@ -185,6 +272,11 @@ export class CampusRenderer {
     this._cards = { anchor: [], bounds: [], sampleTile: [], stretch: [] };
     this.bvhCollider = new BvhWorldCollider();
     this.staticPropObstacles = [];
+    this.activityObstacles = [];
+    this.trashcanAnchors = [];
+    this.flowerAnchors = [];
+    this._carRoadSegments = extractCarRoadSegments(this.data);
+    this.exteriorGround = null;
     this.vehicleRegistry = {
       bikes: [],
       cars: [],
@@ -255,6 +347,7 @@ export class CampusRenderer {
 
     this.scene.fog = new THREE.Fog(0xaecbe0, 160, 1600);
     this._initDynamicLights();
+    this._initExteriorGround();
     this._initPipeline();
     this._initUniformsAndMaterials();
     this._initWeather();
@@ -285,6 +378,70 @@ export class CampusRenderer {
 
   _sunDirection() {
     return new THREE.Vector3(0.477, -0.782, 1).normalize();
+  }
+
+  // U-15 & Round 7/8 Bugfix (#12)：校外大范围基础接地平面（±5000m），使用带开孔 ShapeGeometry
+  // 精准挖除鸿渐园 21A/21B 下沉生活荟商业街（含三跑阶梯/天井）、游泳馆下沉泳池及低洼湖区，
+  // 且高程降至 z=-0.24m，彻底根治 21 号楼负一入口灰盖板遮挡，同时保持校外四向自由出校无深渊穿帮。
+  _initExteriorGround() {
+    const outer = new THREE.Shape();
+    outer.moveTo(-5000, -5000);
+    outer.lineTo(5000, -5000);
+    outer.lineTo(5000, 5000);
+    outer.lineTo(-5000, 5000);
+    outer.closePath();
+
+    const addHole = pts => {
+      const hole = new THREE.Path();
+      hole.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) hole.lineTo(pts[i][0], pts[i][1]);
+      hole.closePath();
+      outer.holes.push(hole);
+    };
+
+    // 1) 鸿渐园 21A/21B 下沉商业街/三跑主阶梯/西折返坡道全区（D21A.market 旋转矩形 u∈[-55,47], v∈[-25,23]）
+    const c = Math.cos(0.029);
+    const s = Math.sin(0.029);
+    const marketToWorld = (u, v) => [-1167 + c * u + s * v, 106 - s * u + c * v];
+    addHole([
+      marketToWorld(-55, -25),
+      marketToWorld(-55, 23),
+      marketToWorld(47, 23),
+      marketToWorld(47, -25),
+    ]);
+
+    // 2) 游泳馆（SWIM）下沉泳池区域
+    addHole([
+      [-1030, -174],
+      [-1030, -138],
+      [-978, -138],
+      [-978, -174],
+    ]);
+
+    // 3) 明远湖与修远湖核心水域（防 z=-0.24 贴水穿帮）
+    addHole([
+      [-190, -145],
+      [-190, -56],
+      [-92, -56],
+      [-92, -145],
+    ]);
+    addHole([
+      [-150, 22],
+      [-150, 72],
+      [-82, 72],
+      [-82, 22],
+    ]);
+
+    const geo = new THREE.ShapeGeometry(outer);
+    const mat = new THREE.MeshLambertMaterial({ color: 0xc2c8be });
+    const ground = new THREE.Mesh(geo, mat);
+    ground.name = 'CHU-World 校外基础地面';
+    ground.position.set(0, 0, -0.24);
+    ground.frustumCulled = false;
+    ground.matrixAutoUpdate = false;
+    ground.updateMatrix();
+    this.scene.add(ground);
+    this.exteriorGround = ground;
   }
 
   _initWeather() {
@@ -739,9 +896,13 @@ export class CampusRenderer {
       this.postUniforms.quality.value = this.quality === 'high' ? idx : 0;
       this.postUniforms.edgeBoost.value = 0;
     }
-    const nextSamples = this.quality === 'high' ? (this.supportedSamples[0] ?? 0) : 0;
+    const usePost = this.quality === 'high';
+    const nextSamples = usePost ? (this.supportedSamples[0] ?? 0) : 0;
     this._pendingSamples = nextSamples;
-    const useAlphaCov = this.quality !== 'low';
+    const actualSamples = usePost
+      ? nextSamples
+      : (this.gl?.getParameter ? (this.gl.getParameter(this.gl.SAMPLES) || 0) : 0);
+    const useAlphaCov = this.quality !== 'low' && actualSamples > 0;
     if (this.uniforms) this.uniforms.haveSamples.value = useAlphaCov ? 1 : 0;
     if (this.materials?.leaves) this.materials.leaves.alphaToCoverage = useAlphaCov;
     if (this.treeDeck?.material) this.treeDeck.material.alphaToCoverage = useAlphaCov;
@@ -750,26 +911,37 @@ export class CampusRenderer {
 
   async init(onProgress = () => {}, options = {}) {
     const chunks = this.core.manifest.geo;
+    const prefetchLimit = Math.max(1, Math.min(this.loader?.concurrency ?? 6, chunks.length));
+    const prefetch = new Map();
+    const queueChunk = idx => {
+      if (idx < chunks.length && !prefetch.has(idx)) {
+        prefetch.set(idx, this.loader.loadGeoChunk(chunks[idx]));
+      }
+    };
+    for (let k = 0; k < prefetchLimit; k++) queueChunk(k);
+
     let first = 0;
     for (let i = 0; i < chunks.length; i++) {
       const entry = chunks[i];
       const end = Number(entry.last);
-      const buf = await this.loader.loadGeoChunk(entry);
+      const buf = await prefetch.get(i);
+      prefetch.delete(i);
+      queueChunk(i + prefetchLimit);
       decodeChunk(buf, this.meta.items, first, end, (spec, xyz, colors, ind) => {
         this._addSpec(spec, xyz, colors, ind);
       });
       first = end + 1;
-      onProgress((i + 1) / chunks.length, `搭建三维校园  ${Math.round(((i + 1) / chunks.length) * 100)}%`);
+      onProgress(((i + 1) / chunks.length) * 0.90, '搭建三维校园');
       if (i % 4 === 3) await new Promise(resolve => requestAnimationFrame(resolve));
     }
     if (first !== this.meta.items.length) throw new Error('场景分块未完整加载');
     this._buildTreeDeck();
-    onProgress(0.96, '构建 three-mesh-bvh 3D 碰撞索引');
+    onProgress(0.92, '构建 3D 碰撞索引');
     if (typeof options.beforeBvhBuild === 'function') options.beforeBvhBuild(this.bvhCollider);
     this.bvhCollider.build();
     this._ready = true;
     this._forceDynamic = true;
-    onProgress(1, '准备进入校园');
+    onProgress(1, '校园三维场景就绪');
   }
 
   _buildTreeDeck() {
@@ -885,18 +1057,10 @@ export class CampusRenderer {
 
   /**
    * 用原版高精度载具模板生成单辆实时可操控模型（严格匹配原版 ShaderMaterial 与 spec.c）。
+   * U-20：对于已按局部坐标拆分前轮/车把子网格的烘焙单车模板，生成双 InstancedMesh 组合体并在 setPose(..., steer) 中驱动前轮车把原地偏转。
    */
   createLiveVehicleMesh(template, name = 'Live Vehicle') {
     if (!template?.geometry || !template?.material) return null;
-    const mesh = new THREE.InstancedMesh(template.geometry, template.material, 1);
-    mesh.name = name;
-    mesh.frustumCulled = false;
-    mesh.matrixAutoUpdate = false;
-    mesh.matrixWorldAutoUpdate = false;
-    const attr = new THREE.InstancedBufferAttribute(new Float32Array(16), 16);
-    attr.setUsage(THREE.DynamicDrawUsage);
-    mesh.instanceMatrix = attr;
-    mesh.count = 1;
     const c = template.center ?? [0, 0, 0];
     const tmp = new THREE.Matrix4();
     const qRot = new THREE.Quaternion();
@@ -906,6 +1070,72 @@ export class CampusRenderer {
     const localOffset = new THREE.Vector3(c[0], c[1], c[2]);
     const rotatedOffset = new THREE.Vector3();
 
+    const makeSingleInstanced = (geo, label) => {
+      const m = new THREE.InstancedMesh(geo, template.material, 1);
+      m.name = label;
+      m.frustumCulled = false;
+      m.matrixAutoUpdate = false;
+      m.matrixWorldAutoUpdate = false;
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(16), 16);
+      a.setUsage(THREE.DynamicDrawUsage);
+      m.instanceMatrix = a;
+      m.count = 1;
+      return { mesh: m, attr: a };
+    };
+
+    if (template.rearGeometry && template.frontGeometry) {
+      const group = new THREE.Group();
+      group.name = name;
+      const rear = makeSingleInstanced(template.rearGeometry, `${name}-车身`);
+      const front = makeSingleInstanced(template.frontGeometry, `${name}-前轮车把`);
+      group.add(rear.mesh, front.mesh);
+
+      const pivotY = Number.isFinite(template.steerPivotY) ? template.steerPivotY : 0.44;
+      const px = -c[0], py = pivotY - c[1], pz = -c[2];
+      const matToPivot = new THREE.Matrix4().makeTranslation(px, py, pz);
+      const matFromPivot = new THREE.Matrix4().makeTranslation(-px, -py, -pz);
+      const matSteer = new THREE.Matrix4();
+      const frontMat = new THREE.Matrix4();
+      let currentSteerAngle = 0;
+
+      const setPose = (x, y, z, heading = 0, lean = 0, scale = 1, pitch = 0, steer = 0) => {
+        euler.set(pitch, lean, -heading, 'ZXY');
+        qRot.setFromEuler(euler);
+        scaleVec.set(scale, scale, scale);
+        rotatedOffset.copy(localOffset).multiplyScalar(scale).applyQuaternion(qRot);
+        posVec.set(x + rotatedOffset.x, y + rotatedOffset.y, z + rotatedOffset.z);
+        tmp.compose(posVec, qRot, scaleVec);
+        rear.attr.array.set(tmp.elements, 0);
+        rear.attr.needsUpdate = true;
+
+        const steerClamped = Math.max(-1, Math.min(1, Number(steer) || 0));
+        currentSteerAngle = -steerClamped * 0.45;
+        matSteer.makeRotationZ(currentSteerAngle);
+        frontMat.copy(tmp).multiply(matToPivot).multiply(matSteer).multiply(matFromPivot);
+        front.attr.array.set(frontMat.elements, 0);
+        front.attr.needsUpdate = true;
+      };
+
+      const setVisible = v => { group.visible = Boolean(v); };
+      const dispose = () => {
+        group.parent?.remove?.(group);
+        rear.mesh.dispose?.();
+        front.mesh.dispose?.();
+      };
+
+      return {
+        mesh: group,
+        rearMesh: rear.mesh,
+        frontMesh: front.mesh,
+        getSteerAngle: () => currentSteerAngle,
+        setPose,
+        setVisible,
+        dispose,
+        template,
+      };
+    }
+
+    const single = makeSingleInstanced(template.geometry, name);
     const setPose = (x, y, z, heading = 0, lean = 0, scale = 1, pitch = 0) => {
       euler.set(pitch, lean, -heading, 'ZXY');
       qRot.setFromEuler(euler);
@@ -913,13 +1143,17 @@ export class CampusRenderer {
       rotatedOffset.copy(localOffset).multiplyScalar(scale).applyQuaternion(qRot);
       posVec.set(x + rotatedOffset.x, y + rotatedOffset.y, z + rotatedOffset.z);
       tmp.compose(posVec, qRot, scaleVec);
-      attr.array.set(tmp.elements, 0);
-      attr.needsUpdate = true;
+      single.attr.array.set(tmp.elements, 0);
+      single.attr.needsUpdate = true;
     };
 
-    const setVisible = v => { mesh.visible = Boolean(v); };
+    const setVisible = v => { single.mesh.visible = Boolean(v); };
+    const dispose = () => {
+      single.mesh.parent?.remove?.(single.mesh);
+      single.mesh.dispose?.();
+    };
 
-    return { mesh, setPose, setVisible, template };
+    return { mesh: single.mesh, setPose, setVisible, dispose, template };
   }
 
   _addSpec(rawSpec, xyzIn, colorsIn, indIn, sharedBody = null) {
@@ -938,32 +1172,40 @@ export class CampusRenderer {
     }
 
     if (!sharedBody) {
+      const applyCarve = res => {
+        if (!res?.modified) return;
+        xyz = res.xyz;
+        colors = res.colors;
+        ind = res.ind;
+        spec = { ...spec, n: xyz.length / 3, cuts: res.cuts };
+      };
       if (spec.name?.includes('折廊')) {
-        ind = carveCorridorStairOpenings(spec, xyz, ind);
+        applyCarve(carveCorridorStairOpenings(spec, xyz, colors, ind));
+      }
+      if (spec.name === 'WMA · 外墙与屋面' || spec.name === 'WMA · 1F · 交通与共享空间') {
+        applyCarve(carveMakerCafeWallOpening(spec, xyz, colors, ind));
+      }
+      if (spec.name?.startsWith('树蕙园 ·') || spec.name?.startsWith('天行健餐厅 ·')) {
+        applyCarve(carveCanteenStructures(spec, xyz, colors, ind));
       }
       // 关键修复（图五）：同步剔除修远二区（WX2）1F–5F 西侧楼梯口 x=-263.1 挡路竖栏杆端头（y∈[83.8, 85.4]），视觉与碰撞一致！
-      // 裁剪教室模块烘焙在走廊侧静态网格中的闭合木门板（保留门框与室内全部静止陈设，杜绝双门重叠）
+      // P2-24：裁剪教室模块烘焙在走廊侧静态网格中的闭合木门板，采用退化三角形原地替换彻底保持 ind.length 与 spec.cuts 精确不变！
       if (spec.g === 'inside' && /^教室模块/.test(spec.name || '')) {
-        const kept = [];
-        for (let i = 0; i + 2 < ind.length; i += 3) {
-          const i0 = ind[i] * 3, i1 = ind[i + 1] * 3, i2 = ind[i + 2] * 3;
+        const out = ind.slice();
+        let removed = 0;
+        for (let i = 0; i + 2 < out.length; i += 3) {
+          const i0 = out[i] * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
           const lmx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3;
           const lmy = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3;
           const lmz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3;
           const dySpan = Math.max(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]) - Math.min(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]);
           if (lmx >= 4.00 && lmx <= 4.30 && lmz <= 0.42 && dySpan <= 1.45 && ((lmy >= -5.00 && lmy <= -3.92) || (lmy >= 3.92 && lmy <= 5.00))) {
-            continue;
+            out[i + 1] = out[i];
+            out[i + 2] = out[i];
+            removed++;
           }
-          kept.push(ind[i], ind[i + 1], ind[i + 2]);
         }
-        if (kept.length !== ind.length) {
-          const out = new ind.constructor(kept);
-          const ratio = kept.length / Math.max(1, ind.length);
-          const newCuts = (spec.cuts ?? [ind.length]).map(v => Math.min(out.length, Math.round(v * ratio / 3) * 3));
-          newCuts[newCuts.length - 1] = out.length;
-          ind = out;
-          spec = { ...spec, cuts: newCuts };
-        }
+        if (removed) ind = out;
       }
       // 图四：精确裁剪 1951 5号楼（街口便利店）嵌入楼梯及周边通道的货架/隔断三角面
       // 关键修复：使用建筑局部坐标（xyz + c），彻底消除 0.4398 rad 旋转偏移导致货架未删干净！
@@ -1044,6 +1286,37 @@ export class CampusRenderer {
           if (inWestBarrier || inEastBarrier) {
             out[i + 1] = out[i];
             out[i + 2] = out[i];
+            removed++;
+          }
+        }
+        if (removed) ind = out;
+      }
+      // Round 7/8 Bugfix (#13)：彻底删除修远四（WX4 · [1-4]F · 交通与共享空间）走廊入门连体沙发、底座、茶几及附带绿植
+      // （替代原 U-24 半边顶点平移导致的底座拉丝穿模），严格保留浅米色楼板地砖与建筑结构立柱，视觉与 BVH 同步清零！
+      if (spec.g === 'floor' && /^WX4 · [1-4]F · 交通与共享空间$/.test(spec.name || '')) {
+        const c0 = spec.c ?? [0, 0, 0];
+        const t0 = spec.t?.[0] ?? [0, 0, 0, 0, 1, 1, 1];
+        const ox = (t0[0] ?? 0) + c0[0] * (t0[4] ?? 1);
+        const oy = (t0[1] ?? 0) + c0[1] * (t0[5] ?? 1);
+        const oz = (t0[2] ?? 0) + c0[2] * (t0[6] ?? 1);
+        const flMatch = spec.name.match(/([1-4])F/);
+        const flNum = flMatch ? Number(flMatch[1]) : 1;
+        const floorTopZ = [0.31, 4.42, 8.53, 12.63][Math.max(0, Math.min(3, flNum - 1))];
+        const out = ind.slice();
+        let removed = 0;
+        for (let i = 0; i + 2 < out.length; i += 3) {
+          const a = out[i], b = out[i + 1], d = out[i + 2];
+          if (a === b || b === d || a === d) continue;
+          const r = colors[a * 4], g = colors[a * 4 + 1], bl = colors[a * 4 + 2];
+          // 100% 保护浅米色楼板地砖
+          if ((r === 230 && g === 228 && bl === 219) || (r === 238 && g === 237 && bl === 232)) continue;
+          const i0 = a * 3, i1 = b * 3, i2 = d * 3;
+          const mx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3 + ox;
+          const my = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + oy;
+          const mz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3 + oz;
+          if (mx >= -175.85 && mx <= -172.45 && my >= 144.95 && my <= 147.88 && mz >= floorTopZ - 0.01 && mz <= floorTopZ + 1.50) {
+            out[i + 1] = a;
+            out[i + 2] = a;
             removed++;
           }
         }
@@ -1178,8 +1451,16 @@ export class CampusRenderer {
 
     const material = this._surfaceMaterial(colors, spec.g);
 
-    // 2. 捕获原版高精「双折门小白」校车模板，不渲染静止实例（交由 ShuttleManager 跑 4 辆活态小白）
+    // 2. 捕获原版高精「双折门小白」校车模板，不渲染静止实例（交由 ShuttleManager 跑 7 辆活态小白）
     if (spec.g === 'bus') {
+      if (spec.name?.includes('双折门小白') && !sharedBody) {
+        const stripped = stripBakedShuttleDriver(spec, xyz, colors, ind);
+        if (stripped.removed > 0) {
+          ind = stripped.ind;
+          indexAttr = new THREE.BufferAttribute(ind, 1);
+          indexAttr.setUsage(THREE.StaticDrawUsage);
+        }
+      }
       const tplGeo = new THREE.BufferGeometry();
       tplGeo.setAttribute('position', positionAttr);
       tplGeo.setAttribute('paint', paintAttr);
@@ -1207,16 +1488,54 @@ export class CampusRenderer {
     const isCar = isDriveableCarSpec(spec);
     let liveTemplate = null;
     if (isBike || isCar) {
+      const drawCount = cutsArr[5] ?? ind.length;
       const tplGeo = new THREE.BufferGeometry();
       tplGeo.setAttribute('position', positionAttr);
       tplGeo.setAttribute('paint', paintAttr);
       if (normalAttr) tplGeo.setAttribute('normal', normalAttr);
       tplGeo.setIndex(indexAttr);
-      tplGeo.setDrawRange(0, cutsArr[5] ?? ind.length);
+      tplGeo.setDrawRange(0, drawCount);
+
+      // U-20：按局部坐标将烘焙单车（含 7MA/助力单车）拆分为车身与前轮/车把子几何体，用于静止打方向前轮偏转
+      let rearGeometry = null;
+      let frontGeometry = null;
+      const steerPivotY = spec.name.startsWith('电动单车') ? 0.46 : 0.44;
+      if (isBike && drawCount >= 6) {
+        const cyOff = spec.c?.[1] ?? 0;
+        const czOff = spec.c?.[2] ?? 0;
+        const rearArr = [];
+        const frontArr = [];
+        for (let k = 0; k + 2 < drawCount; k += 3) {
+          const a = ind[k], b = ind[k + 1], d = ind[k + 2];
+          if (a === b || b === d || a === d) continue;
+          const cy = (xyz[a * 3 + 1] + xyz[b * 3 + 1] + xyz[d * 3 + 1]) / 3 + cyOff;
+          const cz = (xyz[a * 3 + 2] + xyz[b * 3 + 2] + xyz[d * 3 + 2]) / 3 + czOff;
+          const isFrontSteer = cy > 0.24 || (cy > 0.16 && cz > 0.80);
+          if (isFrontSteer) frontArr.push(a, b, d);
+          else rearArr.push(a, b, d);
+        }
+        if (frontArr.length >= 6 && rearArr.length >= 6) {
+          rearGeometry = new THREE.BufferGeometry();
+          rearGeometry.setAttribute('position', positionAttr);
+          rearGeometry.setAttribute('paint', paintAttr);
+          if (normalAttr) rearGeometry.setAttribute('normal', normalAttr);
+          rearGeometry.setIndex(new THREE.BufferAttribute(new ind.constructor(rearArr), 1));
+
+          frontGeometry = new THREE.BufferGeometry();
+          frontGeometry.setAttribute('position', positionAttr);
+          frontGeometry.setAttribute('paint', paintAttr);
+          if (normalAttr) frontGeometry.setAttribute('normal', normalAttr);
+          frontGeometry.setIndex(new THREE.BufferAttribute(new ind.constructor(frontArr), 1));
+        }
+      }
+
       liveTemplate = {
         key: spec.name,
         name: spec.name,
         geometry: tplGeo,
+        rearGeometry,
+        frontGeometry,
+        steerPivotY,
         material,
         center: spec.c ? [...spec.c] : [0, 0, 0],
         cuts: cutsArr,
@@ -1237,6 +1556,25 @@ export class CampusRenderer {
     const crownIndex = corona && spec.g === 'leaves' ? corona.names.indexOf(spec.name) : -1;
     const allMatricesForBvh = [];
 
+    const isSignOrGuide = spec.g === 'sign' || (spec.g === 'prop' && /导览牌/.test(spec.name || ''));
+    let specLocalFootprint = null;
+    if (ACTIVITY_COLLIDE_GROUPS.has(spec.g)) {
+      let lx0 = Infinity, lx1 = -Infinity, ly0 = Infinity, ly1 = -Infinity, lz0 = Infinity, lz1 = -Infinity;
+      for (let v = 0; v < xyz.length; v += 3) {
+        const vx = xyz[v], vy = xyz[v + 1], vz = xyz[v + 2];
+        if (vx < lx0) lx0 = vx; if (vx > lx1) lx1 = vx;
+        if (vy < ly0) ly0 = vy; if (vy > ly1) ly1 = vy;
+        if (vz < lz0) lz0 = vz; if (vz > lz1) lz1 = vz;
+      }
+      if (Number.isFinite(lx0)) {
+        specLocalFootprint = {
+          halfW: Math.max(0.25, (lx1 - lx0) * 0.5),
+          halfL: Math.max(0.25, (ly1 - ly0) * 0.5),
+          height: Math.max(0, lz1 - lz0),
+        };
+      }
+    }
+
     for (let ti = 0; ti < transforms.length; ti++) {
       const arr = transforms[ti].length ? transforms[ti] : identity;
       const px = arr[0] ?? 0;
@@ -1252,6 +1590,15 @@ export class CampusRenderer {
       const y = py + c[0] * sx * sn + c[1] * sy * cs;
       const z = pz + c[2] * sz;
 
+      // U-22：同步剔除落入机动车道内的突兀路牌与导览牌（渲染 buckets、staticPropObstacles、BVH 三处同步清除，绝不留隐形杆）
+      if (isSignOrGuide && this._carRoadSegments.length && minDistToSegments(px, py, this._carRoadSegments) < 3.5) {
+        continue;
+      }
+      // Round 9 Stage 2 (#5)：剔除挡在树蕙园西南外部楼梯口底部的银杏树 [606] ti=794（渲染、树冠卡、树干碰撞同步移除）
+      if (spec.g === 'leaves' && Math.hypot(px - 477.60, py - 39.99) < 1.2) {
+        continue;
+      }
+
       const mat4 = new THREE.Matrix4().set(
         sx * cs, -sy * sn, 0, x,
         sx * sn, sy * cs, 0, y,
@@ -1263,7 +1610,24 @@ export class CampusRenderer {
         if (x >= -535.0 && x <= -478.0 && y >= -86.5 && y <= -78.0 && z < 4.5) continue;
         if (x >= -214.0 && x <= -203.0 && y >= 28.0 && y <= 40.0 && z < 4.0) continue;
       }
-      allMatricesForBvh.push(mat4);
+      // P1-10：静态 BVH 仅收录 flag === 0 的常驻模型；活动/节庆模型（flag=1/2/4/8）转入动态 activityObstacles 随 activityMask 显隐同步启停
+      if (flag === 0) {
+        allMatricesForBvh.push(mat4);
+      } else if (specLocalFootprint && (flag & 15) && specLocalFootprint.height * Math.abs(sz) >= 0.45) {
+        const hw = Math.min(8.0, specLocalFootprint.halfW * Math.abs(sx));
+        const hl = Math.min(8.0, specLocalFootprint.halfL * Math.abs(sy));
+        if (hw >= 0.35 || hl >= 0.35) {
+          this.activityObstacles.push({
+            id: `act-${this.activityObstacles.length}`,
+            x,
+            y,
+            halfW: Math.max(0.3, hw),
+            halfL: Math.max(0.3, hl),
+            heading: -a,
+            activityFlag: flag,
+          });
+        }
+      }
 
       if (crownIndex >= 0) {
         this._cards.anchor.push(px, py, pz);
@@ -1271,25 +1635,46 @@ export class CampusRenderer {
         this._cards.stretch.push((sx + sy) * 0.5, sz);
         const h = px * 0.303157 + py * 0.258719;
         this._cards.sampleTile.push(crownIndex % corona.cols, Math.floor(crownIndex / corona.cols), h - Math.floor(h));
-        // 树干碰撞（极紧凑半径，避免路边行道树在人行道形成空气墙）
-        if (!/灌丛/.test(spec.name || '') && pz < 1.2) {
-          this.staticPropObstacles.push({ kind: 'circle', id: `tree-${this.staticPropObstacles.length}`, x: px, y: py, radius: 0.18, layer: 'prop' });
+        // 树干碰撞 + Round 7/8 Bugfix (#5/#7)：补全 812 处低矮圆球「修剪灌丛」紧凑障碍，防止 NPC 与增补车队插进灌木丛
+        if (pz < 1.2) {
+          if (/灌丛/.test(spec.name || '')) {
+            const bushScale = (Math.abs(sx) + Math.abs(sy)) * 0.5;
+            this.staticPropObstacles.push({
+              kind: 'circle',
+              id: `bush-${this.staticPropObstacles.length}`,
+              x: px,
+              y: py,
+              radius: Math.max(0.24, Math.min(0.65, 3.0 * bushScale)),
+              layer: 'bush',
+            });
+          } else {
+            this.staticPropObstacles.push({ kind: 'circle', id: `tree-${this.staticPropObstacles.length}`, x: px, y: py, radius: 0.16, layer: 'prop' });
+          }
         }
       }
 
-      // 仅注册真正高大立面小品（跳过步道矮灯/石墩等低矮易绊脚物）
+      // U-08：收紧立面小品碰撞体，路牌/灯杆半径降至 0.08m，贴杆 0.2m 顺畅通过
       if (spec.g === 'prop' || spec.g === 'sign') {
         const nm = spec.name || '';
         if (/长凳/.test(nm)) {
-          this.staticPropObstacles.push({ kind: 'obb', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, halfW: 0.86, halfL: 0.28, heading: -a, layer: 'prop' });
+          this.staticPropObstacles.push({ kind: 'obb', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, halfW: 0.82, halfL: 0.24, heading: -a, layer: 'prop' });
         } else if (/绿色通勤大巴/.test(nm)) {
-          this.staticPropObstacles.push({ kind: 'obb', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, halfW: 1.35, halfL: 5.4, heading: -a, layer: 'prop' });
+          this.staticPropObstacles.push({ kind: 'obb', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, halfW: 1.25, halfL: 5.2, heading: -a, layer: 'prop' });
         } else if (/柱灯|庭院灯|挑臂灯|分类回收箱|导览牌|校内路牌/.test(nm)) {
-          const r = /分类回收箱/.test(nm) ? 0.34 : 0.20;
+          const isTrash = /分类回收箱/.test(nm);
+          const r = isTrash ? 0.30 : 0.08;
           this.staticPropObstacles.push({ kind: 'circle', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, radius: r, layer: 'prop' });
+          if (isTrash) this.trashcanAnchors.push({ x: px, y: py, z: pz });
+        } else if (/石墩/.test(nm)) {
+          this.staticPropObstacles.push({ kind: 'circle', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, radius: 0.24, layer: 'prop' });
+        } else if (/步道矮灯/.test(nm)) {
+          this.staticPropObstacles.push({ kind: 'circle', id: `prop-${this.staticPropObstacles.length}`, x: px, y: py, radius: 0.16, layer: 'prop' });
         }
       }
 
+      if (spec.g === 'flower' || /花坛简形/.test(spec.name || '')) {
+        this.flowerAnchors.push({ x: px, y: py, z: pz, name: spec.name || '校园花坛' });
+      }
       const key = `${Math.floor(x / tileSize)}|${Math.floor(y / tileSize)}|${flag}`;
       let bucket = buckets.get(key);
       if (!bucket) buckets.set(key, (bucket = { flag, entries: [] }));
@@ -1303,9 +1688,9 @@ export class CampusRenderer {
       });
     }
 
-    // 收集关键结构网格送入 three-mesh-bvh 构建 3D 胶囊体/防穿墙碰撞树
+    // 收集关键结构网格送入 three-mesh-bvh 构建 3D 胶囊体/防穿墙碰撞树（传入 colors 识别宿舍楼梯扶手以合成连续防坠护栏墙）
     if (!sharedBody && allMatricesForBvh.length) {
-      this.bvhCollider.addSpecMesh(spec, xyz, ind, allMatricesForBvh);
+      this.bvhCollider.addSpecMesh(spec, xyz, ind, allMatricesForBvh, colors);
     }
 
     if (!buckets.size) return;
@@ -1436,15 +1821,17 @@ export class CampusRenderer {
     const cssH = Math.max(2, Math.floor(this.canvas.clientHeight || window.innerHeight || 720));
     const dpr = window.devicePixelRatio || 1;
     const baseScale = this.quality === 'low' ? 0.72 : this.quality === 'high' ? 1.25 : 1.0;
-    const maxScale = baseScale * this._adaptiveScale;
+    const effectiveAdaptive = this.quality === 'normal' ? this._adaptiveScale : 1;
+    const maxScale = baseScale * effectiveAdaptive;
     const basePixels = this.quality === 'low' ? 640_000 : this.quality === 'high' ? 2_600_000 : 1_350_000;
-    const maxPixels = Math.round(basePixels * this._adaptiveScale * this._adaptiveScale);
+    const maxPixels = Math.round(basePixels * effectiveAdaptive * effectiveAdaptive);
     const ratio = Math.max(0.4, Math.min(dpr, maxScale, Math.sqrt(maxPixels / (cssW * cssH))));
     const rw = Math.max(2, Math.round(cssW * ratio));
     const rh = Math.max(2, Math.round(cssH * ratio));
     const usePost = this.quality === 'high';
     const samples = usePost ? (this._pendingSamples ?? 0) : 0;
-    const changed = rw !== this._rtW || rh !== this._rtH || samples !== this._samples || cssW !== this._dimX || cssH !== this._dimY;
+    const targetMismatch = usePost && (this.sceneTarget.width !== rw || this.sceneTarget.height !== rh);
+    const changed = rw !== this._rtW || rh !== this._rtH || samples !== this._samples || cssW !== this._dimX || cssH !== this._dimY || targetMismatch;
     if (!changed) return false;
 
     this._dimX = cssW;
@@ -1517,6 +1904,10 @@ export class CampusRenderer {
   setQuality(quality) {
     if (!Object.prototype.hasOwnProperty.call(QUALITY_INDEX, quality)) quality = 'normal';
     this.quality = quality;
+    this._adaptiveScale = 1;
+    this._adaptiveDropTrees = false;
+    this._slowTime = 0;
+    this._fastTime = 0;
     this._applyQualityState();
     return this.quality;
   }
@@ -1829,5 +2220,78 @@ export class CampusRenderer {
       adaptiveScale: Number(this._adaptiveScale.toFixed(2)),
       directForward: Boolean(this.lastStats.directForward),
     };
+  }
+
+  dispose() {
+    this.bvhCollider?.dispose?.();
+    const disposedGeos = new Set();
+    const disposedMats = new Set();
+    const disposeGeo = g => { if (g && !disposedGeos.has(g)) { disposedGeos.add(g); g.dispose?.(); } };
+    const disposeMat = m => { if (m && !disposedMats.has(m)) { disposedMats.add(m); m.dispose?.(); } };
+
+    for (const node of this.nodes ?? []) {
+      if (node.mesh) {
+        this.scene?.remove?.(node.mesh);
+        node.mesh.dispose?.();
+      }
+      if (node.paneMesh) {
+        this.scene?.remove?.(node.paneMesh);
+        node.paneMesh.dispose?.();
+      }
+      disposeGeo(node.geometry);
+      disposeGeo(node.paneGeo);
+    }
+    this.nodes = [];
+
+    if (this.treeDeck) {
+      this.scene?.remove?.(this.treeDeck);
+      disposeGeo(this.treeDeck.geometry);
+      disposeMat(this.treeDeck.material);
+      this.treeDeck = null;
+    }
+    if (this.background) {
+      this.scene?.remove?.(this.background);
+      disposeGeo(this.background.geometry);
+      disposeMat(this.background.material);
+      this.background = null;
+    }
+    if (this.exteriorGround) {
+      this.scene?.remove?.(this.exteriorGround);
+      disposeGeo(this.exteriorGround.geometry);
+      disposeMat(this.exteriorGround.material);
+      this.exteriorGround = null;
+    }
+    if (this.ledGroup) {
+      this.scene?.remove?.(this.ledGroup);
+      this.ledGroup.traverse(obj => {
+        disposeGeo(obj.geometry);
+        if (Array.isArray(obj.material)) obj.material.forEach(disposeMat);
+        else disposeMat(obj.material);
+      });
+      this.ledGroup = null;
+    }
+    if (this.weatherSystem) {
+      this.scene?.remove?.(this.weatherSystem.points);
+      disposeGeo(this.weatherSystem.geo);
+      disposeMat(this.weatherSystem.mat);
+      this.weatherSystem = null;
+    }
+    if (this.materials) {
+      const visit = v => {
+        if (!v) return;
+        if (Array.isArray(v)) v.forEach(visit);
+        else if (typeof v.dispose === 'function') disposeMat(v);
+        else if (typeof v === 'object') Object.values(v).forEach(visit);
+      };
+      visit(this.materials);
+      this.materials = null;
+    }
+    disposeGeo(this._fullScreenPlane);
+    disposeMat(this.resolveMaterial);
+    this.sceneTarget?.depthTexture?.dispose?.();
+    this.sceneTarget?.dispose?.();
+    this.shadowAtlas?.dispose?.();
+    this.uniforms?.gateShadow?.value?.dispose?.();
+    this.renderer?.dispose?.();
   }
 }

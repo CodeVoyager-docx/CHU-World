@@ -80,9 +80,9 @@ export class FullMapModal {
     this.root.addEventListener('click', e => {
       if (e.target === this.root) { this.close(); return; }
       const action = e.target.closest('[data-map-action]');
-      if (action) this._handleSideAction(action.dataset.mapAction, action.dataset.key);
+      if (action && !action.disabled) this._handleSideAction(action.dataset.mapAction, action.dataset.key);
       const stationBtn = e.target.closest('[data-station-teleport]');
-      if (stationBtn) {
+      if (stationBtn && !stationBtn.disabled) {
         const st = this.stations.find(s => s.id === stationBtn.dataset.stationTeleport);
         if (st) {
           if (!this.canTeleport) {
@@ -102,7 +102,7 @@ export class FullMapModal {
         }
       }
       const shuttleTpBtn = e.target.closest('[data-shuttle-tp]');
-      if (shuttleTpBtn) {
+      if (shuttleTpBtn && !shuttleTpBtn.disabled) {
         const stopIdx = Number(shuttleTpBtn.dataset.shuttleTp);
         const st = this.shuttleLoop?.stops?.[stopIdx];
         if (st) {
@@ -178,7 +178,16 @@ export class FullMapModal {
     });
     this.searchInput.addEventListener('focus', () => { if (this.query) this._renderSearchResults(); });
     this.searchInput.addEventListener('keydown', e => {
-      if (e.key === 'Escape') { e.preventDefault(); this.searchResultsEl.hidden = true; this.searchInput.blur(); }
+      if (e.key === 'Escape') {
+        // P2-07：搜索框展开结果下拉时按 Esc 先收下拉并失焦，不冒泡直接关闭大地图
+        if (!this.searchResultsEl.hidden) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.searchResultsEl.hidden = true;
+          this.searchInput.blur();
+          return;
+        }
+      }
       if (e.key === 'Enter') {
         const first = this.searchResultsEl.querySelector('button');
         first?.click();
@@ -300,7 +309,10 @@ export class FullMapModal {
     if (!this.isOpen || !this.width || !this.height) return;
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    const showShuttle = this.filter === 'shuttle' || this.showShuttleRoute;
+    // P2-28：统一复选框与路线显隐单一数据源（取消勾选立即隐藏，点击通勤车筛选自动勾选）
+    const showShuttle = Boolean(this.showShuttleRoute);
+    const cb = document.getElementById('map-toggle-shuttle');
+    if (cb && cb.checked !== showShuttle) cb.checked = showShuttle;
     drawCampusMap(ctx, this.width, this.height, this.viewport, this.model, {
       activeSiteIds: this._activeSiteIds(),
       selectedId: this.selectedSite?.id ?? null,
@@ -309,7 +321,7 @@ export class FullMapModal {
       shuttles: this.shuttles,
       shuttleLoop: this.shuttleLoop,
       showShuttleRoute: showShuttle,
-      highlightShuttleRoute: this.filter === 'shuttle' || this.showShuttleRoute,
+      highlightShuttleRoute: this.filter === 'shuttle' || showShuttle,
       baseCache: this.baseCache,
       player: this.player ?? null,
       activeStationId: this.selectedStation?.id ?? null,
@@ -329,13 +341,13 @@ export class FullMapModal {
             <span class="stop-num">${i + 1}</span>
             <span>${escapeHtml(st.name)}</span>
           </button>
-          <button type="button" class="shuttle-stop-tp ${this.canTeleport ? '' : 'is-disabled'}" data-shuttle-tp="${i}">${this.canTeleport ? '传送' : '需下车'}</button>
+          <button type="button" class="shuttle-stop-tp ${this.canTeleport ? '' : 'is-disabled'}" data-shuttle-tp="${i}"${this.canTeleport ? '' : ' disabled'}>${this.canTeleport ? '传送' : '需下车'}</button>
         </div>
       `).join('');
       this.sideCard.innerHTML = `
-        <span class="side-eyebrow">校园环线 · 08:00–21:30 运营</span>
+        <span class="side-eyebrow">蓝色虚线外环 · 07:30–21:00 运营</span>
         <h3>小白通勤车路线</h3>
-        <p>共 8 个固定站台，每站停靠 8 秒。靠近小白按 <kbd>F</kbd> 免费乘车观光。</p>
+        <p>逆时针环校 8 大固定站台（21:00 末班发车跑完回库）。点击地图站标可定位，靠近小白按 <kbd>F</kbd> 免费乘车。</p>
         <div class="shuttle-stop-list">${rows}</div>
       `;
       return;
@@ -357,7 +369,7 @@ export class FullMapModal {
         <p>蓝白 7MA 实体车队停放点，靠近任一车辆按 <kbd>F</kbd> 扫码解锁骑走；也可直接传送到停放点附近。</p>
         <div class="map-side-tags"><span class="side-tag">7MA 小蓝车</span><span class="side-tag">${st.bikes ?? 2} 辆实体车</span><span class="side-tag">光柱传送</span></div>
         <dl class="map-side-meta"><dt>坐标</dt><dd>${(st.x ?? st.safeX).toFixed(1)}, ${(st.y ?? st.safeY).toFixed(1)} m</dd><dt>站点</dt><dd>${escapeHtml(st.short || st.name)}</dd></dl>
-        <div class="map-side-actions"><button class="primary-button ${this.canTeleport ? '' : 'is-disabled'}" data-station-teleport="${escapeHtml(st.id)}" type="button">${this.canTeleport ? '传送至 7MA 站点' : '下车后可传送'}</button></div>
+        <div class="map-side-actions"><button class="primary-button ${this.canTeleport ? '' : 'is-disabled'}" data-station-teleport="${escapeHtml(st.id)}" type="button"${this.canTeleport ? '' : ' disabled'}>${this.canTeleport ? '传送至 7MA 站点' : '下车后可传送'}</button></div>
       `;
       return;
     }
@@ -371,8 +383,8 @@ export class FullMapModal {
       if (this.canTeleport) this.close();
       this.callbacks.onTeleport?.({ x: site.x, y: site.y, label: site.name, siteId: site.id });
     } else if (action === 'indoor') {
-      this.close();
-      this.callbacks.onEnterIndoor?.(site.id);
+      const ok = this.callbacks.onEnterIndoor?.(site.id, { source: 'ui' });
+      if (ok !== false) this.close();
     } else if (action === 'locate') {
       this._centerOn(site.x, site.y, 1.8);
     }
@@ -412,22 +424,51 @@ export class FullMapModal {
 
   _handleCanvasClick(sx, sy) {
     const world = this.viewport.toWorld(sx, sy, this.width, this.height);
+    // P2-28：通勤车路线可见时支持点击 8 个小白站圆标聚焦（屏幕距离 14px 内）
+    if (this.showShuttleRoute && this.shuttleLoop?.stops?.length) {
+      let bestStop = null;
+      let bestStopDist = 14;
+      for (let i = 0; i < this.shuttleLoop.stops.length; i++) {
+        const st = this.shuttleLoop.stops[i];
+        const [px, py] = this.viewport.toScreen(st.x, st.y, this.width, this.height);
+        const d = Math.hypot(px - sx, py - sy);
+        if (d < bestStopDist) {
+          bestStopDist = d;
+          bestStop = { stop: st, index: i };
+        }
+      }
+      if (bestStop) {
+        this.selectedSite = null;
+        this.selectedStation = null;
+        this._centerOn(bestStop.stop.x, bestStop.stop.y, 2.0);
+        this.sideCard.innerHTML = `
+          <span class="side-eyebrow">小白通勤车站台 · 第 ${bestStop.index + 1} 站</span>
+          <h3>${escapeHtml(bestStop.stop.name)}</h3>
+          <p>逆时针校园环线固定停靠站（07:30–21:00 发车，每站停靠 8 秒）。靠近小白按 <kbd>F</kbd> 乘车。</p>
+          <div class="map-side-actions"><button class="primary-button ${this.canTeleport ? '' : 'is-disabled'}" data-shuttle-tp="${bestStop.index}" type="button"${this.canTeleport ? '' : ' disabled'}>${this.canTeleport ? '传送至此站台' : '下车后可传送'}</button></div>
+        `;
+        return;
+      }
+    }
+
     const hitRadius = Math.max(2.4, 5 / this.viewport.scale);
     const site = hitTestSite(this.model, world.x, world.y, hitRadius);
     if (site) {
       this._selectSite(site);
       return;
     }
-    // 7MA 站点点击优先（屏幕距离 12px 内）
-    let station = null, best = 12;
-    for (const st of this.stations) {
-      const [px, py] = this.viewport.toScreen(st.x ?? st.safeX, st.y ?? st.safeY, this.width, this.height);
-      const d = Math.hypot(px - sx, py - sy);
-      if (d < best) { best = d; station = st; }
-    }
-    if (station) {
-      this._selectStation(station);
-      return;
+    // P2-28：仅在 7MA 站点可见（filter !== 'shuttle'）时检测 7MA 点击，消除隐藏 7MA 幽灵点击！
+    if (this.filter !== 'shuttle') {
+      let station = null, best = 12;
+      for (const st of this.stations) {
+        const [px, py] = this.viewport.toScreen(st.x ?? st.safeX, st.y ?? st.safeY, this.width, this.height);
+        const d = Math.hypot(px - sx, py - sy);
+        if (d < best) { best = d; station = st; }
+      }
+      if (station) {
+        this._selectStation(station);
+        return;
+      }
     }
     if (this.canTeleport) this.close();
     this.callbacks.onTeleport?.({ x: world.x, y: world.y, label: '大地图选点' });

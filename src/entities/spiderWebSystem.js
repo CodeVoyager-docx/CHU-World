@@ -4,6 +4,10 @@
  */
 import * as THREE from 'three';
 
+const UNIT_Z = new THREE.Vector3(0, 0, 1);
+const IMPACT_POOL_SIZE = 8;
+const PARTICLE_POOL_SIZE = 40;
+
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
 }
@@ -50,11 +54,42 @@ export class SpiderWebSystem {
     this.zigLine.visible = false;
     this.group.add(this.zigLine);
 
-    // 锚点蛛网爆闪环池
+    // 锚点蛛网爆闪环定长对象池（零运行期 new/dispose GC 抖动）
     this.impactRingGeo = new THREE.RingGeometry(0.18, 0.36, 18);
     this.impacts = [];
+    this._impactPool = [];
+    for (let i = 0; i < IMPACT_POOL_SIZE; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf0f9ff,
+        transparent: true,
+        opacity: 0.92,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(this.impactRingGeo, mat);
+      mesh.visible = false;
+      this.group.add(mesh);
+      this._impactPool.push({ mesh, mat, age: 0, life: 0.42, active: false });
+    }
+
+    // 速度风线拖尾粒子定长对象池
     this.particleGeo = new THREE.BoxGeometry(0.08, 0.08, 0.34);
     this.particles = [];
+    this._particlePool = [];
+    for (let i = 0; i < PARTICLE_POOL_SIZE; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? 0xfca5a5 : 0xe0f2fe,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      });
+      const mesh = new THREE.Mesh(this.particleGeo, mat);
+      mesh.visible = false;
+      this.group.add(mesh);
+      this._particlePool.push({ mesh, mat, age: 0, life: 0.24, vx: 0, vy: 0, vz: 0, active: false });
+    }
     this._spawnAcc = 0;
 
     this._tmpA = new THREE.Vector3();
@@ -69,7 +104,7 @@ export class SpiderWebSystem {
       if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
       return this.audioCtx;
     }
-    const AC = window.AudioContext || window.webkitAudioContext;
+    const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
     if (!AC) return null;
     try {
       this.audioCtx = new AC();
@@ -171,10 +206,10 @@ export class SpiderWebSystem {
     return this.active ? this.active.anchor : null;
   }
 
-  /** 发射蜘蛛丝勾住目标点，返回 true 表示成功触发。 */
+  /** 发射蜘蛛丝勾住目标点，返回 true 表示成功触发（P2-25：起点采用脚底海拔 player.z，仅渲染端加手偏移）。 */
   fire(player, targetPoint, targetNormal = null) {
     if (!player || !targetPoint) return false;
-    const start = new THREE.Vector3(player.x, player.y, player.z + 1.05);
+    const start = new THREE.Vector3(player.x, player.y, player.z);
     const rawDist = start.distanceTo(targetPoint);
     if (rawDist < 2.2) return false;
 
@@ -222,42 +257,42 @@ export class SpiderWebSystem {
   }
 
   _spawnImpactRing(pos, normal) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: 0xf0f9ff,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const mesh = new THREE.Mesh(this.impactRingGeo, mat);
-    mesh.position.copy(pos);
+    let slot = this._impactPool.find(s => !s.active);
+    if (!slot) slot = this._impactPool[0];
+    slot.active = true;
+    slot.age = 0;
+    slot.life = 0.42;
+    slot.mat.opacity = 0.92;
+    slot.mesh.scale.set(1, 1, 1);
+    slot.mesh.position.copy(pos);
     if (normal && normal.lengthSq() > 0.01) {
-      mesh.lookAt(this._tmpA.copy(pos).add(normal));
-      mesh.position.addScaledVector(normal, 0.08);
+      slot.mesh.lookAt(this._tmpA.copy(pos).add(normal));
+      slot.mesh.position.addScaledVector(normal, 0.08);
     }
-    this.group.add(mesh);
-    this.impacts.push({ mesh, mat, age: 0, life: 0.42 });
+    slot.mesh.visible = true;
+    if (!this.impacts.includes(slot)) this.impacts.push(slot);
   }
 
   _spawnWindStreak(x, y, z, dir) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: Math.random() > 0.35 ? 0xe0f2fe : 0xfca5a5,
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const mesh = new THREE.Mesh(this.particleGeo, mat);
-    mesh.position.set(
+    let slot = this._particlePool.find(s => !s.active);
+    if (!slot) slot = this._particlePool[0];
+    slot.active = true;
+    slot.age = 0;
+    slot.life = 0.24;
+    slot.mat.color.setHex(Math.random() > 0.35 ? 0xe0f2fe : 0xfca5a5);
+    slot.mat.opacity = 0.72;
+    slot.mesh.position.set(
       x + (Math.random() - 0.5) * 1.1,
       y + (Math.random() - 0.5) * 1.1,
       z + 0.4 + (Math.random() - 0.5) * 0.9,
     );
     this._tmpDir.copy(dir).normalize();
-    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this._tmpDir);
-    this.group.add(mesh);
-    this.particles.push({ mesh, mat, age: 0, life: 0.24, vx: -dir.x * 0.14, vy: -dir.y * 0.14, vz: -dir.z * 0.14 });
+    slot.mesh.quaternion.setFromUnitVectors(UNIT_Z, this._tmpDir);
+    slot.vx = -dir.x * 0.14;
+    slot.vy = -dir.y * 0.14;
+    slot.vz = -dir.z * 0.14;
+    slot.mesh.visible = true;
+    if (!this.particles.includes(slot)) this.particles.push(slot);
   }
 
   /**
@@ -267,14 +302,14 @@ export class SpiderWebSystem {
   update(dtRaw, player, cameraYaw = 0) {
     const dt = Math.min(0.05, Math.max(0, Number(dtRaw) || 0));
 
-    // 更新锚点爆闪环
+    // 更新锚点爆闪环（池化复用）
     for (let i = this.impacts.length - 1; i >= 0; i--) {
       const imp = this.impacts[i];
       imp.age += dt;
       const t = imp.age / imp.life;
       if (t >= 1) {
-        this.group.remove(imp.mesh);
-        imp.mat.dispose();
+        imp.active = false;
+        imp.mesh.visible = false;
         this.impacts.splice(i, 1);
       } else {
         const s = 1 + t * 4.2;
@@ -283,14 +318,14 @@ export class SpiderWebSystem {
       }
     }
 
-    // 更新风线拖尾粒子
+    // 更新风线拖尾粒子（池化复用）
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.age += dt;
       const t = p.age / p.life;
       if (t >= 1) {
-        this.group.remove(p.mesh);
-        p.mat.dispose();
+        p.active = false;
+        p.mesh.visible = false;
         this.particles.splice(i, 1);
       } else {
         p.mesh.position.x += p.vx * dt;
@@ -326,7 +361,8 @@ export class SpiderWebSystem {
 
     player.x = nx;
     player.y = ny;
-    player.z = Math.max(-1.0, Math.min(130.0, nz));
+    // P2-25：z 下限放宽至 -7.5，修复 21A/21B 负一层（-5.188m）射丝首帧弹射
+    player.z = Math.max(-7.5, Math.min(130.0, nz));
     const vx = (player.x - prevX) / Math.max(dt, 1e-4);
     const vy = (player.y - prevY) / Math.max(dt, 1e-4);
     const vz = (player.z - prevZ) / Math.max(dt, 1e-4);
@@ -406,8 +442,10 @@ export class SpiderWebSystem {
 
   dispose() {
     this.cancel();
-    for (const imp of this.impacts) { this.group.remove(imp.mesh); imp.mat.dispose(); }
-    for (const p of this.particles) { this.group.remove(p.mesh); p.mat.dispose(); }
+    for (const imp of this._impactPool) { this.group.remove(imp.mesh); imp.mat.dispose(); }
+    for (const p of this._particlePool) { this.group.remove(p.mesh); p.mat.dispose(); }
+    this._impactPool.length = 0;
+    this._particlePool.length = 0;
     this.impacts.length = 0;
     this.particles.length = 0;
     this.webCoreGeo.dispose();

@@ -7,6 +7,13 @@
  */
 import * as THREE from 'three';
 
+export const CAMERA_LOOK = Object.freeze({
+  YAW_SENSITIVITY: 0.00272,   // Round 5 (R5-EX3): 0.8× of previous 0.0034
+  PITCH_SENSITIVITY: 0.00208, // Round 5 (R5-EX3): 0.8× of previous 0.0026
+  PITCH_MIN: -1.2,
+  PITCH_MAX: 0.82,
+});
+
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
 }
@@ -55,6 +62,9 @@ export class CameraController {
     // 垂向平滑与碰撞微震
     this._smoothTargetZ = null;
     this._smoothSpringDist = 6.2;
+    this._smoothEyeH = 1.56;
+    this._smoothFocusH = 1.42;
+    this._lastVehicle = null;
     this._bumpTimer = 0;
     this._bumpStrength = 0;
     // 室内自适应最舒适视角：'spacious' 宽敞斜俯视 / 'semi-top' 紧凑斜俯视 / 'first' 窄房间第一人称
@@ -63,6 +73,7 @@ export class CameraController {
     this.effectiveFirstBlend = 0;
     this._autoPinchBlend = 0;
     this._indoorCeilingCap = 2.30;
+    this._sleepingActive = false;
 
     // 抛物线传送飞行状态
     this._flight = null;
@@ -84,7 +95,7 @@ export class CameraController {
   }
 
   setSensitivity(value) {
-    this.sensitivity = clamp(Number(value) || 1, 0.35, 2.0);
+    this.sensitivity = clamp(Number(value) || 1, 0.35, 2.5);
   }
 
   addBump(strength = 0.4) {
@@ -94,11 +105,12 @@ export class CameraController {
     this._bumpTimer = 0.16;
   }
 
-  /** 启动三段式抛物线丝滑传送运镜。 */
+  /** 启动三段式抛物线丝滑传送运镜（P3-12：第一人称下对齐第一人称落地眼位与 FOV，杜绝次帧闪跳）。 */
   startTeleportFlight({ from, to, targetYaw = this.yaw, duration = 1.05 } = {}) {
     const dist = Math.hypot((to.x ?? 0) - (from.x ?? 0), (to.y ?? 0) - (from.y ?? 0));
     const dur = Math.max(0.45, Math.min(1.4, duration));
     const arcHeight = clamp(dist * 0.20, 18, 110);
+    const preserveFirst = this.viewMode === 'first' || this.firstTarget > 0.5;
     this._flight = {
       from: { x: from.x ?? 0, y: from.y ?? 0, z: from.z ?? 0 },
       to: { x: to.x ?? 0, y: to.y ?? 0, z: to.z ?? 0 },
@@ -108,6 +120,7 @@ export class CameraController {
       arcHeight,
       duration: dur,
       elapsed: 0,
+      preserveFirst,
     };
     this._smoothTargetZ = null;
   }
@@ -129,11 +142,15 @@ export class CameraController {
     const e = easeInOutCubic(t);
 
     const endYaw = f.targetYaw;
-    const endPitch = -0.14;
+    const endPitch = f.preserveFirst ? clamp(this.pitch, -0.35, 0.25) : -0.14;
     const endZoom = Math.max(4.8, this.zoomGoal);
     forwardVector(endYaw, endPitch, this._fwd);
-    const endTarget = this._look.set(f.to.x, f.to.y, f.to.z + 1.42);
-    const endCam = this._thirdEye.copy(endTarget).addScaledVector(this._fwd, -endZoom);
+    const endTarget = f.preserveFirst
+      ? this._look.set(f.to.x, f.to.y, f.to.z + 1.56).addScaledVector(this._fwd, 12)
+      : this._look.set(f.to.x, f.to.y, f.to.z + 1.42);
+    const endCam = f.preserveFirst
+      ? this._firstEye.set(f.to.x, f.to.y, f.to.z + 1.56)
+      : this._thirdEye.copy(endTarget).addScaledVector(this._fwd, -endZoom);
 
     // 抛物线高空弧线：起飞 -> 俯瞰校园 -> 俯冲落地
     const lift = Math.sin(t * Math.PI) * f.arcHeight;
@@ -142,15 +159,19 @@ export class CameraController {
     const cz = f.startCam.z + (endCam.z - f.startCam.z) * e + lift;
     this.camera.position.set(cx, cy, cz);
 
-    const tx = f.from.x + (f.to.x - f.from.x) * e;
-    const ty = f.from.y + (f.to.y - f.from.y) * e;
-    const tz = f.from.z + (f.to.z - f.from.z) * e + 1.42 + lift * 0.14;
+    const baseEndLookX = f.preserveFirst ? endTarget.x : f.to.x;
+    const baseEndLookY = f.preserveFirst ? endTarget.y : f.to.y;
+    const baseEndLookZ = f.preserveFirst ? endTarget.z : (f.to.z + 1.42);
+    const tx = f.from.x + (baseEndLookX - f.from.x) * e;
+    const ty = f.from.y + (baseEndLookY - f.from.y) * e;
+    const tz = (f.from.z + 1.42) + (baseEndLookZ - (f.from.z + 1.42)) * e + lift * 0.14;
     this._target.set(tx, ty, tz);
     this.camera.up.set(0, 0, 1);
     this.camera.lookAt(this._target);
 
-    // 动态微增 FOV 强化跃迁速度感
-    const boostFov = 53 + Math.sin(t * Math.PI) * 14;
+    // 动态微增 FOV 强化跃迁速度感；终点无缝衔接当前人称目标 FOV
+    const endBaseFov = f.preserveFirst ? this.firstFovGoal : 53;
+    const boostFov = endBaseFov + Math.sin(t * Math.PI) * 12;
     if (Math.abs(this.camera.fov - boostFov) > 0.05) {
       this.camera.fov = boostFov;
       this.camera.updateProjectionMatrix();
@@ -162,6 +183,12 @@ export class CameraController {
       this.zoomCurrent = endZoom;
       this._smoothTargetZ = f.to.z + 1.42;
       this._smoothSpringDist = endZoom;
+      if (f.preserveFirst) {
+        this.viewMode = 'first';
+        this.firstTarget = 1;
+        this.firstBlend = 1;
+        this.effectiveFirstBlend = 1;
+      }
       this._flight = null;
       return { done: true, progress: 1 };
     }
@@ -170,7 +197,7 @@ export class CameraController {
 
   setRoamPose({ yaw = this.yaw, pitch = this.pitch, zoom = this.zoomGoal } = {}) {
     this.yaw = yaw;
-    this.pitch = clamp(pitch, -1.2, 0.72);
+    this.pitch = clamp(pitch, CAMERA_LOOK.PITCH_MIN, CAMERA_LOOK.PITCH_MAX);
     this.zoomGoal = clamp(zoom, 2.4, 22);
     this.zoomCurrent = this.zoomGoal;
     this._smoothSpringDist = this.zoomGoal;
@@ -247,20 +274,86 @@ export class CameraController {
 
   rotateBy(dx, dy) {
     const s = this.sensitivity;
-    this.yaw += dx * 0.0024 * s;
-    this.pitch = clamp(this.pitch - dy * 0.0020 * s, -1.2, 0.72);
+    this.yaw += dx * CAMERA_LOOK.YAW_SENSITIVITY * s;
+    this.pitch = clamp(this.pitch - dy * CAMERA_LOOK.PITCH_SENSITIVITY * s, CAMERA_LOOK.PITCH_MIN, CAMERA_LOOK.PITCH_MAX);
     this.autoCooldown = 1.15;
+  }
+
+  /**
+   * 无 Pointer Lock 隐藏指针环视专用：
+   * - 仅响应真实鼠标位移（手停即止，绝对零漂移）
+   * - 动态近边防卡死补偿：从屏幕任意坐标向四向边缘移动，水平保证剩余像素足够轻松完成 ≥180° 回头，
+   *   垂直保证必达完整仰角/俯角极限，彻底消除撞到窗口边缘无法回头或调上下视角的问题。
+   */
+  rotateFreeLook(dx, dy, { prevX = null, prevY = null, viewportWidth = 0, viewportHeight = 0 } = {}) {
+    const s = this.sensitivity;
+    const baseYaw = CAMERA_LOOK.YAW_SENSITIVITY * s;
+    const basePitch = CAMERA_LOOK.PITCH_SENSITIVITY * s;
+
+    if (dx !== 0) {
+      let yawGain = baseYaw;
+      if (viewportWidth > 0 && Number.isFinite(prevX)) {
+        const roomX = dx > 0 ? Math.max(0, viewportWidth - prevX) : Math.max(0, prevX);
+        const edgeZone = Math.max(180, viewportWidth * 0.25);
+        if (roomX < edgeZone) {
+          // 仅在靠近目标边缘的 25% 区域内做平滑二次补偿（上限 1.8×），主画面保持完全线性、稳重不发飘
+          const t = 1 - roomX / edgeZone;
+          yawGain = baseYaw * (1 + 0.8 * t * t);
+        }
+      }
+      this.yaw += dx * yawGain;
+    }
+
+    if (dy !== 0) {
+      let pitchGain = basePitch;
+      if (viewportHeight > 0 && Number.isFinite(prevY)) {
+        if (dy > 0) {
+          const roomDown = Math.max(16, viewportHeight - prevY - 16);
+          const pitchRoom = Math.max(0, this.pitch - CAMERA_LOOK.PITCH_MIN);
+          pitchGain = Math.max(basePitch, Math.min(basePitch * 3.8, pitchRoom / roomDown));
+        } else {
+          const roomUp = Math.max(16, prevY - 16);
+          const pitchRoom = Math.max(0, CAMERA_LOOK.PITCH_MAX - this.pitch);
+          pitchGain = Math.max(basePitch, Math.min(basePitch * 3.8, pitchRoom / roomUp));
+        }
+      }
+      this.pitch = clamp(this.pitch - dy * pitchGain, CAMERA_LOOK.PITCH_MIN, CAMERA_LOOK.PITCH_MAX);
+    }
+
+    if (dx !== 0 || dy !== 0) this.autoCooldown = 1.15;
   }
 
   rotateKeys(dt, turn = 0, lookY = 0) {
     if (!turn && !lookY) return;
     this.yaw += turn * 1.55 * dt;
-    this.pitch = clamp(this.pitch + lookY * 1.05 * dt, -1.2, 0.72);
+    this.pitch = clamp(this.pitch + lookY * 1.05 * dt, CAMERA_LOOK.PITCH_MIN, CAMERA_LOOK.PITCH_MAX);
     this.autoCooldown = Math.max(this.autoCooldown, 0.28);
+  }
+
+  /** Round 7/8 Bugfix (#1)：进入宿舍床铺熟睡时瞬时对齐过道正侧面平视相机位，零穿墙过渡帧。 */
+  snapSleepPose({ yaw = this.yaw, pitch = -0.05, zoom = 1.70, focus = null } = {}) {
+    this._sleepingActive = true;
+    this.viewMode = 'third';
+    this.firstTarget = 0;
+    this.firstBlend = 0;
+    this._autoPinchBlend = 0;
+    this.effectiveFirstBlend = 0;
+    this.yaw = yaw;
+    this.pitch = clamp(pitch, CAMERA_LOOK.PITCH_MIN, CAMERA_LOOK.PITCH_MAX);
+    this.zoomGoal = clamp(zoom, 1.35, 2.02);
+    this.zoomCurrent = this.zoomGoal;
+    this._smoothSpringDist = this.zoomGoal;
+    if (focus && Number.isFinite(focus.z)) this._smoothTargetZ = focus.z;
+    this.autoCooldown = 1.5;
   }
 
   handleWheel(deltaY) {
     const dy = clamp(Number(deltaY) || 0, -600, 600);
+    if (this._sleepingActive) {
+      // Round 7/8 Bugfix (#1)：宿舍床上熟睡第三人称观赏态严禁滚轮误切第一人称，安全锁死在过道区间 [1.35, 2.02]
+      this.zoomGoal = clamp(this.zoomGoal * Math.exp(dy * 0.0011), 1.35, 2.02);
+      return this.zoomGoal;
+    }
     if (this.viewMode === 'first') {
       this.firstFovGoal = clamp(this.firstFovGoal + dy * 0.018, 54, 80);
       return this.firstFovGoal;
@@ -271,6 +364,11 @@ export class CameraController {
       this.zoomGoal = 2.4;
       this.zoomCurrent = Math.max(2.4, Math.min(this.zoomCurrent, 3.0));
       this.setViewMode('first');
+      // P2-20：室内滚轮拉近切入第一人称时同步锁定 indoorViewPreset 与 indoorUserLocked
+      if (this.mode === 'indoor-roam') {
+        this.indoorViewPreset = 'first';
+        this.indoorUserLocked = true;
+      }
       return this.zoomGoal;
     }
     this.zoomGoal = raw;
@@ -281,6 +379,7 @@ export class CameraController {
     if (this._flight) return this.camera;
 
     const dt = Math.min(0.05, Math.max(0, Number(dtRaw) || 0));
+    this._sleepingActive = Boolean(ctx.sleeping);
     this.elapsed += dt;
     this.autoCooldown = Math.max(0, this.autoCooldown - dt);
     this.firstBlend = damp(this.firstBlend, this.firstTarget, 9, dt);
@@ -307,36 +406,53 @@ export class CameraController {
     const spiderLift = (ctx.spiderFlight && this.viewMode !== 'first')
       ? Math.min(1.18, Math.max(0.55, this.zoomCurrent * 0.19))
       : 0;
-    const focusHeight = (vehicle === 'shuttle' ? 2.0 : vehicle === 'car' ? 1.48 : vehicle === 'bike' ? 1.32 : 1.42) + spiderLift;
-    const desiredTargetZ = pos.z + focusHeight;
-    if (this._smoothTargetZ === null || Math.abs(desiredTargetZ - this._smoothTargetZ) > 3.0) {
+    const stance = (!vehicle && !ctx.flying && !ctx.seated)
+      ? (ctx.stance === 'prone' ? 'prone' : ctx.stance === 'crouch' ? 'crouch' : 'stand')
+      : 'stand';
+    const targetWalkFocusH = stance === 'prone' ? 0.48 : stance === 'crouch' ? 0.96 : 1.42;
+    const targetWalkEyeH = stance === 'prone' ? 0.42 : stance === 'crouch' ? 1.05 : 1.56;
+    this._smoothFocusH = damp(this._smoothFocusH, targetWalkFocusH, 12, dt);
+    this._smoothEyeH = damp(this._smoothEyeH, targetWalkEyeH, 12, dt);
+
+    const sleepFocus = ctx.sleeping && ctx.sleepFocus ? ctx.sleepFocus : null;
+    const focusHeight = (vehicle === 'shuttle' ? 2.0 : vehicle === 'car' ? 1.48 : vehicle === 'bike' ? 1.32 : ctx.sleeping ? 0.32 : ctx.seated ? 1.08 : this._smoothFocusH) + spiderLift;
+    const desiredTargetZ = sleepFocus && Number.isFinite(sleepFocus.z) ? sleepFocus.z : (pos.z + focusHeight);
+    if (this._lastVehicle !== vehicle) {
+      this._lastVehicle = vehicle;
+      this._smoothTargetZ = desiredTargetZ;
+    } else if (this._smoothTargetZ === null || Math.abs(desiredTargetZ - this._smoothTargetZ) > 3.0) {
       this._smoothTargetZ = desiredTargetZ;
     } else {
       // 垂直阻尼平滑：彻底消除图书馆门前与室内楼梯爬升时的微小抖动
       const zRate = pos.onGround === false ? 22 : 15;
       this._smoothTargetZ = damp(this._smoothTargetZ, desiredTargetZ, zRate, dt);
     }
-    this._target.set(pos.x, pos.y, this._smoothTargetZ);
+    this._target.set(
+      sleepFocus && Number.isFinite(sleepFocus.x) ? sleepFocus.x : pos.x,
+      sleepFocus && Number.isFinite(sleepFocus.y) ? sleepFocus.y : pos.y,
+      this._smoothTargetZ,
+    );
 
     const baseOffset = vehicle === 'shuttle' ? 6.2 : vehicle === 'car' ? 3.4 : vehicle === 'bike' ? 0.65 : 0;
     const speedBoost = vehicle ? Math.min(2.2, speed * 0.1) : Math.min(0.6, speed * 0.05);
-    const maxZoom = this.mode === 'indoor-roam' ? 6.0 : 24;
-    const effectiveGoal = clamp(this.zoomGoal + baseOffset + speedBoost, 2.4, maxZoom);
+    const maxZoom = ctx.sleeping ? 2.02 : (this.mode === 'indoor-roam' ? 6.0 : 24);
+    const minZoom = ctx.sleeping ? 1.35 : 2.4;
+    const effectiveGoal = clamp(this.zoomGoal + baseOffset + speedBoost, minZoom, maxZoom);
     this.zoomCurrent = damp(this.zoomCurrent, effectiveGoal, 7.2, dt);
     if (Math.abs(this.zoomCurrent - effectiveGoal) < 0.001) this.zoomCurrent = effectiveGoal;
 
     forwardVector(this.yaw, this.pitch, this._fwd);
     let desiredDist = this.zoomCurrent;
 
-    // 室内外统一启用 three-mesh-bvh 防穿墙弹簧臂（彻底消除教室转视角被隔墙/斜底板遮挡！）
+    // 室内外统一启用 three-mesh-bvh 防穿墙弹簧臂（上铺熟睡跳过自身床栏 0.72m，避免被护栏顶进脸）
     if ((this.bvhCollider?.ready || this.bvhCollider?.indoorReady) && vehicle !== 'shuttle') {
       this._thirdEye.copy(this._target).addScaledVector(this._fwd, -this.zoomCurrent);
       const isIn = this.mode === 'indoor-roam';
       const safeDist = this.bvhCollider.raycastCamera(
         this._target, this._thirdEye,
-        isIn ? 0.65 : 1.35,
-        isIn ? 0.28 : 0.44,
-        { indoor: isIn },
+        ctx.sleeping ? 1.25 : (isIn ? 0.65 : 1.35),
+        ctx.sleeping ? 0.16 : (isIn ? 0.28 : 0.44),
+        { indoor: isIn, minHitDist: ctx.sleeping ? 0.72 : 0.12 },
       );
       desiredDist = safeDist;
     }
@@ -344,23 +460,36 @@ export class CameraController {
     this._smoothSpringDist = damp(this._smoothSpringDist, desiredDist, springRate, dt);
     this._thirdEye.copy(this._target).addScaledVector(this._fwd, -this._smoothSpringDist);
 
-    // 室内斜俯视天花板安全软上限（严格低于天花板，消除穿楼板遮挡）
-    const ceilCap = this._indoorCeilingCap ?? 2.30;
+    // 室内斜俯视天花板安全软上限（上铺熟睡控制在床垫上方 0.75m 以内，远离 2.95m 天花板）
+    const ceilCap = ctx.sleeping ? 0.75 : (this._indoorCeilingCap ?? 2.30);
     if (this.mode === 'indoor-roam' && this._thirdEye.z > pos.z + ceilCap) {
       this._thirdEye.z = pos.z + ceilCap;
     }
 
-    const groundUnderCamera = this.mode === 'indoor-roam' ? pos.z : this.groundAt(this._thirdEye.x, this._thirdEye.y, pos.z);
+    const groundUnderCamera = this.mode === 'indoor-roam' ? (ctx.sleeping ? pos.z - 0.6 : pos.z) : this.groundAt(this._thirdEye.x, this._thirdEye.y, pos.z);
     if (this._thirdEye.z < groundUnderCamera + 0.35) this._thirdEye.z = groundUnderCamera + 0.35;
 
-    // 极窄房间自动防糊脸（Smart Pinch-to-FirstPerson）：飞行模式下绝不自动切换第一/第三人称！
-    const wantsPinch = !ctx.flying && this.mode === 'indoor-roam' && this.viewMode !== 'first' && this._smoothSpringDist < 1.22;
+    // 极窄房间自动防糊脸（Smart Pinch-to-FirstPerson）：飞行模式或熟睡第三人称观赏模式绝不自动切第一人称！
+    const wantsPinch = !ctx.flying && !ctx.sleeping && this.mode === 'indoor-roam' && this.viewMode !== 'first' && this._smoothSpringDist < 1.22;
     this._autoPinchBlend = damp(this._autoPinchBlend, wantsPinch ? 1 : 0, 12, dt);
     if (Math.abs(this._autoPinchBlend - (wantsPinch ? 1 : 0)) < 0.005) this._autoPinchBlend = wantsPinch ? 1 : 0;
 
-    const eyeH = vehicle === 'shuttle' ? 2.15 : vehicle === 'car' ? 1.38 : vehicle === 'bike' ? 1.38 : 1.56;
+    // U-18：四类载具与落座专属第一人称眼位（沿车头前移防穿车壳黑屏）
+    const eyeH = vehicle === 'shuttle' ? 2.02
+      : vehicle === 'car' ? 1.36
+        : vehicle === 'bike' ? 1.46
+          : ctx.seated ? 1.18 : this._smoothEyeH;
+    const fwdShift = vehicle === 'shuttle' ? 1.15
+      : vehicle === 'car' ? 0.55
+        : vehicle === 'bike' ? 0.22
+          : ctx.seated ? 0.06 : 0;
+    const refH = Number.isFinite(ctx.vehicleHeading) ? ctx.vehicleHeading : this.yaw;
     const smoothEyeZ = this._smoothTargetZ - focusHeight + eyeH;
-    this._firstEye.set(pos.x, pos.y, smoothEyeZ);
+    this._firstEye.set(
+      pos.x + Math.sin(refH) * fwdShift,
+      pos.y + Math.cos(refH) * fwdShift,
+      smoothEyeZ,
+    );
 
     const effective = Math.max(this.firstBlend, this._autoPinchBlend);
     this.effectiveFirstBlend = effective;
@@ -382,7 +511,10 @@ export class CameraController {
 
     const speedFactor = clamp(speed / 15.0, 0, 1);
     const thirdFov = 53 + (vehicle ? speedFactor * 8.0 : speedFactor * 3.0);
-    const firstFov = this.firstFovGoal + (vehicle ? speedFactor * 6.0 : 0);
+    const vehicleBaseFirstFov = vehicle === 'shuttle' ? 78
+      : vehicle === 'car' ? 75
+        : vehicle === 'bike' ? 72 : this.firstFovGoal;
+    const firstFov = vehicleBaseFirstFov + (vehicle ? speedFactor * 5.0 : 0);
     const nextFov = thirdFov + (firstFov - thirdFov) * blend;
     if (Math.abs(this.camera.fov - nextFov) > 0.015) {
       this.camera.fov = nextFov;

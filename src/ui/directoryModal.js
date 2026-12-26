@@ -55,11 +55,14 @@ export class DirectoryModal {
       this._renderResults();
       this._renderDetail(null);
     });
-    this.input.addEventListener('keydown', e => {
+    // P2-22：将键盘导航挂在 this.root 上，避免点击结果行后失去箭头/Enter/Esc 键盘控制
+    this.root.addEventListener('keydown', e => {
+      if (!this.isOpen) return;
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); this.close(); }
       else if (e.key === 'ArrowDown') { e.preventDefault(); this._moveSelection(1); }
       else if (e.key === 'ArrowUp') { e.preventDefault(); this._moveSelection(-1); }
       else if (e.key === 'Enter') {
+        if (e.target instanceof Element && e.target.closest('[data-dir-action], [data-close]')) return;
         e.preventDefault();
         if (this.selectedIndex >= 0) this._activateDefault();
         else if (this.items.length) { this._selectItem(0); }
@@ -71,7 +74,7 @@ export class DirectoryModal {
     });
     this.detailEl.addEventListener('click', e => {
       const btn = e.target.closest('[data-dir-action]');
-      if (!btn) return;
+      if (!btn || btn.disabled) return;
       const item = this.items[this.selectedIndex];
       if (!item) return;
       this._runAction(btn.dataset.dirAction, item);
@@ -148,10 +151,25 @@ export class DirectoryModal {
 
   _selectItem(index, scroll = false) {
     if (index < 0 || index >= this.items.length) return;
+    const prevIdx = this.selectedIndex;
     this.selectedIndex = index;
-    this._renderResults();
+    // P2-22：原地切换 .is-selected 与 aria-selected，严禁整表重绘导致 DOM 重建失焦
+    const nodes = this.resultsEl.querySelectorAll('[data-result-index]');
+    if (nodes.length === this.items.length) {
+      if (prevIdx >= 0 && nodes[prevIdx]) {
+        nodes[prevIdx].classList.remove('is-selected');
+        nodes[prevIdx].setAttribute('aria-selected', 'false');
+      }
+      if (nodes[index]) {
+        nodes[index].classList.add('is-selected');
+        nodes[index].setAttribute('aria-selected', 'true');
+        if (scroll) nodes[index].scrollIntoView({ block: 'nearest' });
+      }
+    } else {
+      this._renderResults();
+      if (scroll) this.resultsEl.querySelector('.is-selected')?.scrollIntoView({ block: 'nearest' });
+    }
     this._renderDetail(this.items[index]);
-    if (scroll) this.resultsEl.querySelector('.is-selected')?.scrollIntoView({ block: 'nearest' });
   }
 
   _renderDetail(item) {
@@ -159,6 +177,8 @@ export class DirectoryModal {
       this.detailEl.innerHTML = this._emptyDetail;
       return;
     }
+    const disAttr = this.canTeleport ? '' : ' disabled';
+    const disCls = this.canTeleport ? '' : ' is-disabled';
     if (item.type === 'station') {
       const st = item.station;
       this.detailEl.innerHTML = `
@@ -168,7 +188,7 @@ export class DirectoryModal {
           <p>此处有 ${st.bikes ?? 2} 辆实体 7MA 小蓝车，带地标指示牌。靠近车辆按 <kbd>F</kbd> 扫码解锁；也可以直接传送到站点。</p>
           <div class="map-side-tags"><span class="side-tag">7MA 小蓝车</span><span class="side-tag">扫码解锁</span><span class="side-tag">可再次骑走</span></div>
           <div class="detail-actions">
-            <button class="primary-button ${this.canTeleport ? '' : 'is-disabled'}" data-dir-action="teleport-station" type="button">${this.canTeleport ? '传送至停放点' : '下车后可传送'}</button>
+            <button class="primary-button${disCls}" data-dir-action="teleport-station" type="button"${disAttr}>${this.canTeleport ? '传送至停放点' : '下车后可传送'}</button>
           </div>
         </div>`;
       return;
@@ -187,14 +207,14 @@ export class DirectoryModal {
             ${access ? `<span class="side-tag">可进入室内</span>` : ''}
           </div>
           <div class="detail-actions">
-            <button class="primary-button ${this.canTeleport ? '' : 'is-disabled'}" data-dir-action="teleport-site" type="button">${this.canTeleport ? '传送至此' : '下车后可传送'}</button>
-            ${access ? '<button class="secondary-button" data-dir-action="indoor" type="button">进入楼内</button>' : ''}
+            <button class="primary-button${disCls}" data-dir-action="teleport-site" type="button"${disAttr}>${this.canTeleport ? '传送至此' : '下车后可传送'}</button>
+            ${access ? `<button class="secondary-button${disCls}" data-dir-action="indoor" type="button"${disAttr}>${this.canTeleport ? '进入楼内' : '下车后可进楼'}</button>` : ''}
             <button class="secondary-button" data-dir-action="map" type="button">在大地图查看</button>
           </div>
         </div>`;
       return;
     }
-    // 档口 / 店铺 / 室内视点（带所属建筑）
+    // 档口 / 店铺 / 室内视点（P2-04 & P2-22：补齐 canTeleport 禁用态与原生 disabled）
     const site = item.site;
     const canEnter = Boolean(site && this.index.getIndoorAccess(site.id));
     this.detailEl.innerHTML = `
@@ -204,8 +224,8 @@ export class DirectoryModal {
         <p>${escapeHtml(item.subtitle || '')}。${canEnter ? '可传送到所属建筑，并直接进入该室内视点。' : '可传送到所属建筑外侧查看。'}</p>
         <div class="map-side-tags"><span class="side-tag">${escapeHtml(item.typeLabel || '点位')}</span>${canEnter ? '<span class="side-tag">三维内景</span>' : ''}</div>
         <div class="detail-actions">
-          ${site ? '<button class="primary-button" data-dir-action="teleport-site" type="button">传送至楼外</button>' : ''}
-          ${canEnter ? '<button class="secondary-button" data-dir-action="indoor-stop" type="button">进入该室内点位</button>' : ''}
+          ${site ? `<button class="primary-button${disCls}" data-dir-action="teleport-site" type="button"${disAttr}>${this.canTeleport ? '传送至楼外' : '下车后可传送'}</button>` : ''}
+          ${canEnter ? `<button class="secondary-button${disCls}" data-dir-action="indoor-stop" type="button"${disAttr}>${this.canTeleport ? '进入该室内点位' : '下车后可进楼'}</button>` : ''}
           ${site ? '<button class="secondary-button" data-dir-action="map" type="button">在大地图查看</button>' : ''}
         </div>
       </div>`;
@@ -232,19 +252,19 @@ export class DirectoryModal {
       if (this.canTeleport) this.close();
       this.callbacks.onTeleport?.({ x: site.x, y: site.y, label: site.name, siteId: site.id });
     } else if (action === 'indoor' && site) {
-      this.close();
-      this.callbacks.onEnterIndoor?.(site.id);
+      const ok = this.callbacks.onEnterIndoor?.(site.id, null, { source: 'ui' });
+      if (ok !== false) this.close();
     } else if (action === 'indoor-stop') {
       const buildingKey = item.buildingKey ?? item.site?.id;
       if (!buildingKey || !this.index.getIndoorAccess(buildingKey)) return;
-      this.close();
-      this.callbacks.onEnterIndoor?.(buildingKey, {
+      const ok = this.callbacks.onEnterIndoor?.(buildingKey, {
         stopName: item.stop?.name ?? item.name,
         level: item.stop?.level,
         eye: item.stop?.eye,
         target: item.stop?.target,
         focus: item.stop?.focus,
-      });
+      }, { source: 'ui' });
+      if (ok !== false) this.close();
     } else if (action === 'map' && site) {
       this.close();
       this.callbacks.onOpenMap?.(site.id);

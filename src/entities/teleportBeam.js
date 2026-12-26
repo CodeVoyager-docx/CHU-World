@@ -1,6 +1,8 @@
 /**
  * hibuaa 风格竖直青金光柱 + 地面扩散光环（约 1.2s 淡出），
  * 以及二段跳 / 起跳使用的轻量粒子反馈。
+ * - 常驻单盏池化 PointLight（intensity=0 休眠），消除增删光源引发的全场景 shader 重编译（P3-01）
+ * - 共享几何与光柱对象池复用，零频繁 GPU buffer 分配/销毁
  */
 import * as THREE from 'three';
 
@@ -58,27 +60,41 @@ function additiveMaterial(params = {}) {
   });
 }
 
+const SPARK_COUNT = 54;
+
 export class TeleportEffectManager {
   constructor(scene) {
     this.scene = scene;
     this.effects = [];
+    this._beamPool = [];
+
+    // 共享几何体（实例销毁时释放，光柱生命周期内复用）
+    this._outerGeo = new THREE.CylinderGeometry(0.68, 0.82, 12, 24, 1, true);
+    this._innerGeo = new THREE.CylinderGeometry(0.22, 0.30, 12, 18, 1, true);
+    this._outerRingGeo = new THREE.PlaneGeometry(3.4, 3.4);
+    this._innerRingGeo = new THREE.PlaneGeometry(1.5, 1.5);
+    this._burstRingGeo = new THREE.RingGeometry(0.28, 0.4, 32);
+
+    // 常驻 1 盏池化点光源，不增删场景灯光数量，彻底杜绝 shader 重编译
+    this.flashLight = new THREE.PointLight(0x59efff, 0, 32, 1.6);
+    this.flashLight.name = 'CHU-World 传送池化光源';
+    this.flashLight.visible = true;
+    this.scene?.add?.(this.flashLight);
   }
 
-  spawnBeam(x, y, z = 0, duration = 1.2) {
+  _acquireBeamRig() {
+    if (this._beamPool.length > 0) {
+      const rig = this._beamPool.pop();
+      rig.group.visible = true;
+      return rig;
+    }
     const group = new THREE.Group();
     group.name = 'CHU-World 光柱传送';
-    group.position.set(x, y, z);
-    const start = performance.now() * 0.001;
 
-    const beamUniforms = (hue) => ({
-      uTime: { value: start },
-      uOpacity: { value: 0 },
-      uHue: { value: hue },
-    });
-    const outerU = beamUniforms(0.15);
-    const innerU = beamUniforms(0.72);
+    const outerU = { uTime: { value: 0 }, uOpacity: { value: 0 }, uHue: { value: 0.15 } };
+    const innerU = { uTime: { value: 0 }, uOpacity: { value: 0 }, uHue: { value: 0.72 } };
     const outer = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.68, 0.82, 12, 24, 1, true),
+      this._outerGeo,
       new THREE.ShaderMaterial({
         uniforms: outerU, vertexShader: beamVertex, fragmentShader: beamFragment,
         transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
@@ -88,7 +104,7 @@ export class TeleportEffectManager {
     outer.position.z = 6;
     outer.renderOrder = 40;
     const inner = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.30, 12, 18, 1, true),
+      this._innerGeo,
       new THREE.ShaderMaterial({
         uniforms: innerU, vertexShader: beamVertex, fragmentShader: beamFragment,
         transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
@@ -104,7 +120,7 @@ export class TeleportEffectManager {
       vertexShader: beamVertex, fragmentShader: ringFragment,
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     });
-    const outerRing = new THREE.Mesh(new THREE.PlaneGeometry(3.4, 3.4), outerRingMat);
+    const outerRing = new THREE.Mesh(this._outerRingGeo, outerRingMat);
     outerRing.position.z = 0.06;
     outerRing.renderOrder = 42;
     const innerRingMat = new THREE.ShaderMaterial({
@@ -112,23 +128,13 @@ export class TeleportEffectManager {
       vertexShader: beamVertex, fragmentShader: ringFragment,
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     });
-    const innerRing = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.5), innerRingMat);
+    const innerRing = new THREE.Mesh(this._innerRingGeo, innerRingMat);
     innerRing.position.z = 0.075;
     innerRing.renderOrder = 43;
     group.add(outerRing, innerRing);
 
-    // 上升星屑
-    const count = 54;
-    const pos = new Float32Array(count * 3);
-    const seed = new Float32Array(count);
-    for (let i = 0; i < count; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const radius = 0.25 + Math.random() * 0.68;
-      pos[i * 3] = Math.cos(angle) * radius;
-      pos[i * 3 + 1] = Math.sin(angle) * radius;
-      pos[i * 3 + 2] = Math.random() * 10.5;
-      seed[i] = Math.random();
-    }
+    const pos = new Float32Array(SPARK_COUNT * 3);
+    const seed = new Float32Array(SPARK_COUNT);
     const sparkGeo = new THREE.BufferGeometry();
     sparkGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     const sparkMat = new THREE.PointsMaterial({
@@ -138,16 +144,49 @@ export class TeleportEffectManager {
     const sparks = new THREE.Points(sparkGeo, sparkMat);
     sparks.renderOrder = 44;
     group.add(sparks);
+    this.scene?.add?.(group);
 
-    const flash = new THREE.PointLight(0x59efff, 0, 32, 1.6);
-    flash.position.z = 2.8;
-    group.add(flash);
+    return {
+      group, outerU, innerU, outerRingMat, innerRingMat,
+      sparks, sparkMat, sparkGeo, seed, outer, inner, outerRing, innerRing,
+    };
+  }
 
-    this.scene.add(group);
+  _disposeBeamRig(rig) {
+    this.scene?.remove?.(rig.group);
+    rig.outer.material.dispose();
+    rig.inner.material.dispose();
+    rig.outerRingMat.dispose();
+    rig.innerRingMat.dispose();
+    rig.sparkGeo.dispose();
+    rig.sparkMat.dispose();
+  }
+
+  spawnBeam(x, y, z = 0, duration = 1.2) {
+    const rig = this._acquireBeamRig();
+    const start = performance.now() * 0.001;
+    rig.group.position.set(x, y, z);
+
+    const pos = rig.sparkGeo.attributes.position.array;
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const radius = 0.25 + Math.random() * 0.68;
+      pos[i * 3] = Math.cos(angle) * radius;
+      pos[i * 3 + 1] = Math.sin(angle) * radius;
+      pos[i * 3 + 2] = Math.random() * 10.5;
+      rig.seed[i] = Math.random();
+    }
+    rig.sparkGeo.attributes.position.needsUpdate = true;
+
     const effect = {
-      kind: 'beam', group, start, duration, elapsed: 0,
-      outerU, innerU, outerRingMat, innerRingMat, sparks, sparkMat, sparkGeo, flash,
-      seed, outer, inner, outerRing, innerRing,
+      kind: 'beam',
+      ...rig,
+      start,
+      duration,
+      elapsed: 0,
+      x,
+      y,
+      z,
     };
     this.effects.push(effect);
     return effect;
@@ -179,11 +218,11 @@ export class TeleportEffectManager {
     points.renderOrder = 45;
     group.add(points);
     const ringMat = additiveMaterial({ color, opacity: 0.75 });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.4, 32), ringMat);
+    const ring = new THREE.Mesh(this._burstRingGeo, ringMat);
     ring.position.z = 0.01;
     ring.renderOrder = 46;
     group.add(ring);
-    this.scene.add(group);
+    this.scene?.add?.(group);
     const effect = {
       kind: 'burst', group, elapsed: 0, duration: strong ? 0.56 : 0.38,
       positions, velocities, geo, mat, ring, ringMat, strong,
@@ -193,6 +232,11 @@ export class TeleportEffectManager {
   }
 
   update(dt) {
+    let maxLightIntensity = 0;
+    let lightX = 0;
+    let lightY = 0;
+    let lightZ = 2.8;
+
     for (let i = this.effects.length - 1; i >= 0; i--) {
       const e = this.effects[i];
       e.elapsed += dt;
@@ -216,13 +260,20 @@ export class TeleportEffectManager {
         e.outer.scale.x = e.outer.scale.y = 0.82 + Math.min(1, t * 1.7) * 0.31;
         e.inner.scale.x = e.inner.scale.y = 0.65 + Math.min(1, t * 1.7) * 0.25;
         const p = e.sparkGeo.attributes.position.array;
-        for (let k = 0; k < p.length / 3; k++) {
+        for (let k = 0; k < SPARK_COUNT; k++) {
           p[k * 3 + 2] += dt * (1.35 + e.seed[k] * 2.05);
           if (p[k * 3 + 2] > 11.5) p[k * 3 + 2] -= 11.2;
         }
         e.sparkGeo.attributes.position.needsUpdate = true;
         e.sparkMat.opacity = opacity * 0.88;
-        e.flash.intensity = 130 * opacity * Math.sin(Math.min(1, t * 2.4) * Math.PI * 0.5);
+
+        const intensity = 130 * opacity * Math.sin(Math.min(1, t * 2.4) * Math.PI * 0.5);
+        if (intensity > maxLightIntensity) {
+          maxLightIntensity = intensity;
+          lightX = e.x;
+          lightY = e.y;
+          lightZ = e.z + 2.8;
+        }
       } else {
         const pos = e.geo.attributes.position.array;
         for (let k = 0; k < e.velocities.length; k++) {
@@ -238,18 +289,56 @@ export class TeleportEffectManager {
         e.ringMat.opacity = (1 - t) * 0.72;
       }
       if (t >= 1) {
-        this.scene.remove(e.group);
-        e.group.traverse(obj => {
-          obj.geometry?.dispose?.();
-          if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose?.());
-          else obj.material?.dispose?.();
-        });
+        if (e.kind === 'beam') {
+          e.group.visible = false;
+          if (this._beamPool.length < 4) {
+            this._beamPool.push(e);
+          } else {
+            this._disposeBeamRig(e);
+          }
+        } else {
+          this.scene?.remove?.(e.group);
+          e.geo.dispose();
+          e.mat.dispose();
+          e.ringMat.dispose();
+        }
         this.effects.splice(i, 1);
+      }
+    }
+
+    if (this.flashLight) {
+      this.flashLight.intensity = maxLightIntensity;
+      if (maxLightIntensity > 0) {
+        this.flashLight.position.set(lightX, lightY, lightZ);
       }
     }
   }
 
   get activeCount() {
     return this.effects.length;
+  }
+
+  dispose() {
+    for (const e of this.effects) {
+      if (e.kind === 'beam') this._disposeBeamRig(e);
+      else {
+        this.scene?.remove?.(e.group);
+        e.geo.dispose();
+        e.mat.dispose();
+        e.ringMat.dispose();
+      }
+    }
+    this.effects.length = 0;
+    for (const rig of this._beamPool) this._disposeBeamRig(rig);
+    this._beamPool.length = 0;
+    if (this.flashLight) {
+      this.scene?.remove?.(this.flashLight);
+      this.flashLight = null;
+    }
+    this._outerGeo.dispose();
+    this._innerGeo.dispose();
+    this._outerRingGeo.dispose();
+    this._innerRingGeo.dispose();
+    this._burstRingGeo.dispose();
   }
 }

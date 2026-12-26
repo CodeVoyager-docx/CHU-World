@@ -231,13 +231,13 @@ function drawStation(ctx, x, y, compact) {
   ctx.restore();
 }
 
-function drawShuttleMarker(ctx, x, y, heading = 0, compact = false) {
+function drawShuttleMarker(ctx, x, y, heading = 0, compact = false, hijacked = false) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(heading);
   const w = compact ? 6 : 9;
   const h = compact ? 10 : 15;
-  ctx.fillStyle = '#0ea5e9';
+  ctx.fillStyle = hijacked ? '#ef4444' : '#0ea5e9';
   ctx.strokeStyle = '#ffffff';
   ctx.lineWidth = 1.6;
   ctx.beginPath();
@@ -257,21 +257,20 @@ export function drawShuttleRoute(ctx, project, loop, { highlight = false, compac
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // 外描边
+  // U-25：官方平面图风格蓝色虚线环线（外层浅白描边 + 内层清晰蓝虚线）
   ctx.beginPath();
   for (let i = 0; i < poly.length; i++) {
     const [sx, sy] = project(poly[i][0], poly[i][1]);
     if (i === 0) ctx.moveTo(sx, sy);
     else ctx.lineTo(sx, sy);
   }
-  ctx.strokeStyle = highlight ? 'rgba(12, 74, 110, 0.72)' : 'rgba(14, 165, 233, 0.25)';
-  ctx.lineWidth = compact ? 3.2 : (highlight ? 7.5 : 4.5);
+  ctx.strokeStyle = highlight ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.56)';
+  ctx.lineWidth = compact ? 3.2 : (highlight ? 6.6 : 4.0);
   ctx.stroke();
 
-  // 内层高亮主线
-  ctx.strokeStyle = highlight ? '#0ea5e9' : 'rgba(14, 165, 233, 0.65)';
-  ctx.lineWidth = compact ? 1.8 : (highlight ? 4.2 : 2.6);
-  if (!highlight) ctx.setLineDash([7, 6]);
+  ctx.strokeStyle = highlight ? '#1d6fd6' : 'rgba(29, 111, 214, 0.82)';
+  ctx.lineWidth = compact ? 1.8 : (highlight ? 3.6 : 2.4);
+  ctx.setLineDash(compact ? [5, 4] : (highlight ? [11, 7] : [8, 6]));
   ctx.stroke();
   ctx.setLineDash([]);
 
@@ -448,12 +447,41 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
     });
   }
 
-  // 实时小白通勤车图标
+  // Round 6 (R6-EX6)：实时全量显示全校每一辆小白车位置与动态尾迹（删除所有脱轨提示标注）
   for (const sh of shuttles) {
-    if (!sh.operating) continue;
+    // 1) 动态尾迹（正常运营或自由驾驶均以清晰浅蓝轨迹线呈现）
+    const trail = sh.hijacked ? sh.offRouteTrail : sh.trail;
+    if (Array.isArray(trail) && trail.length >= 2) {
+      ctx.save();
+      ctx.beginPath();
+      for (let i = 0; i < trail.length; i++) {
+        const [tx, ty] = project(trail[i].x, trail[i].y);
+        if (i === 0) ctx.moveTo(tx, ty);
+        else ctx.lineTo(tx, ty);
+      }
+      ctx.strokeStyle = sh.controlledByPlayer ? 'rgba(37, 99, 235, 0.90)' : 'rgba(14, 165, 233, 0.85)';
+      ctx.lineWidth = compact ? 2.0 : 3.0;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2) 每一辆小白车实时位置与车头方向图标（始终实时显示全部 7 辆，不显示任何脱轨文字提示）
     const [sx, sy] = project(sh.x, sh.y);
     if (sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20) continue;
-    drawShuttleMarker(ctx, sx, sy, sh.heading ?? 0, compact);
+    drawShuttleMarker(ctx, sx, sy, sh.heading ?? 0, compact, false);
+    if (!compact) {
+      const shortName = String(sh.name || '小白').replace(/\s+/g, '');
+      const labelText = sh.controlledByPlayer ? `${shortName}·我在开` : shortName;
+      drawLabel(ctx, labelText, sx, sy + 16, {
+        font: '700 9.5px -apple-system, "PingFang SC", sans-serif',
+        bg: sh.controlledByPlayer ? 'rgba(29, 116, 255, 0.94)' : 'rgba(14, 116, 144, 0.88)',
+        color: '#ffffff',
+        border: 'rgba(255, 255, 255, 0.72)',
+        height: 16,
+      });
+    }
   }
 
   const placedBoxes = [];
@@ -483,12 +511,12 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
     }
   }
 
-  // 标注避让
+  // 标注避让（P2-29：默认「全部」筛选 activeSet===null 时恢复全校建筑名称按重要度避让标注）
   const labelIds = new Set();
   if (options.labelSites) for (const site of options.labelSites) labelIds.add(site.id);
   else if (options.labels) {
     for (const site of model.sites ?? []) {
-      if (activeSet && activeSet.has(site.id)) {
+      if (!activeSet || activeSet.has(site.id)) {
         const [sx, sy] = project(site.x, site.y);
         if (sx > 14 && sy > 14 && sx < width - 14 && sy < height - 14) labelIds.add(site.id);
       }
@@ -498,7 +526,17 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
   if (hoverId) labelIds.add(hoverId);
 
   const siteById = new Map((model.sites ?? []).map(s => [s.id, s]));
-  const orderedIds = [...labelIds].sort((a, b) => (a === selectedId || a === hoverId ? 0 : 1) - (b === selectedId || b === hoverId ? 0 : 1));
+  const sitePriority = id => {
+    if (id === selectedId || id === hoverId) return 0;
+    const s = siteById.get(id);
+    if (!s) return 9;
+    if (s.category === 'landmark' || s.id === 'LIB' || s.id === 'MAKER_CAFE') return 1;
+    if (s.category === 'dining' || s.category === 'sports') return 2;
+    if (s.category === 'teaching') return 3;
+    if (s.category === 'commercial') return 4;
+    return 5;
+  };
+  const orderedIds = [...labelIds].sort((a, b) => sitePriority(a) - sitePriority(b));
   for (const id of orderedIds) {
     const site = siteById.get(id);
     if (!site) continue;
@@ -542,13 +580,31 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
   }
 }
 
+function polygonArea(poly) {
+  const ring = poly?.[0];
+  if (!Array.isArray(ring) || ring.length < 3) return Infinity;
+  let area = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    area += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
+  }
+  return Math.abs(area) * 0.5;
+}
+
 export function hitTestSite(model, x, y, toleranceMeters = 5) {
+  let bestPoly = null, bestArea = Infinity;
   let nearest = null, best = Infinity;
   for (const site of model.sites ?? []) {
-    if (site.polygon && pointInPolygon(x, y, site.polygon)) return site;
+    if (site.polygon && pointInPolygon(x, y, site.polygon)) {
+      const area = polygonArea(site.polygon);
+      if (area < bestArea) {
+        bestArea = area;
+        bestPoly = site;
+      }
+    }
     const d = Math.hypot(site.x - x, site.y - y);
     if (d < best) { best = d; nearest = site; }
   }
+  if (bestPoly) return bestPoly;
   return best <= toleranceMeters ? nearest : null;
 }
 
@@ -556,13 +612,14 @@ export function renderSiteCard(site, options = {}) {
   const tags = [site.group, site.floors ? `${site.floors} 层` : null, site.roomType].filter(Boolean)
     .map(t => `<span class="side-tag">${escapeHtml(t)}</span>`).join('');
   const actionButtons = [];
-  if (options.canTeleport !== false) {
+  const canTp = options.canTeleport !== false;
+  if (canTp) {
     actionButtons.push(`<button class="primary-button" data-map-action="teleport" data-key="${escapeHtml(site.id)}" type="button">传送至正门</button>`);
   } else {
-    actionButtons.push(`<button class="primary-button is-disabled" data-map-action="teleport" data-key="${escapeHtml(site.id)}" type="button" title="骑行/驾车期间不可传送，请先下车">下车后可传送</button>`);
+    actionButtons.push(`<button class="primary-button is-disabled" data-map-action="teleport" data-key="${escapeHtml(site.id)}" type="button" disabled title="骑行/驾车期间不可传送，请先下车">下车后可传送</button>`);
   }
   if (options.indoor) {
-    actionButtons.push(`<button class="secondary-button" data-map-action="indoor" data-key="${escapeHtml(site.id)}" type="button">进入楼内</button>`);
+    actionButtons.push(`<button class="secondary-button ${canTp ? '' : 'is-disabled'}" data-map-action="indoor" data-key="${escapeHtml(site.id)}" type="button"${canTp ? '' : ' disabled title="骑行/驾车期间不可直接进楼，请先下车"'}>${canTp ? '进入楼内' : '下车后可进楼'}</button>`);
   }
   if (options.locate !== false) {
     actionButtons.push(`<button class="secondary-button" data-map-action="locate" data-key="${escapeHtml(site.id)}" type="button">定位</button>`);

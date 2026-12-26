@@ -29,4 +29,20 @@ describe('CHU-World 1.0 极简 HCI 界面结构契约', () => {
     expect(html).toContain('id="settings-outfit"');
     expect(html).toContain('id="settings-theme"');
   });
+
+  it('CHU-World 2.0 设置页顺序为 新手指引（最顶部）-> Contributor -> 版本更新记录 -> 署名提示（最底部）', () => {
+    expect(html).toContain('id="settings-guide-section"');
+    expect(html).toContain('id="settings-version-badge"');
+    expect(html).toContain('id="settings-changelog-section"');
+    expect(html).toContain('id="settings-changelog-list"');
+    expect(html).toContain('id="settings-contributors-section"');
+    expect(html).toContain('id="settings-credits-section"');
+    expect(html).toContain('长大小肥鱼');
+    expect(html).toContain('1512496086');
+    expect(html).toContain('Yuqi Lou');
+    // 新手指引在最顶部，Contributor 在版本更新记录上方，署名与免责提示在最下面
+    expect(html.indexOf('id="settings-guide-section"')).toBeLessThan(html.indexOf('id="settings-time"'));
+    expect(html.indexOf('id="settings-contributors-section"')).toBeLessThan(html.indexOf('id="settings-changelog-section"'));
+    expect(html.indexOf('id="settings-changelog-section"')).toBeLessThan(html.indexOf('id="settings-credits-section"'));
+  });
 });

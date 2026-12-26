@@ -1,6 +1,6 @@
 {
   "name": "CHU-World",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -9,6 +9,7 @@
     "dev": "vite",
     "prebuild": "node scripts/extract-assets.mjs",
     "build": "vite build",
+    "build:single": "npm run build && node scripts/build-single-html.mjs",
     "preview": "vite preview",
     "start": "node scripts/serve-dist.mjs",
     "test": "vitest run",
@@ -16,7 +17,7 @@
   },
   "dependencies": {
     "three": "0.160.0",
-    "three-mesh-bvh": "^0.7.8"
+    "three-mesh-bvh": "^0.8.3"
   },
   "devDependencies": {
     "playwright-core": "^1.52.0",

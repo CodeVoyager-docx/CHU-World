@@ -277,6 +277,19 @@ export class CollisionWorld {
     this.bvh = bvhCollider ?? null;
   }
 
+  setDynamicDoorBlockers(blockers = []) {
+    this.bvh?.setDynamicDoorBlockers?.(blockers);
+  }
+
+  setActivityObstaclesEnabled(mask = 0) {
+    const m = Number(mask) || 0;
+    for (const obs of this.obstacles.values()) {
+      if (obs.activityFlag) {
+        obs.enabled = (obs.activityFlag & m) !== 0;
+      }
+    }
+  }
+
   setDynamicActorsProvider(fn) {
     this.dynamicActorsProvider = typeof fn === 'function' ? fn : null;
   }
@@ -330,8 +343,8 @@ export class CollisionWorld {
     return obs;
   }
 
-  /** 注册或更新旋转矩形 OBB 障碍物（汽车 / 小白通勤车 / 北门大巴 / 长凳）。 */
-  setObbObstacle(id, x, y, halfW, halfL, heading = 0, enabled = true, layer = 'car') {
+  /** 注册或更新旋转矩形 OBB 障碍物（汽车 / 小白通勤车 / 北门大巴 / 长凳 / 动态活动模型）。 */
+  setObbObstacle(id, x, y, halfW, halfL, heading = 0, enabled = true, layer = 'car', activityFlag = 0) {
     const boundingRadius = Math.hypot(halfW, halfL);
     const existing = this.obstacles.get(id);
     if (existing) {
@@ -344,12 +357,13 @@ export class CollisionWorld {
       existing.radius = boundingRadius;
       existing.enabled = enabled;
       existing.layer = layer;
+      existing.activityFlag = Number(activityFlag) || 0;
       this._placeObstacleInGrid(existing);
       return existing;
     }
     const obs = {
       id, kind: 'obb', x, y, halfW, halfL, heading,
-      radius: boundingRadius, enabled, layer, _bucketKey: null,
+      radius: boundingRadius, enabled, layer, activityFlag: Number(activityFlag) || 0, _bucketKey: null,
     };
     this.obstacles.set(id, obs);
     this._placeObstacleInGrid(obs);
@@ -477,10 +491,15 @@ export class CollisionWorld {
     const hits = [];
     let accNx = 0, accNy = 0;
     const hitActors = [];
-    const useBvh = Boolean(this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 44);
-    // v5 纯 3D BVH 权威：步行/骑行 (radius < 1.2) 彻底跳过 2D 建筑多边形空气墙（仅保留图书馆台阶侧护栏与水面），
-    // 让体育馆三门、彩虹桥进修远连廊、修远一/三/四区全部敞开门洞与走廊 100% 真实自由通行！
-    const skip2dBuildings = useBvh && !options.useFullBuildings && radius < 1.2;
+    // P3-05：同步放宽至 108m 覆盖全校最高 91.48m 建筑屋顶
+    const inBvhAltitude = footZ > -8 && footZ < 108;
+    const useBvh = Boolean(this.bvh?.ready && options.useBvh !== false && inBvhAltitude);
+    // P1-07：将 bvhAuthority 与本子步是否运行 runBvhNow 解耦，杜绝奇数子步复活 2D 建筑空气墙
+    const bvhAuthority = options.bvhAuthority !== undefined
+      ? Boolean(options.bvhAuthority)
+      : Boolean(this.bvh?.ready && options.useBvh !== false && inBvhAltitude);
+    // 纯 3D BVH 权威：步行/单车/多圆载具 (radius < 1.2) 或屋顶高空 (footZ >= 3.0) 跳过 2D 建筑多边形空气墙
+    const skip2dBuildings = bvhAuthority && !options.useFullBuildings && (radius < 1.2 || footZ >= 3.0);
 
     for (let pass = 0; pass < 4; pass++) {
       let moved = false;
@@ -511,6 +530,7 @@ export class CollisionWorld {
         const obsList = this._queryObstacles(x, y, radius);
         for (let i = 0; i < obsList.length; i++) {
           const obs = obsList[i];
+          if (options.excludeId && obs.id === options.excludeId) continue;
           if (options.excludeLayer && obs.layer === options.excludeLayer) continue;
           if (obs.kind === 'obb') {
             const res = resolveCircleVsObb(x, y, radius, obs);
@@ -543,26 +563,20 @@ export class CollisionWorld {
         }
       }
 
-      const bounded = this._enforceBoundary(x, y, radius);
-      if (bounded.hit) {
-        x = bounded.x;
-        y = bounded.y;
-        moved = true;
-        hit = true;
-        boundaryHit = true;
-        accNx += bounded.normal[0];
-        accNy += bounded.normal[1];
-      }
+      // U-15：删除边界空气墙与回拉，任意模式均可自由出校
       if (!moved) break;
     }
 
-    // 叠加 three-mesh-bvh 3D 胶囊体精细碰撞（步行收细至肩宽 0.34m，顺滑穿过每一扇敞开玻璃双扇门）
+    // 叠加 three-mesh-bvh 3D 胶囊体精细碰撞
     if (useBvh) {
-      const bvhRadius = radius < 1.2 ? Math.min(radius, 0.34) : Math.min(radius, 0.56);
+      const bvhRadius = Math.min(radius, 0.95);
       const bvhRes = this.bvh.resolveCapsule(x, y, footZ, bvhRadius, options.height ?? 1.65, {
         indoor: false,
         skipRailings: Boolean(options.skipRailings),
         flying: Boolean(options.flying),
+        takeoffZ: options.takeoffZ,
+        prevX: options.prevX,
+        prevY: options.prevY,
       });
       if (bvhRes.hit) {
         x = bvhRes.x;
@@ -574,11 +588,22 @@ export class CollisionWorld {
       }
     }
 
-    // 动态 NPC 柔性分离碰撞
+    // 动态 NPC 碰撞（步行用 0.72 柔性分离；普通汽车用 solidActors=true 执行满额刚性防穿推离）
     if (!options.ignoreActors && this.dynamicActorsProvider) {
       const actors = this.dynamicActorsProvider(x, y, radius + 1.2);
+      const pushFactor = options.solidActors ? 1.02 : 0.72;
+      const normWeight = options.solidActors ? 1.0 : 0.5;
       for (let i = 0; i < actors.length; i++) {
         const a = actors[i];
+        if (
+          !a
+          || a.behavior === 'riding_shuttle'
+          || a.behavior === 'boarding_shuttle'
+          || a.behavior === 'yanked'
+          || a.behavior === 'reclaiming'
+          || a.ridingBus
+          || a.boardingBus
+        ) continue;
         const dx = x - a.x;
         const dy = y - a.y;
         const minDist = radius + (a.radius ?? 0.34);
@@ -586,13 +611,13 @@ export class CollisionWorld {
         if (d < minDist) {
           const nx = d > 1e-5 ? dx / d : 1;
           const ny = d > 1e-5 ? dy / d : 0;
-          const push = (minDist - d) * 0.72;
+          const push = (minDist - d) * pushFactor;
           x += nx * push;
           y += ny * push;
           hit = true;
           actorHit = true;
-          accNx += nx * 0.5;
-          accNy += ny * 0.5;
+          accNx += nx * normWeight;
+          accNy += ny * normWeight;
           if (hitActors.length < 4) hitActors.push({ actor: a, nx: -nx, ny: -ny, push: minDist - d });
         }
       }
@@ -626,15 +651,20 @@ export class CollisionWorld {
     const hits = [];
     const hitActors = [];
 
-    const bvhEnabled = this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 44;
+    const bvhEnabled = Boolean(this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 108);
     const subStepBvhInterval = distance > 0.35 ? 2 : 1;
 
     for (let i = 0; i < steps; i++) {
       const runBvhNow = bvhEnabled && (i === steps - 1 || (i % subStepBvhInterval === 0));
       const runActorsNow = i === steps - 1;
+      const prevX = cx;
+      const prevY = cy;
       const res = this.resolvePoint(cx + stepX, cy + stepY, radius, types, footZ, {
         ...options,
         useBvh: runBvhNow,
+        bvhAuthority: bvhEnabled,
+        prevX,
+        prevY,
         ignoreActors: options.ignoreActors || !runActorsNow,
       });
       cx = res.x;
@@ -661,8 +691,85 @@ export class CollisionWorld {
     };
   }
 
-  /** 室内漫游约束：v5 真实建筑以 3D BVH 为唯一墙体/家具权威（freeBvhIndoor），独立教室世界保留多边形围栏。 */
-  constrainInsideBuilding(x, y, dx, dy, radius = 0.42, polygon = null, inset = 0.42, footZ = 0, options = {}) {
+  /**
+   * U-08：多圆近似 OBB 载具移动（汽车三圆 / 单车双圆），紧贴车身轮廓且高速分步零隧穿。
+   */
+  moveMultiCircle(x, y, dx, dy, heading = 0, footprints = [], types = ['building', 'water'], footZ = 0, options = {}) {
+    if (options.flying) {
+      return {
+        x: x + dx, y: y + dy, dx, dy,
+        hit: false, boundaryHit: false, buildingHit: false, waterHit: false, obstacleHit: false, actorHit: false,
+        hitActors: [], normal: [0, 0], hits: [],
+      };
+    }
+    if (!footprints || !footprints.length) {
+      return this.moveCircle(x, y, dx, dy, 0.5, types, footZ, options);
+    }
+    let minR = Infinity;
+    for (let i = 0; i < footprints.length; i++) {
+      if (footprints[i].r < minR) minR = footprints[i].r;
+    }
+    const distance = Math.hypot(dx, dy);
+    const maxStep = Math.max(0.16, minR * 0.48);
+    const steps = distance < 1e-9 ? 1 : Math.min(48, Math.max(1, Math.ceil(distance / maxStep)));
+    const stepX = distance < 1e-9 ? 0 : dx / steps;
+    const stepY = distance < 1e-9 ? 0 : dy / steps;
+    const sinH = Math.sin(heading);
+    const cosH = Math.cos(heading);
+    const bvhEnabled = Boolean(this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 108);
+
+    let cx = x;
+    let cy = y;
+    let hit = false, boundaryHit = false, buildingHit = false, waterHit = false, obstacleHit = false, actorHit = false;
+    let accNx = 0, accNy = 0;
+    const hits = [];
+    const hitActors = [];
+
+    for (let s = 0; s < steps; s++) {
+      const prevCx = cx;
+      const prevCy = cy;
+      cx += stepX;
+      cy += stepY;
+      const runActorsNow = Boolean(options.solidActors) || s === steps - 1;
+      for (let f = 0; f < footprints.length; f++) {
+        const fp = footprints[f];
+        const offX = sinH * fp.offset;
+        const offY = cosH * fp.offset;
+        const res = this.resolvePoint(cx + offX, cy + offY, fp.r, types, footZ, {
+          ...options,
+          useBvh: bvhEnabled,
+          bvhAuthority: bvhEnabled,
+          prevX: prevCx + offX,
+          prevY: prevCy + offY,
+          ignoreActors: options.ignoreActors || !runActorsNow,
+        });
+        if (res.hit) {
+          cx = res.x - offX;
+          cy = res.y - offY;
+          hit = true;
+          boundaryHit ||= res.boundaryHit;
+          buildingHit ||= res.buildingHit;
+          waterHit ||= res.waterHit;
+          obstacleHit ||= res.obstacleHit;
+          actorHit ||= res.actorHit;
+          accNx += res.normal[0];
+          accNy += res.normal[1];
+          if (hits.length < 24) hits.push(...res.hits.slice(0, 24 - hits.length));
+          if (res.hitActors?.length && hitActors.length < 4) hitActors.push(...res.hitActors);
+        }
+      }
+    }
+
+    const nLen = Math.hypot(accNx, accNy);
+    const normal = nLen > 1e-6 ? [accNx / nLen, accNy / nLen] : [0, 0];
+    return {
+      x: cx, y: cy, dx: cx - x, dy: cy - y,
+      hit, boundaryHit, buildingHit, waterHit, obstacleHit, actorHit, hitActors, normal, hits,
+    };
+  }
+
+  /** 室内漫游约束：v5 真实建筑以 3D BVH 为唯一墙体/家具权威（freeBvhIndoor），P1-09 补齐位移子步防冲刺穿门/薄墙。 */
+  constrainInsideBuilding(x, y, dx, dy, radius = 0.32, polygon = null, inset = 0.42, footZ = 0, options = {}) {
     // 飞行模式：彻底解除室内多边形围栏与墙体空气墙，允许自由飞出阳台/楼顶并登上任意屋顶
     if (options.flying) {
       return {
@@ -670,67 +777,89 @@ export class CollisionWorld {
         hit: false, actorHit: false, hitActors: [], normal: [0, 0],
       };
     }
-    let targetX = x + dx;
-    let targetY = y + dy;
+    const distance = Math.hypot(dx, dy);
+    const maxStep = Math.max(0.14, radius * 0.45);
+    const steps = distance < 1e-9 ? 1 : Math.min(32, Math.max(1, Math.ceil(distance / maxStep)));
+    const stepX = distance < 1e-9 ? 0 : dx / steps;
+    const stepY = distance < 1e-9 ? 0 : dy / steps;
+
+    let curX = x;
+    let curY = y;
     let hit = false;
     let accNx = 0, accNy = 0;
     const hitActors = [];
     const useFreeBvh = Boolean(options.freeBvhIndoor && this.bvh?.ready);
     const poly = useFreeBvh ? null : toPolygon(polygon);
 
-    if (poly) {
-      if (pointInPolygon(targetX, targetY, poly)) {
-        const near = closestPointOnPolygon(targetX, targetY, poly);
-        const minClear = Math.max(radius, inset);
-        if (near.distance < minClear) {
-          const nx = (targetX - near.x) / Math.max(near.distance, 1e-6);
-          const ny = (targetY - near.y) / Math.max(near.distance, 1e-6);
-          const px = near.x + nx * minClear;
-          const py = near.y + ny * minClear;
-          if (pointInPolygon(px, py, poly)) {
-            targetX = px; targetY = py;
-            hit = true; accNx += nx; accNy += ny;
+    for (let s = 0; s < steps; s++) {
+      const prevX = curX;
+      const prevY = curY;
+      let targetX = curX + stepX;
+      let targetY = curY + stepY;
+
+      if (poly) {
+        if (pointInPolygon(targetX, targetY, poly)) {
+          const near = closestPointOnPolygon(targetX, targetY, poly);
+          const minClear = Math.max(radius, inset);
+          if (near.distance < minClear) {
+            const nx = (targetX - near.x) / Math.max(near.distance, 1e-6);
+            const ny = (targetY - near.y) / Math.max(near.distance, 1e-6);
+            const px = near.x + nx * minClear;
+            const py = near.y + ny * minClear;
+            if (pointInPolygon(px, py, poly)) {
+              targetX = px; targetY = py;
+              hit = true; accNx += nx; accNy += ny;
+            }
+          }
+        } else if (pointInPolygon(curX + stepX, curY, poly)) {
+          targetX = curX + stepX; targetY = curY;
+          hit = true; accNy += stepY > 0 ? -1 : 1;
+        } else if (pointInPolygon(curX, curY + stepY, poly)) {
+          targetX = curX; targetY = curY + stepY;
+          hit = true; accNx += stepX > 0 ? -1 : 1;
+        } else if (pointInPolygon(curX, curY, poly)) {
+          targetX = curX; targetY = curY;
+          hit = true; accNx += stepX > 0 ? -1 : 1; accNy += stepY > 0 ? -1 : 1;
+        } else {
+          const nearOut = closestPointOnPolygon(curX, curY, poly);
+          const [ix, iy] = edgeOutwardNormal(curX, curY, poly, nearOut);
+          const safeDist = Math.max(radius, inset);
+          const rx = nearOut.x - ix * safeDist;
+          const ry = nearOut.y - iy * safeDist;
+          if (pointInPolygon(rx, ry, poly)) { targetX = rx; targetY = ry; }
+          else { targetX = nearOut.x; targetY = nearOut.y; }
+          hit = true; accNx -= ix; accNy -= iy;
+        }
+      }
+
+      // 室内外墙/隔墙、动态教室门与家具 3D BVH 碰撞（传入 prevX/prevY 防冲刺穿门/薄墙）
+      if (this.bvh && (useFreeBvh || this.bvh.indoorReady || this.bvh._dynamicDoorBlockers?.length > 0) && options.useIndoorBvh !== false) {
+        const bvhR = useFreeBvh ? Math.min(radius, 0.32) : Math.min(radius, 0.34);
+        const res = this.bvh.resolveCapsule(targetX, targetY, footZ, bvhR, 1.62, {
+          indoor: true,
+          skipRailings: Boolean(options.skipRailings),
+          flying: Boolean(options.flying),
+          takeoffZ: options.takeoffZ,
+          prevX,
+          prevY,
+        });
+        if (res.hit) {
+          if (!poly || pointInPolygon(res.x, res.y, poly)) {
+            targetX = res.x;
+            targetY = res.y;
+            hit = true;
+            accNx += res.normal[0];
+            accNy += res.normal[1];
           }
         }
-      } else if (pointInPolygon(x + dx, y, poly)) {
-        targetX = x + dx; targetY = y;
-        hit = true; accNy += dy > 0 ? -1 : 1;
-      } else if (pointInPolygon(x, y + dy, poly)) {
-        targetX = x; targetY = y + dy;
-        hit = true; accNx += dx > 0 ? -1 : 1;
-      } else if (pointInPolygon(x, y, poly)) {
-        targetX = x; targetY = y;
-        hit = true; accNx += dx > 0 ? -1 : 1; accNy += dy > 0 ? -1 : 1;
-      } else {
-        const nearOut = closestPointOnPolygon(x, y, poly);
-        const [ix, iy] = edgeOutwardNormal(x, y, poly, nearOut);
-        const safeDist = Math.max(radius, inset);
-        const rx = nearOut.x - ix * safeDist;
-        const ry = nearOut.y - iy * safeDist;
-        if (pointInPolygon(rx, ry, poly)) { targetX = rx; targetY = ry; }
-        else { targetX = nearOut.x; targetY = nearOut.y; }
-        hit = true; accNx -= ix; accNy -= iy;
       }
+
+      curX = targetX;
+      curY = targetY;
     }
 
-    // 室内外墙/隔墙与家具 3D BVH 碰撞（freeBvhIndoor 时同步校验 wallBvh 与 indoorWallBvh）
-    if (this.bvh && (useFreeBvh || this.bvh.indoorReady) && options.useIndoorBvh !== false) {
-      const bvhR = useFreeBvh ? Math.min(radius, 0.34) : Math.min(radius, 0.38);
-      const res = this.bvh.resolveCapsule(targetX, targetY, footZ, bvhR, 1.62, {
-        indoor: true,
-        skipRailings: Boolean(options.skipRailings),
-        flying: Boolean(options.flying),
-      });
-      if (res.hit) {
-        if (!poly || pointInPolygon(res.x, res.y, poly)) {
-          targetX = res.x;
-          targetY = res.y;
-          hit = true;
-          accNx += res.normal[0];
-          accNy += res.normal[1];
-        }
-      }
-    }
+    let targetX = curX;
+    let targetY = curY;
 
     // 室内 NPC 礼让分离碰撞（修复图七狭窄走廊 NPC 挡路过不去）：
     // 缩小阻挡半径为 0.18m，反推力降至 0.12，并让被碰到的室内 NPC 主动侧身让路！
@@ -776,26 +905,36 @@ export class CollisionWorld {
 
   isSafe(x, y, margin = 1.5, options = {}) {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
-    if (!this.isInsideBoundary(x, y)) return false;
-    if (this.boundary && this.distanceToBoundary(x, y) < 0.12) return false;
+    if (!options.allowOutsideBoundary) {
+      if (!this.isInsideBoundary(x, y)) return false;
+      if (this.boundary && this.distanceToBoundary(x, y) < 0.12) return false;
+    }
     const nearby = this.query(x, y, margin + 0.5);
     for (const collider of nearby) {
       if (polygonCollision(x, y, margin, collider.polygon)) return false;
     }
     if (!options.ignoreObstacles) {
       for (const obs of this._queryObstacles(x, y, margin)) {
-        if (obs.layer === 'prop' || obs.layer === 'bike') continue;
-        if (Math.hypot(x - obs.x, y - obs.y) < obs.radius + margin) return false;
+        if (obs.layer === 'prop') continue;
+        if (obs.layer === 'bike' && !options.checkBikes) continue;
+        if (obs.layer === 'bush' && !options.checkBushes) continue;
+        if (obs.kind === 'obb') {
+          if (resolveCircleVsObb(x, y, margin, obs)) return false;
+        } else if (Math.hypot(x - obs.x, y - obs.y) < obs.radius + margin) {
+          return false;
+        }
       }
     }
     return true;
   }
 
-  findNearestSafeGround(x, y, margin = 1.5) {
+  findNearestSafeGround(x, y, margin = 1.5, options = {}) {
     const safeMargin = Number.isFinite(margin) ? Math.max(0.1, margin) : 1.5;
     const sx = Number.isFinite(x) ? x : this.fallback.x;
     const sy = Number.isFinite(y) ? y : this.fallback.y;
-    if (this.isSafe(sx, sy, safeMargin)) return { x: sx, y: sy, changed: false, distance: 0, margin: safeMargin };
+    const allowOutside = Boolean(options.allowOutsideBoundary || (this.boundary && !this.isInsideBoundary(sx, sy)));
+    const safeOpts = allowOutside ? { allowOutsideBoundary: true } : {};
+    if (this.isSafe(sx, sy, safeMargin, safeOpts)) return { x: sx, y: sy, changed: false, distance: 0, margin: safeMargin };
 
     const angles = 24;
     const step = 0.75;
@@ -806,7 +945,7 @@ export class CollisionWorld {
         const angle = phase + (i * Math.PI * 2) / angles;
         const cx = sx + Math.cos(angle) * radius;
         const cy = sy + Math.sin(angle) * radius;
-        if (this.isSafe(cx, cy, safeMargin)) {
+        if (this.isSafe(cx, cy, safeMargin, safeOpts)) {
           return { x: cx, y: cy, changed: true, distance: radius, margin: safeMargin };
         }
       }

@@ -29,19 +29,31 @@ describe('爽快漫游速度 / 零反弹 / 持续 Shift 冲刺 / 电动单车物
     expect(p.jumpCount).toBe(0);
   });
 
-  it('撞墙与东门边界时法向速度归零，绝不产生反向弹飞速度', () => {
+  it('撞实心墙时法向速度归零绝不弹飞，且越过校园原边界可自由出校（U-15）', () => {
     const world = new CollisionWorld({
+      buildings: [{ id: 'WALL1', name: '东侧实心墙', polygon: [[[20, -20], [26, -20], [26, 20], [20, 20]]] }],
       boundary: [[[-20, -20], [20, -20], [20, 20], [-20, 20]]],
     });
-    const p = createPlayerState(19.8, 0, 0, Math.PI / 2);
-    let everHitBoundary = false;
+    const p = createPlayerState(19.5, 0, 0, Math.PI / 2);
+    let everHitWall = false;
     for (let i = 0; i < 60; i++) {
       stepWalk(p, { forward: 1, strafe: 0, run: true, yaw: Math.PI / 2 }, 1 / 60, world);
-      if (p.boundaryHit) everHitBoundary = true;
+      if (p.collisionHit) everHitWall = true;
       expect(p.vx).toBeGreaterThanOrEqual(-0.01);
       expect(p.x).toBeLessThanOrEqual(20.0);
     }
-    expect(everHitBoundary).toBe(true);
+    expect(everHitWall).toBe(true);
+
+    // U-15：无建筑阻挡的方向越过原校园边界可自由出校不弹回
+    const freeWorld = new CollisionWorld({
+      boundary: [[[-20, -20], [20, -20], [20, 20], [-20, 20]]],
+    });
+    const pOut = createPlayerState(19.5, 0, 0, Math.PI / 2);
+    for (let i = 0; i < 60; i++) {
+      stepWalk(pOut, { forward: 1, strafe: 0, run: true, yaw: Math.PI / 2 }, 1 / 60, freeWorld);
+    }
+    expect(pOut.boundaryHit).toBe(false);
+    expect(pOut.x).toBeGreaterThan(25);
   });
 
   it('7MA 单车持续按住 Shift 15 秒绝不掉速，电动单车速度更快', () => {
@@ -96,15 +108,20 @@ describe('爽快漫游速度 / 零反弹 / 持续 Shift 冲刺 / 电动单车物
     expect(p.z).toBeCloseTo(4.36, 2);
   });
 
-  it('跳出高处建筑或楼梯护栏自动进入飞行模式，支持 Space 上升 / C 下降 / 悬停 / 落地退出', () => {
-    // 室内跳出 2F 护栏进入悬空区域
-    const p = createPlayerState(0, 0.2, 4.42, 0);
+  it('高处跳出护栏且持续悬空超过阈值后自动进入飞行模式，支持 Space 上升 / C 下降 / 悬停 / 落地退出', () => {
+    // 室内跳出高层护栏进入悬空区域，超过 AUTO_FLIGHT_AIR_TIME 后自动进入飞行
+    const p = createPlayerState(0, 0.2, 24.0, 0);
     const opts = {
-      floorZ: 4.42,
-      indoorFloorSampler: (x, y) => (y < 0.8 ? 4.42 : null),
+      floorZ: 24.0,
+      indoorFloorSampler: (x, y) => (y < 0.8 ? 24.0 : null),
     };
     stepWalk(p, { forward: 1, yaw: 0, jumpPressed: true }, 1 / 60, null, null, opts);
-    for (let i = 0; i < 30 && !p.flying; i++) {
+    for (let i = 0; i < 30; i++) {
+      stepWalk(p, { forward: 1, yaw: 0 }, 1 / 60, null, null, opts);
+    }
+    // 短时悬空（0.5s < 阈值）不误判入飞
+    expect(p.flying).toBe(false);
+    for (let i = 0; i < 120 && !p.flying; i++) {
       stepWalk(p, { forward: 1, yaw: 0 }, 1 / 60, null, null, opts);
     }
     expect(p.flying).toBe(true);
@@ -118,15 +135,15 @@ describe('爽快漫游速度 / 零反弹 / 持续 Shift 冲刺 / 电动单车物
     for (let i = 0; i < 10; i++) stepWalk(p, {}, 1 / 60, null, null, opts);
     expect(p.z).toBeCloseTo(zTop, 3);
 
-    // 室外降落到地面后自动退出飞行
-    const elev = (x, y) => (y < 0.8 ? 4.5 : 0.0);
-    const pOut = createPlayerState(0, 0.3, 4.5, 0);
+    // 室外从高楼跳落持续悬空超过阈值后自动入飞，降落到地面后自动退出飞行
+    const elev = (x, y) => (y < 0.8 ? 25.0 : 0.0);
+    const pOut = createPlayerState(0, 0.3, 25.0, 0);
     stepWalk(pOut, { forward: 1, yaw: 0, jumpPressed: true }, 1 / 60, null, elev);
-    for (let i = 0; i < 30 && !pOut.flying; i++) {
+    for (let i = 0; i < 150 && !pOut.flying; i++) {
       stepWalk(pOut, { forward: 1, yaw: 0 }, 1 / 60, null, elev);
     }
     expect(pOut.flying).toBe(true);
-    for (let i = 0; i < 120 && pOut.flying; i++) {
+    for (let i = 0; i < 300 && pOut.flying; i++) {
       stepWalk(pOut, { flyDown: true }, 1 / 60, null, elev);
     }
     expect(pOut.flying).toBe(false);

@@ -78,12 +78,12 @@ describe('2D 圆—多边形碰撞与滑墙', () => {
     expect(onCorridor.waterHit).toBe(false);
   });
 
-  it('校园电子围栏在越界时把角色温和夹回校内', () => {
+  it('U-15：已删除边界空气墙与回拉，角色可自由走出校园边界且 isInsideBoundary 仍可查询状态', () => {
     const world = makeWorld();
-    const res = world.moveCircle(49.5, 0, 3, 0, 0.55);
-    expect(res.boundaryHit).toBe(true);
-    expect(pointInPolygon(res.x, res.y, rect(-50, -50, 50, 50))).toBe(true);
-    expect(res.x).toBeLessThan(50);
+    const res = world.moveCircle(49.5, 0, 3, 0, 0.32);
+    expect(res.boundaryHit).toBe(false);
+    expect(res.x).toBeGreaterThan(51.5);
+    expect(world.isInsideBoundary(res.x, res.y)).toBe(false);
   });
 });
 

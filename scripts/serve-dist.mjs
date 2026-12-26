@@ -4,7 +4,7 @@
  * 零外部依赖；对 .gz 资产返回 application/octet-stream 且不附带 Content-Encoding，避免双重解压。
  */
 import http from 'node:http';
-import { existsSync, createReadStream, statSync } from 'node:fs';
+import { existsSync, createReadStream, readFileSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,16 @@ const root = path.resolve(here, '..');
 const distDir = path.join(root, 'dist');
 const manifestPath = path.join(root, 'public', 'assets', 'manifest.json');
 const distIndexPath = path.join(distDir, 'index.html');
+const distManifestPath = path.join(distDir, 'assets', 'manifest.json');
+
+function readAppVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+    return pkg.version || '2.0.0';
+  } catch {
+    return '2.0.0';
+  }
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -35,14 +45,16 @@ const MIME_TYPES = {
 };
 
 function ensureBuilt() {
-  const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const isWin = process.platform === 'win32';
+  const npmCmd = isWin ? 'npm.cmd' : 'npm';
+  const spawnOpts = { cwd: root, stdio: 'inherit', shell: isWin };
   // 若已打包好 dist/index.html 与 dist/assets/manifest.json，直接秒开（发给同学免装 Node 依赖或无源 HTML 都能玩！）
-  if (existsSync(distIndexPath) && existsSync(path.join(distDir, 'assets', 'manifest.json'))) {
+  if (existsSync(distIndexPath) && existsSync(distManifestPath)) {
     return;
   }
   if (!existsSync(path.join(root, 'node_modules'))) {
     console.log('[CHU-World] 检测到首次运行，正在安装依赖…');
-    const r = spawnSync(npmCmd, ['install'], { cwd: root, stdio: 'inherit' });
+    const r = spawnSync(npmCmd, ['install'], spawnOpts);
     if (r.status !== 0) process.exit(r.status || 1);
   }
   if (!existsSync(manifestPath)) {
@@ -50,27 +62,42 @@ function ensureBuilt() {
     const r = spawnSync(process.execPath, [path.join(root, 'scripts', 'extract-assets.mjs')], { cwd: root, stdio: 'inherit' });
     if (r.status !== 0) process.exit(r.status || 1);
   }
-  if (!existsSync(distIndexPath)) {
-    console.log('[CHU-World] 未发现 dist/，正在自动构建生产包…');
-    const r = spawnSync(npmCmd, ['run', 'build'], { cwd: root, stdio: 'inherit' });
+  if (!existsSync(distIndexPath) || !existsSync(distManifestPath)) {
+    console.log('[CHU-World] 检测到 dist/ 缺失或不完整，正在自动构建生产包…');
+    const r = spawnSync(npmCmd, ['run', 'build'], spawnOpts);
     if (r.status !== 0) process.exit(r.status || 1);
   }
 }
 
-function safeResolve(urlPath) {
+export function parsePort(raw, fallback = 4173) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 65535) return fallback;
+  return n;
+}
+
+export function safeResolve(urlPath, baseDir = distDir) {
   let decoded;
   try {
     decoded = decodeURIComponent((urlPath || '/').split('?')[0].split('#')[0]);
   } catch {
-    return null;
+    return { status: 400, filePath: null };
   }
+  if (decoded.includes('\0')) {
+    return { status: 400, filePath: null };
+  }
+  const normalizedBase = path.resolve(baseDir);
+  const indexTarget = path.join(normalizedBase, 'index.html');
   if (decoded === '/' || decoded === '') decoded = '/index.html';
-  const candidate = path.normalize(path.join(distDir, decoded));
-  if (!candidate.startsWith(distDir + path.sep) && candidate !== distIndexPath) return null;
-  return candidate;
+  const candidate = path.resolve(normalizedBase, `.${decoded.startsWith('/') ? decoded : `/${decoded}`}`);
+  if (!candidate.startsWith(normalizedBase + path.sep) && candidate !== indexTarget) {
+    return { status: 403, filePath: null };
+  }
+  return { status: 200, filePath: candidate };
 }
 
-function createStaticServer() {
+export function createStaticServer(baseDir = distDir) {
+  const indexPath = path.join(path.resolve(baseDir), 'index.html');
   return http.createServer((req, res) => {
     const method = req.method || 'GET';
     if (method !== 'GET' && method !== 'HEAD') {
@@ -78,19 +105,39 @@ function createStaticServer() {
       res.end('Method Not Allowed');
       return;
     }
-    let filePath = safeResolve(req.url);
-    if (!filePath || !existsSync(filePath) || statSync(filePath).isDirectory()) {
+    const resolved = safeResolve(req.url, baseDir);
+    if (resolved.status !== 200 || !resolved.filePath) {
+      res.writeHead(resolved.status === 400 ? 400 : 403, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(resolved.status === 400 ? 'Bad Request' : 'Forbidden');
+      return;
+    }
+
+    let filePath = resolved.filePath;
+    let stat = null;
+    try {
+      stat = statSync(filePath);
+    } catch {
+      stat = null;
+    }
+
+    if (!stat || stat.isDirectory()) {
       const clean = (req.url || '').split('?')[0];
       if (!clean.startsWith('/assets/') && !path.extname(clean)) {
-        filePath = distIndexPath;
-      } else {
+        filePath = indexPath;
+        try {
+          stat = statSync(filePath);
+        } catch {
+          stat = null;
+        }
+      }
+      if (!stat || stat.isDirectory()) {
         res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Not Found');
         return;
       }
     }
+
     const ext = path.extname(filePath).toLowerCase();
-    const stat = statSync(filePath);
     const mime = MIME_TYPES[ext] || 'application/octet-stream';
     const headers = {
       'Content-Type': mime,
@@ -103,13 +150,28 @@ function createStaticServer() {
       res.end();
       return;
     }
-    createReadStream(filePath).pipe(res);
+    const stream = createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+      } else {
+        res.destroy();
+      }
+    });
+    res.on('close', () => {
+      if (!stream.destroyed) stream.destroy();
+    });
+    stream.pipe(res);
   });
 }
 
 async function isCHUWorldRunning(port) {
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/`, { method: 'HEAD' });
+    const res = await fetch(`http://127.0.0.1:${port}/`, {
+      method: 'HEAD',
+      signal: AbortSignal.timeout(1500),
+    });
     return res.ok && res.headers.get('x-chu-world-server') === '1';
   } catch {
     return false;
@@ -146,8 +208,8 @@ async function tryListen(server, port) {
 
 async function main() {
   ensureBuilt();
-  const basePort = Number(process.env.PORT || 4173);
-  const maxPort = basePort + 17;
+  const basePort = parsePort(process.env.PORT, 4173);
+  const maxPort = Math.min(65535, basePort + 17);
 
   if (await isCHUWorldRunning(basePort)) {
     const url = `http://127.0.0.1:${basePort}`;
@@ -181,8 +243,9 @@ async function main() {
   }
 
   const url = `http://127.0.0.1:${chosenPort}`;
+  const appVersion = readAppVersion();
   console.log(`\n========================================`);
-  console.log(`  CHU-World 1.0 长安大学渭水校区 3D 校园漫游`);
+  console.log(`  CHU-World ${appVersion} 长安大学渭水校区 3D 校园漫游`);
   console.log(`  已启动：${url}`);
   console.log(`  关闭方式：在此窗口按 Ctrl + C 即可退出`);
   console.log(`========================================\n`);
@@ -197,7 +260,10 @@ async function main() {
   process.on('SIGTERM', shutdown);
 }
 
-main().catch(err => {
-  console.error('[CHU-World] 启动失败：', err);
-  process.exit(1);
-});
+const isDirectEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectEntry) {
+  main().catch(err => {
+    console.error('[CHU-World] 启动失败：', err);
+    process.exit(1);
+  });
+}

@@ -164,19 +164,20 @@ async function run() {
   const libGroundZ = await page.evaluate(() => window.__CHUWorld.sampleGround(-3, 28, 0));
   check(libGroundZ >= 0 && libGroundZ < 0.6, '图书馆南广场地面高程异常', String(libGroundZ));
 
+  // U-15：东门越过原校园边界可自由出校零弹回，北侧越界也有稳定基础地面支撑
   await page.evaluate(() => window.__CHUWorld.setPose({ x: 865.0, y: -45.0, z: 0, yaw: Math.PI / 2, pitch: -0.14, zoom: 6.2 }));
   await sleep(150);
-  await holdKeys(['w'], 700, true);
+  await holdKeys(['w'], 900, true);
   const eastAfter = await getState();
-  check(eastAfter.velocity[0] >= -0.05 && eastAfter.position[0] > 860, '东门边界发生异常反弹或弹飞', JSON.stringify({ pos: eastAfter.position, vel: eastAfter.velocity }));
+  check(eastAfter.velocity[0] >= -0.05 && eastAfter.position[0] > 868, '东门越界未自由出校或发生异常反弹', JSON.stringify({ pos: eastAfter.position, vel: eastAfter.velocity }));
+  check(Math.abs(eastAfter.position[2]) < 0.8, '校外地面高程异常（疑似掉入深渊）', JSON.stringify(eastAfter.position));
 
-  // 天行健餐厅北侧边界绿坡/矮墙防穿模校验
   await page.evaluate(() => window.__CHUWorld.setPose({ x: 385.0, y: 429.0, z: 0, yaw: 0, pitch: -0.12, zoom: 6.0 }));
   await sleep(150);
-  await holdKeys(['w'], 1400);
+  await holdKeys(['w'], 900);
   const northEdge = await getState();
-  check(northEdge.position[1] < 445.0, '天行健北侧绿坡挡墙发生穿模', JSON.stringify(northEdge.position));
-  pass('2. 1951 二层连桥零空气墙 + 东门边界零弹回 + 北侧绿坡挡墙校验通过',
+  check(Math.abs(northEdge.position[2]) < 1.5, '北侧越界后高程异常', JSON.stringify(northEdge.position));
+  pass('2. 1951 二层连桥零空气墙 + U-15 东门自由出校零弹回与校外地面支撑校验通过',
     `1951_dy=${(p1951End.position[1] - p1951Start.position[1]).toFixed(1)}m, eastX=${eastAfter.position[0].toFixed(1)}m, northY=${northEdge.position[1].toFixed(1)}m`);
 
   // 3. 21A 草丛无 NPC + 21A 下沉广场低层稳定保持 -5.188m

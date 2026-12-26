@@ -1,6 +1,19 @@
 /** CHU-World v2 极简 HUD：左上状态、右上 4 键、底部 34px PC 操作栏、右下紧凑胶囊、NPC 气泡。 */
+import { escapeHtml } from './mapDrawing.js';
+
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
+}
+
+/** P2-22 & Round 9 (#2)：安全渲染含 <kbd>...</kbd> 快捷键标签与 <br> 换行的提示文案（其余内容严格转义防 XSS）。 */
+function formatSafeKbdHtml(raw) {
+  const str = String(raw ?? '');
+  const parts = str.split(/(<kbd>[^<>]{1,24}<\/kbd>|<br\s*\/?>)/gi);
+  return parts.map(part => {
+    if (/^<br\s*\/?>$/i.test(part)) return '<br>';
+    const m = /^<kbd>([^<>]{1,24})<\/kbd>$/i.exec(part);
+    return m ? `<kbd>${escapeHtml(m[1])}</kbd>` : escapeHtml(part);
+  }).join('');
 }
 
 export class Hud {
@@ -19,9 +32,12 @@ export class Hud {
     this.npcDialogCard = this.$('npc-dialog-card');
     this.teleportVignette = this.$('teleport-vignette');
     this.vehicleHud = this.$('vehicle-hud');
+    this.vhInvincibleBtn = this.$('vh-invincible-btn');
+    this.fpMusicOverlay = this.$('fp-music-overlay');
     this.flightHud = this.$('flight-hud');
     this.flightBadge = this.$('flight-badge');
     this.spiderBadge = this.$('spider-badge');
+    this.cursorVisibleBadge = this.$('cursor-visible-badge');
     this.webCrosshair = this.$('web-crosshair');
     this.indoorHud = this.$('indoor-hud');
     this.seatHud = this.$('seat-hud');
@@ -34,50 +50,148 @@ export class Hud {
     this.npcBubblesEl = this.$('npc-bubbles');
     this.joystick = this.$('joystick');
     this.joystickKnob = this.$('joystick-knob');
+    this.mobileJumpBtn = this.$('mobile-jump');
+    this.mobileFlyDownBtn = this.$('mobile-fly-down');
+    this._flying = false;
     this.joystickVector = { x: 0, y: 0 };
     this.joystickPointer = null;
     this.photoMode = false;
+    this._maxProgressSoFar = 0;
+    this._retryHandler = null;
     this._bubblePool = [];
-    this._vhCache = { speed: null, title: null, sub: null, boosting: null };
+    this._vhCache = { speed: null, title: null, sub: null, boosting: null, isCar: null, invincible: null };
     this._dialogCallbacks = null;
     this._bind();
+  }
+
+  _releaseFocus(btn) {
+    try { btn?.blur?.(); } catch { /* ignore */ }
+    const canvas = this.$('campus-canvas');
+    if (canvas && typeof canvas.focus === 'function') {
+      try { canvas.focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
   }
 
   _bind() {
     document.querySelectorAll('[data-action]').forEach(btn => {
       btn.addEventListener('click', () => {
         this.callbacks.onAction?.(btn.dataset.action);
-        btn.blur();
+        this._releaseFocus(btn);
       });
     });
-    this.$('minimap-card')?.addEventListener('click', () => this.callbacks.onAction?.('map'));
-    this.promptBtn?.addEventListener('click', () => this.callbacks.onAction?.('interact'));
-    this.photoExit?.addEventListener('click', () => this.callbacks.onPhotoExit?.());
-    this.$('retry-button')?.addEventListener('click', () => window.location.reload());
-    this.$('indoor-exit')?.addEventListener('click', () => this.callbacks.onIndoorExit?.());
-    this.$('indoor-view-toggle')?.addEventListener('click', () => this.callbacks.onIndoorViewToggle?.());
+    const minimapBtn = this.$('minimap-card');
+    minimapBtn?.addEventListener('click', () => {
+      this.callbacks.onAction?.('map');
+      this._releaseFocus(minimapBtn);
+    });
+    this.promptBtn?.addEventListener('click', () => {
+      this.callbacks.onAction?.('interact');
+      this._releaseFocus(this.promptBtn);
+    });
+    this.photoExit?.addEventListener('click', () => {
+      this.callbacks.onPhotoExit?.();
+      this._releaseFocus(this.photoExit);
+    });
+    this.$('retry-button')?.addEventListener('click', () => {
+      if (typeof this._retryHandler === 'function') {
+        const fn = this._retryHandler;
+        fn();
+      } else if (typeof this.callbacks.onRetry === 'function') {
+        this.callbacks.onRetry();
+      } else {
+        window.location.reload();
+      }
+    });
+    const indoorExitBtn = this.$('indoor-exit');
+    indoorExitBtn?.addEventListener('click', () => {
+      this.callbacks.onIndoorExit?.();
+      this._releaseFocus(indoorExitBtn);
+    });
+    const indoorViewBtn = this.$('indoor-view-toggle');
+    indoorViewBtn?.addEventListener('click', () => {
+      this.callbacks.onIndoorViewToggle?.();
+      this._releaseFocus(indoorViewBtn);
+    });
 
-    this.$('pc-bar-toggle')?.addEventListener('click', () => {
+    const pcToggleBtn = this.$('pc-bar-toggle');
+    pcToggleBtn?.addEventListener('click', () => {
       this.pcBar.hidden = true;
       this.pcBarRestore.hidden = false;
+      this._releaseFocus(pcToggleBtn);
     });
     this.pcBarRestore?.addEventListener('click', () => {
       this.pcBar.hidden = false;
       this.pcBarRestore.hidden = true;
+      this._releaseFocus(this.pcBarRestore);
     });
-    this.$('npc-dialog-next')?.addEventListener('click', () => this._dialogCallbacks?.onNext?.());
-    this.$('npc-dialog-special')?.addEventListener('click', () => this._dialogCallbacks?.onSpecial?.());
-    this.$('npc-dialog-close')?.addEventListener('click', () => this._dialogCallbacks?.onClose?.());
-    this.$('seat-stand')?.addEventListener('click', () => this._seatCallbacks?.onStand?.());
+    const dlgNext = this.$('npc-dialog-next');
+    dlgNext?.addEventListener('click', () => {
+      this._dialogCallbacks?.onNext?.();
+      this._releaseFocus(dlgNext);
+    });
+    const dlgSpecial = this.$('npc-dialog-special');
+    dlgSpecial?.addEventListener('click', () => {
+      this._dialogCallbacks?.onSpecial?.();
+      this._releaseFocus(dlgSpecial);
+    });
+    const dlgClose = this.$('npc-dialog-close');
+    dlgClose?.addEventListener('click', () => {
+      this._dialogCallbacks?.onClose?.();
+      this._releaseFocus(dlgClose);
+    });
+    const seatStandBtn = this.$('seat-stand');
+    seatStandBtn?.addEventListener('click', () => {
+      this._seatCallbacks?.onStand?.();
+      this._releaseFocus(seatStandBtn);
+    });
+    this.vhInvincibleBtn?.addEventListener('click', () => {
+      this.callbacks.onToggleCarInvincible?.();
+      this._releaseFocus(this.vhInvincibleBtn);
+    });
     this.seatHud?.querySelectorAll('[data-seat-mode]').forEach(btn => {
-      btn.addEventListener('click', () => this._seatCallbacks?.onMode?.(btn.dataset.seatMode));
+      btn.addEventListener('click', () => {
+        this._seatCallbacks?.onMode?.(btn.dataset.seatMode);
+        this._releaseFocus(btn);
+      });
     });
     this.$('elevator-close')?.addEventListener('click', () => this.hideElevatorModal());
     this.elevatorModal?.addEventListener('click', e => { if (e.target === this.elevatorModal) this.hideElevatorModal(); });
 
     this._bindJoystick();
-    this.$('mobile-jump')?.addEventListener('pointerdown', e => { e.preventDefault(); this.callbacks.onJump?.(); });
-    this.$('mobile-interact')?.addEventListener('pointerdown', e => { e.preventDefault(); this.callbacks.onAction?.('interact'); });
+    if (this.mobileJumpBtn) {
+      const endFlyUp = () => this.callbacks.onFlyUpChange?.(false);
+      this.mobileJumpBtn.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        if (this._flying) {
+          this.mobileJumpBtn.setPointerCapture?.(e.pointerId);
+          this.callbacks.onFlyUpChange?.(true);
+        } else {
+          this.callbacks.onJump?.();
+        }
+        this._releaseFocus(this.mobileJumpBtn);
+      });
+      this.mobileJumpBtn.addEventListener('pointerup', endFlyUp);
+      this.mobileJumpBtn.addEventListener('pointercancel', endFlyUp);
+      this.mobileJumpBtn.addEventListener('lostpointercapture', endFlyUp);
+    }
+    if (this.mobileFlyDownBtn) {
+      const endFlyDown = () => this.callbacks.onFlyDownChange?.(false);
+      this.mobileFlyDownBtn.addEventListener('pointerdown', e => {
+        e.preventDefault();
+        this.mobileFlyDownBtn.setPointerCapture?.(e.pointerId);
+        this.callbacks.onFlyDownChange?.(true);
+        this._releaseFocus(this.mobileFlyDownBtn);
+      });
+      this.mobileFlyDownBtn.addEventListener('pointerup', endFlyDown);
+      this.mobileFlyDownBtn.addEventListener('pointercancel', endFlyDown);
+      this.mobileFlyDownBtn.addEventListener('lostpointercapture', endFlyDown);
+    }
+    const mobileInteractBtn = this.$('mobile-interact');
+    mobileInteractBtn?.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      this.callbacks.onAction?.('interact');
+      this._releaseFocus(mobileInteractBtn);
+    });
   }
 
   _bindJoystick() {
@@ -124,14 +238,29 @@ export class Hud {
     this.joystickVector.x = 0;
     this.joystickVector.y = 0;
     if (this.joystickKnob) this.joystickKnob.style.transform = 'translate(-50%, -50%)';
+    this.callbacks.onFlyUpChange?.(false);
+    this.callbacks.onFlyDownChange?.(false);
+  }
+
+  resetProgress(label = '正在重新加载校园资产…') {
+    this._maxProgressSoFar = 0;
+    if (this.loadingError) this.loadingError.hidden = true;
+    this.setProgress(0, label);
   }
 
   setProgress(fraction, label = '') {
-    const f = clamp(Number(fraction) || 0, 0, 1);
+    const raw = clamp(Number(fraction) || 0, 0, 1);
+    const f = Math.max(this._maxProgressSoFar, raw);
+    this._maxProgressSoFar = f;
+    const pct = Math.round(f * 100);
     this.loadingBar.style.transform = `scaleX(${Math.max(0.02, f)})`;
-    this.loadingPercent.textContent = `${Math.round(f * 100)}%`;
-    this.loadingProgress.setAttribute('aria-valuenow', String(Math.round(f * 100)));
-    if (label) this.loadingLabel.textContent = label;
+    this.loadingPercent.textContent = `${pct}%`;
+    this.loadingProgress.setAttribute('aria-valuenow', String(pct));
+    if (label) {
+      // 严禁左侧阶段文案自带第二套百分比，保证单一权威进度显示
+      const cleanLabel = String(label).replace(/\s*\d{1,3}%\s*$/g, '').trim();
+      this.loadingLabel.textContent = cleanLabel || label;
+    }
   }
 
   finishLoading() {
@@ -140,10 +269,23 @@ export class Hud {
     setTimeout(() => { this.loadingScreen.hidden = true; }, 480);
   }
 
-  showLoadingError(error) {
+  showLoadingError(error, { onRetry = null } = {}) {
+    this._retryHandler = typeof onRetry === 'function' ? onRetry : null;
     this.loadingError.hidden = false;
-    this.$('boot-error-text').textContent = String(error?.message || error || '未知错误').slice(0, 600);
-    this.loadingLabel.textContent = '三维视图未能启动';
+    const msg = String(error?.message || error || '未知错误').slice(0, 600);
+    const isNetwork = Boolean(error?.assetLabel) || /加载资产|HTTP|超时|网络|fetch/i.test(msg);
+    const titleEl = this.$('loading-error-title');
+    const hintEl = this.$('loading-error-hint');
+    if (titleEl) {
+      titleEl.textContent = isNetwork ? '校园资产加载未完成' : '三维视图未能启动';
+    }
+    if (hintEl) {
+      hintEl.textContent = isNetwork
+        ? '检测到网络较慢或资产拉取中断，可点击下方「重试加载」（自动跳过已下载文件），或下载离线单文件 CHU-World.html 本地直开。'
+        : '请使用支持 WebGL 2 的现代浏览器，并确认已开启硬件加速。';
+    }
+    this.$('boot-error-text').textContent = msg;
+    this.loadingLabel.textContent = isNetwork ? '资产加载中断' : '三维视图未能启动';
     this.loadingPercent.textContent = '!';
   }
 
@@ -160,18 +302,11 @@ export class Hud {
     }, duration);
   }
 
-  updateStatus({ clockText, zone, operating }) {
+  updateStatus({ clockText, zone }) {
     const clockEl = this.$('clock-text');
     const zoneEl = this.$('zone-text');
-    const shuttleEl = this.$('shuttle-state');
     if (clockEl && clockText && clockEl.textContent !== clockText) clockEl.textContent = clockText;
     if (zoneEl && zone && zoneEl.textContent !== zone) zoneEl.textContent = zone;
-    if (shuttleEl && operating !== undefined) {
-      const text = operating ? '小白运营中' : '小白已收车';
-      if (shuttleEl.textContent !== text) shuttleEl.textContent = text;
-      shuttleEl.classList.toggle('is-on', Boolean(operating));
-      shuttleEl.classList.toggle('is-off', !operating);
-    }
   }
 
   setInteractPrompt(prompt = null) {
@@ -209,12 +344,16 @@ export class Hud {
   showElevatorModal({ title, currentLabel, floors, onSelect }) {
     if (!this.elevatorModal) return;
     this._elevatorCallback = onSelect;
+    const list = Array.isArray(floors) ? floors : [];
+    const firstLabel = list[0]?.label ?? '1F';
+    const lastLabel = list[list.length - 1]?.label ?? '12F';
+    const rangeText = list.length >= 2 ? `${firstLabel}–${lastLabel}` : firstLabel;
     this.$('elevator-title').textContent = title || '公寓电梯';
-    this.$('elevator-current').textContent = currentLabel || '1F';
-    this.$('elevator-sub').textContent = '请选择目标楼层 · 直达 B1 / 1F–12F';
+    this.$('elevator-current').textContent = currentLabel || firstLabel;
+    this.$('elevator-sub').textContent = `请选择目标楼层 · 直达 ${rangeText}`;
     const grid = this.$('elevator-grid');
-    grid.innerHTML = (floors ?? []).map(f => `
-      <button type="button" class="elevator-btn ${f.label === currentLabel ? 'is-active' : ''}" data-el-idx="${f.index}">${f.label}</button>
+    grid.innerHTML = list.map(f => `
+      <button type="button" class="elevator-btn ${f.label === currentLabel ? 'is-active' : ''}" data-el-idx="${Number(f.index) || 0}">${escapeHtml(f.label)}</button>
     `).join('');
     grid.querySelectorAll('[data-el-idx]').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -240,6 +379,18 @@ export class Hud {
 
   setFlightHUD(active, spiderMode = false) {
     const on = Boolean(active);
+    this._flying = on;
+    if (!on) {
+      this.callbacks.onFlyUpChange?.(false);
+      this.callbacks.onFlyDownChange?.(false);
+    }
+    if (this.mobileJumpBtn) {
+      this.mobileJumpBtn.textContent = on ? '上升' : '跳跃';
+      this.mobileJumpBtn.classList.toggle('mobile-action-fly', on);
+    }
+    if (this.mobileFlyDownBtn) {
+      this.mobileFlyDownBtn.hidden = !on;
+    }
     if (this.flightHud) {
       this.flightHud.hidden = !on;
       this.flightHud.innerHTML = spiderMode
@@ -252,6 +403,27 @@ export class Hud {
       this.flightBadge.setAttribute('aria-label', on ? '切换飞行模式（已开启）' : '切换飞行模式（未开启）');
       this.flightBadge.setAttribute('title', on ? '飞行模式已开启（Space 上升 / C 下降 · 落地退出）' : '点击或按 G 开启飞行模式');
     }
+  }
+
+  setFlightBanned(banned) {
+    if (!this.flightBadge) return;
+    this.flightBadge.classList.toggle('is-banned', Boolean(banned));
+  }
+
+  syncCursorKeyLabels(keyLabel = 'Alt') {
+    const label = keyLabel === 'Option' ? 'Option' : 'Alt';
+    document.querySelectorAll?.('[data-cursor-key]')?.forEach?.(el => {
+      el.textContent = label;
+    });
+  }
+
+  setCursorVisibleBadge(visible, keyLabel = 'Alt') {
+    if (!this.cursorVisibleBadge) return;
+    const on = Boolean(visible);
+    this.cursorVisibleBadge.hidden = !on;
+    this.cursorVisibleBadge.classList.toggle('is-active', on);
+    this.cursorVisibleBadge.setAttribute('aria-pressed', String(on));
+    this.syncCursorKeyLabels(keyLabel);
   }
 
   setSpiderHUD(visible, active) {
@@ -298,9 +470,19 @@ export class Hud {
     this.npcDialogCard.hidden = false;
   }
 
+  setFirstPersonMusicOverlay(visible) {
+    if (!this.fpMusicOverlay) return;
+    const on = Boolean(visible && !this.photoMode);
+    if (this.fpMusicOverlay.hidden !== !on) this.fpMusicOverlay.hidden = !on;
+  }
+
   updateVehicleHUD(info = null) {
     if (!info) {
       if (!this.vehicleHud.hidden) this.vehicleHud.hidden = true;
+      if (this.vhInvincibleBtn) this.vhInvincibleBtn.hidden = true;
+      this.vehicleHud.classList.remove('is-invincible');
+      this._vhCache.isCar = null;
+      this._vhCache.invincible = null;
       return;
     }
     if (this.vehicleHud.hidden) this.vehicleHud.hidden = false;
@@ -308,6 +490,8 @@ export class Hud {
     const title = info.title || '';
     const sub = info.sub || '';
     const boosting = Boolean(info.boosting);
+    const isCar = Boolean(info.isCar);
+    const invincible = Boolean(info.invincible && isCar);
     if (this._vhCache.speed !== speedText) {
       this._vhCache.speed = speedText;
       this.$('vh-speed-value').textContent = speedText;
@@ -319,13 +503,24 @@ export class Hud {
     }
     if (this._vhCache.sub !== sub) {
       this._vhCache.sub = sub;
-      this.$('vh-sub').innerHTML = sub;
+      this.$('vh-sub').innerHTML = formatSafeKbdHtml(sub);
     }
     if (this._vhCache.boosting !== boosting) {
       this._vhCache.boosting = boosting;
       this.vehicleHud.classList.toggle('is-boosting', boosting);
       const badge = this.$('vh-boost-badge');
       if (badge) badge.hidden = !boosting;
+    }
+    if (this._vhCache.isCar !== isCar || this._vhCache.invincible !== invincible) {
+      this._vhCache.isCar = isCar;
+      this._vhCache.invincible = invincible;
+      this.vehicleHud.classList.toggle('is-invincible', invincible);
+      if (this.vhInvincibleBtn) {
+        this.vhInvincibleBtn.hidden = !isCar;
+        this.vhInvincibleBtn.classList.toggle('is-active', invincible);
+        this.vhInvincibleBtn.setAttribute('aria-pressed', String(invincible));
+        this.vhInvincibleBtn.innerHTML = invincible ? '⚡ 无敌穿墙 <kbd>X</kbd>' : '无敌模式 <kbd>X</kbd>';
+      }
     }
   }
 
@@ -339,11 +534,14 @@ export class Hud {
     const list = this.$('indoor-floor-list');
     list.innerHTML = (info.floors ?? []).map((f, i) => `
       <button type="button" class="indoor-floor-btn ${i === info.currentIndex ? 'is-active' : ''}" data-floor-idx="${i}">
-        ${f.label}
+        ${escapeHtml(f.label)}
       </button>
     `).join('');
     list.querySelectorAll('[data-floor-idx]').forEach(btn => {
-      btn.addEventListener('click', () => onSelectFloor?.(Number(btn.dataset.floorIdx)));
+      btn.addEventListener('click', () => {
+        onSelectFloor?.(Number(btn.dataset.floorIdx));
+        this._releaseFocus(btn);
+      });
     });
   }
 
@@ -397,6 +595,7 @@ export class Hud {
     this.photoMode = Boolean(hidden);
     document.body.classList.toggle('photo-mode', this.photoMode);
     this.photoExit.hidden = !this.photoMode;
+    if (this.photoMode && this.fpMusicOverlay) this.fpMusicOverlay.hidden = true;
   }
 
   togglePhotoMode() {
