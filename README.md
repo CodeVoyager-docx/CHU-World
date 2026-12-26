@@ -1,6 +1,6 @@
 # CHU-World · 长大世界 2.0
 
-[![开始漫游](https://img.shields.io/badge/%E2%96%B6-%E5%BC%80%E5%A7%8B%E6%BC%AB%E6%B8%B8-167347?style=for-the-badge)](https://yuqilou1.github.io/CHU-World/)
+[![开始漫游](https://img.shields.io/badge/%E2%96%B6-%E5%BC%80%E5%A7%8B%E6%BC%AB%E6%B8%B8-167347?style=for-the-badge)](https://codevoyager-docx.github.io/CHU-World/)
 
 > **说明**：本项目为**长安大学渭水校区 3D 校园漫游游戏**，体验和还原度仍在持续打磨中，如遇问题欢迎反馈。
 
@@ -12,7 +12,7 @@
 
 ### 方式一：下载单文件 HTML 本地直开（弱网 / 离线最推荐）
 
-1. 直接下载本仓库根目录的单文件离线包 **[CHU-World.html](./CHU-World.html)**（点击 GitHub 页面右上角 **Download raw file**，或直接下载 [CHU-World.html 原始文件](https://github.com/yuqilou1/CHU-World/raw/main/CHU-World.html)）。
+1. 直接下载本仓库根目录的单文件离线包 **[CHU-World.html](./CHU-World.html)**（点击 GitHub 页面右上角 **Download raw file**，或直接下载 [CHU-World.html 原始文件](https://github.com/CodeVoyager-docx/CHU-World/raw/main/CHU-World.html)）。
 2. 将下载到本地电脑的 `CHU-World.html` **直接双击用 Chrome / Edge / Safari 打开即可畅玩**，无需安装 Node.js、无需联网、无加载卡顿。
 
 > **注意**：
@@ -20,7 +20,7 @@
 
 ### 方式二：GitHub Pages 在线打开
 
-- 直接访问在线地址：<https://yuqilou1.github.io/CHU-World/>
+- 直接访问在线地址：<https://codevoyager-docx.github.io/CHU-World/>
 - 2.0 版本已内置 6 路并发控制、超时自动重试与断点缓存；如遇国内跨境网络极慢或连接超时，建议优先使用 **方式一** 下载离线单文件本地直开。
 - 若希望自建国内访问更快的在线站点，可将 `npm run build` 产出的 `dist/` 文件夹直接托管至 **Cloudflare Pages** / Netlify 等静态托管平台（无需额外后端配置）。
 
@@ -96,6 +96,9 @@ npm start
 
 # 运行 Playwright 端到端冒烟测试
 npm run test:e2e
+
+# 一键构建并发布到 GitHub Pages（gh-pages 分支）
+npm run deploy
 ```
 
 ### 打包分享与公网部署
@@ -106,7 +109,7 @@ npm run test:e2e
 | **2. 直接部署静态站点**（Cloudflare Pages / Netlify） | **只传 `dist/` 文件夹** | 其他所有文件和文件夹都不用 |
 | **3. 开源到 GitHub / 自动部署**（Vercel / GitHub Pages） | `src/`、`index.html`、`package.json`、`package-lock.json`、`vite.config.js`、`scripts/`、`CHU-World.html`、`启动 CHU-World.*`、`README.md`、实体 **`public/assets/`** | `node_modules/`、`dist/`、`test-results/`、原始 68 段源 `*.html` |
 
-- 架构与二次开发规范见：[项目介绍与规范（还原真实）.md](./项目介绍与规范（还原真实）.md)。
+- 架构与二次开发规范见：[项目开发介绍与规范.md](./项目开发介绍与规范.md)。
 
 ---
 
