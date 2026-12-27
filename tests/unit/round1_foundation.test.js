@@ -87,7 +87,7 @@ describe('U-01 / P2-08 / P2-10 有界并发池与超时重试加载器', () => {
     expect(out).toEqual(Array.from({ length: 18 }, (_, i) => i * 2));
   });
 
-  it('fetchWithRetry 首次保留干净 URL，失败后追加 ?retry=N 重试并成功恢复', async () => {
+  it('fetchWithRetry 首次与重试全程保持干净 URL（不追加 ?retry=N 击穿缓存）并成功恢复', async () => {
     const seenUrls = [];
     let attempt = 0;
     const mockFetch = async url => {
@@ -112,8 +112,8 @@ describe('U-01 / P2-08 / P2-10 有界并发池与超时重试加载器', () => {
     expect(new Uint8Array(res.buffer)).toEqual(new Uint8Array([1, 2, 3, 4]));
     expect(seenUrls).toEqual([
       'https://example.test/assets/geo0.bin.gz',
-      'https://example.test/assets/geo0.bin.gz?retry=1',
-      'https://example.test/assets/geo0.bin.gz?retry=2',
+      'https://example.test/assets/geo0.bin.gz',
+      'https://example.test/assets/geo0.bin.gz',
     ]);
   });
 

@@ -8,7 +8,7 @@
  * - 内置轻量晴朗 / 微雨 / 飘雪天气粒子层
  */
 import * as THREE from 'three';
-import { decodeChunk } from './assetLoader.js';
+import { ByteProgressMeter, decodeChunk } from './assetLoader.js';
 import { BIKE_STATIONS } from './constants.js';
 import { BvhWorldCollider } from '../physics/bvhCollider.js';
 import {
@@ -971,33 +971,68 @@ export class CampusRenderer {
   async init(onProgress = () => {}, options = {}) {
     this._excludedBikes = buildBikeExclusions(this.meta, this._carRoadSegments);
     const chunks = this.core.manifest.geo;
-    const prefetchLimit = Math.max(1, Math.min(this.loader?.concurrency ?? 6, chunks.length));
+    const signal = options.signal ?? this.loader?.signal ?? null;
+    const prefetchLimit = Math.max(1, Math.min(this.loader?.concurrency ?? 4, chunks.length));
     const prefetch = new Map();
     const queueChunk = idx => {
       if (idx < chunks.length && !prefetch.has(idx)) {
-        prefetch.set(idx, this.loader.loadGeoChunk(chunks[idx]));
+        const p = this.loader.loadGeoChunk(chunks[idx]);
+        // 预取消/失败跳出时，未被消费到的预取 Promise 不得触发 unhandledrejection
+        p.catch(() => {});
+        prefetch.set(idx, p);
       }
     };
     for (let k = 0; k < prefetchLimit; k++) queueChunk(k);
 
+    // 按 48 个几何块实际传输字节加权汇报进度（prefetch 预下载的字节也会实时推动进度条）
+    const geoFiles = new Set(chunks.map(c => c.file));
+    const meter = new ByteProgressMeter(chunks.map(c => c.file), 420 * 1024);
+    let lastEmitAt = 0;
+    const emitProgress = force => {
+      const now = Date.now();
+      if (!force && now - lastEmitAt < 60) return;
+      lastEmitAt = now;
+      onProgress(meter.ratio() * 0.90, '搭建三维校园');
+    };
+    const removeByteListener = this.loader?.addByteListener
+      ? this.loader.addByteListener((rel, loaded, total) => {
+        if (!geoFiles.has(rel)) return;
+        meter.setProgress(rel, loaded, total);
+        emitProgress(false);
+      })
+      : () => {};
+
     let first = 0;
-    for (let i = 0; i < chunks.length; i++) {
-      const entry = chunks[i];
-      const end = Number(entry.last);
-      const buf = await prefetch.get(i);
-      prefetch.delete(i);
-      queueChunk(i + prefetchLimit);
-      decodeChunk(buf, this.meta.items, first, end, (spec, xyz, colors, ind) => {
-        this._addSpec(spec, xyz, colors, ind);
-      });
-      first = end + 1;
-      onProgress(((i + 1) / chunks.length) * 0.90, '搭建三维校园');
-      if (i % 4 === 3) await new Promise(resolve => requestAnimationFrame(resolve));
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        if (signal?.aborted) {
+          const err = new Error('场景加载已取消');
+          err.name = 'AbortError';
+          throw err;
+        }
+        const entry = chunks[i];
+        const end = Number(entry.last);
+        const buf = await prefetch.get(i);
+        prefetch.delete(i);
+        queueChunk(i + prefetchLimit);
+        decodeChunk(buf, this.meta.items, first, end, (spec, xyz, colors, ind) => {
+          this._addSpec(spec, xyz, colors, ind);
+        });
+        first = end + 1;
+        meter.complete(entry.file, buf.byteLength);
+        emitProgress(true);
+        if (i % 3 === 2) await new Promise(resolve => requestAnimationFrame(resolve));
+      }
+    } finally {
+      removeByteListener();
+      if (prefetch.size) await Promise.allSettled([...prefetch.values()]);
     }
     if (first !== this.meta.items.length) throw new Error('场景分块未完整加载');
     this._buildTreeDeck();
     onProgress(0.92, '构建 3D 碰撞索引');
     if (typeof options.beforeBvhBuild === 'function') options.beforeBvhBuild(this.bvhCollider);
+    // BVH 构建为同步重 CPU 操作，先让浏览器绘制 92% 进度再进入计算
+    await new Promise(resolve => requestAnimationFrame(resolve));
     this.bvhCollider.build();
     this._ready = true;
     this._forceDynamic = true;
