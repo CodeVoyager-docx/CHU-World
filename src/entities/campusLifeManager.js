@@ -2,7 +2,7 @@
  * CHU-World Round 6 (U-21)：校园生活 F 键互动管理器。
  * 统一管理：
  * 1. 垃圾桶扔垃圾（全校 264 个真实分类回收箱 + 室内补充点，2 个池化垃圾抛物线落桶 + 音效）
- * 2. 花坛/草丛浇水（~32 个步道侧花坛锚点，10s 单点冷却，复用共享水壶 + 48 池化水珠 + 局部短暂湿润贴花，绝不修改共享草地材质）
+ * 2. 花坛/草丛浇水（最多 120 个真实植株锚点，10s 单点冷却，复用共享水壶 + 48 池化水珠 + 局部短暂湿润贴花，绝不修改共享草地材质）
  * 3. 全校水池游泳（修远湖 / 明远湖 / 东侧园林水面 / 南广场水景 / 乾健游泳馆室内泳池，水面波纹环 + 24 池化水花 + 划水音效 + 岸边上下水判定）
  */
 import * as THREE from 'three';
@@ -12,7 +12,7 @@ const SHARED_TRASH_GEO = new THREE.BoxGeometry(0.16, 0.14, 0.22);
 const SHARED_DROP_GEO = new THREE.SphereGeometry(0.042, 6, 5);
 const SHARED_SPLASH_GEO = new THREE.SphereGeometry(0.055, 6, 5);
 const SHARED_RING_GEO = new THREE.RingGeometry(0.32, 0.44, 24);
-const SHARED_WET_GEO = new THREE.CircleGeometry(0.92, 20);
+const SHARED_WET_GEO = new THREE.CircleGeometry(0.48, 20);
 const SHARED_CAN_BODY_GEO = new THREE.CylinderGeometry(0.14, 0.16, 0.28, 10);
 const SHARED_CAN_SPOUT_GEO = new THREE.CylinderGeometry(0.025, 0.042, 0.30, 8);
 
@@ -20,7 +20,7 @@ const SHARED_TRASH_MAT = new THREE.MeshStandardMaterial({ color: 0x38bdf8, rough
 const SHARED_DROP_MAT = new THREE.MeshBasicMaterial({ color: 0x60c5ff, transparent: true, opacity: 0.88 });
 const SHARED_SPLASH_MAT = new THREE.MeshBasicMaterial({ color: 0xdff5ff, transparent: true, opacity: 0.85 });
 const SHARED_RING_MAT = new THREE.MeshBasicMaterial({ color: 0xe6f8ff, transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false });
-const SHARED_WET_MAT = new THREE.MeshBasicMaterial({ color: 0x164e63, transparent: true, opacity: 0.28, depthWrite: false });
+const SHARED_WET_MAT = new THREE.MeshBasicMaterial({ color: 0x164e63, transparent: true, opacity: 0.28, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
 const SHARED_CAN_MAT = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.42, metalness: 0.25 });
 
 /** 乾健游泳馆室内标准泳池（室外仅保留真实天然湖泊/园林水面，严禁所有喷泉水景下水）。 */
@@ -33,17 +33,40 @@ const SWIM_INDOOR_POOL = Object.freeze({
   polygon: [[[-1016, -162], [-985, -162], [-985, -138], [-1016, -138], [-1016, -162]]],
 });
 
-/** 精选步道侧花坛/绿篱兜底锚点（配合 campusRenderer 实时收集的真实花坛坐标去重整合为 ~32 处）。 */
-const FALLBACK_PLANT_SPOTS = Object.freeze([
-  [-12, 34], [10, 34], [-32, 52], [26, 52],
-  [-82, 22], [-128, -42], [-146, -68], [-178, -28],
-  [-210, 18], [-258, 72], [-302, 48], [-398, 20],
-  [-478, 36], [-522, 60], [-610, 48], [-745, 58],
-  [-878, 68], [-945, 92], [-1032, -88], [-1128, 86],
-  [92, -32], [116, -98], [62, -165], [24, -198],
-  [215, -36], [358, 42], [438, 66], [462, 128],
-  [412, 258], [436, 304], [525, 96], [665, -24],
-]);
+// 每格每轮选一株，优先花境和灌木球，避免同一片密集绿篱占满所有名额。
+function selectWaterSpots(anchors, collision, elevation) {
+  const cells = new Map();
+  for (const anchor of anchors ?? []) {
+    const { x, y } = anchor;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+    if (collision?.containsBuilding?.(x, y) || collision?.containsWater?.(x, y)) continue;
+    const key = Math.floor(x / 45) + ',' + Math.floor(y / 45);
+    if (!cells.has(key)) cells.set(key, []);
+    cells.get(key).push(anchor);
+  }
+  const bins = [...cells.values()];
+  const byPriority = (a, b) => (b.priority ?? 1) - (a.priority ?? 1);
+  for (const bin of bins) bin.sort(byPriority);
+  bins.sort((a, b) => byPriority(a[0], b[0]) || b.length - a.length);
+
+  const spots = [];
+  while (spots.length < 120) {
+    const before = spots.length;
+    for (const bin of bins) {
+      while (bin.length) {
+        const plant = bin.shift();
+        const { x, y } = plant;
+        if (spots.some(s => (s.x - x) ** 2 + (s.y - y) ** 2 < 100)) continue;
+        const z = Number.isFinite(plant.z) ? plant.z : (elevation?.sample?.(x, y, 0) ?? 0);
+        spots.push({ id: 'plant-' + (spots.length + 1), x, y, z, label: plant.name || '校园花坛', cooldownUntil: -99 });
+        break;
+      }
+      if (spots.length === 120) return spots;
+    }
+    if (spots.length === before) break;
+  }
+  return spots;
+}
 
 export class CampusLifeManager {
   constructor(scene, collision = null, elevation = null, options = {}) {
@@ -106,30 +129,8 @@ export class CampusLifeManager {
       });
     }
 
-    // 收集 32 处花坛/灌木浇水点（优先采用真实花坛，不足以步道侧精选点补齐）
-    const spots = [];
-    const tryAdd = (x, y, zHint = 0, name = '校园花坛') => {
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-      if (spots.length >= 36) return;
-      if (spots.some(s => Math.hypot(s.x - x, s.y - y) < 12)) return;
-      if (this.collision?.containsWater?.(x, y)) return;
-      const z = Number.isFinite(zHint) ? zHint : (this.elevation?.sample?.(x, y, 0) ?? 0);
-      spots.push({
-        id: `plant-${spots.length + 1}`,
-        x,
-        y,
-        z,
-        label: name,
-        cooldownUntil: -99,
-      });
-    };
-    if (Array.isArray(rawFlowers)) {
-      for (const f of rawFlowers) tryAdd(f.x, f.y, f.z, f.name || '校园花坛');
-    }
-    for (const [fx, fy] of FALLBACK_PLANT_SPOTS) {
-      tryAdd(fx, fy, this.elevation?.sample?.(fx, fy, 0) ?? 0, '步道绿植花坛');
-    }
-    this.waterSpots = spots;
+    // 没有可见植株时不生成交互点，不能用固定坐标给空地补点。
+    this.waterSpots = selectWaterSpots(rawFlowers, this.collision, this.elevation);
   }
 
   _initWaterPools() {
@@ -315,12 +316,22 @@ export class CampusLifeManager {
 
   /** 触发 1.5s 浇水演出（48 池化水珠 + 局部短暂湿润贴花）。 */
   startWatering(playerPos, heading, spot) {
-    if (!spot) return { ok: false, reason: 'no_spot' };
+    // 提示出现后玩家可能已离开，按 F 时再次核对目标和距离。
+    if (!spot || this.findNearestWaterSpot(playerPos.x, playerPos.y, playerPos.z)?.spot !== spot) {
+      return { ok: false, reason: 'no_spot' };
+    }
     if (spot.cooldownUntil > this._clockSec) {
       return { ok: false, reason: 'cooldown', cooldownLeft: Math.ceil(spot.cooldownUntil - this._clockSec) };
     }
     spot.cooldownUntil = this._clockSec + 10.0;
     this.playWaterSound();
+    const dx = spot.x - playerPos.x, dy = spot.y - playerPos.y;
+    const distance = Math.hypot(dx, dy);
+    const aim = distance > 0 ? Math.atan2(dx, dy) : (heading ?? 0);
+    const offset = Math.min(0.35, distance * 0.5);
+    const targetX = spot.x - Math.sin(aim) * offset;
+    const targetY = spot.y - Math.cos(aim) * offset;
+    const ground = this.elevation?.sample?.(targetX, targetY, spot.z) ?? spot.z;
     this._watering = {
       spot,
       elapsed: 0,
@@ -328,13 +339,14 @@ export class CampusLifeManager {
       px: playerPos.x,
       py: playerPos.y,
       pz: playerPos.z ?? 0,
-      heading: Math.atan2(spot.x - playerPos.x, spot.y - playerPos.y) || heading || 0,
+      heading: aim,
+      targetX, targetY, targetZ: ground + 0.04,
       emitAccum: 0,
     };
     // 激活 1 枚局部湿润贴花（仅针对该花坛点位，绝不改全局草地材质）
     const decal = this._wetDecals.find(d => d.life <= 0) ?? this._wetDecals[0];
     if (decal) {
-      decal.mesh.position.set(spot.x, spot.y, (spot.z ?? 0) + 0.04);
+      decal.mesh.position.set(targetX, targetY, this._watering.targetZ);
       decal.mesh.visible = true;
       decal.life = decal.maxLife;
       decal.mat.opacity = 0.28;
@@ -547,13 +559,15 @@ export class CampusLifeManager {
           if (!drop) break;
           drop.active = true;
           drop.life = 0;
-          drop.maxLife = 0.55 + Math.random() * 0.2;
+          drop.maxLife = 0.50 + Math.random() * 0.08;
           drop.x = w.px + fx * 0.72 + (Math.random() - 0.5) * 0.14;
           drop.y = w.py + fy * 0.72 + (Math.random() - 0.5) * 0.14;
           drop.z = w.pz + 0.94;
-          drop.vx = fx * (1.2 + Math.random() * 0.9) + (Math.random() - 0.5) * 0.45;
-          drop.vy = fy * (1.2 + Math.random() * 0.9) + (Math.random() - 0.5) * 0.45;
-          drop.vz = 0.45 + Math.random() * 0.4;
+          // 从壶嘴反求命中湿润区域的初速，近处和 2.65m 交互边界使用同一落点规则。
+          const t = drop.maxLife;
+          drop.vx = (w.targetX - drop.x + (Math.random() - 0.5) * 0.24) / t;
+          drop.vy = (w.targetY - drop.y + (Math.random() - 0.5) * 0.24) / t;
+          drop.vz = (w.targetZ - drop.z) / t + 0.5 * 7.2 * t;
           drop.mesh.visible = true;
         }
       }
@@ -567,10 +581,10 @@ export class CampusLifeManager {
         d.mesh.visible = false;
         continue;
       }
-      d.vz -= 7.2 * dt;
       d.x += d.vx * dt;
       d.y += d.vy * dt;
-      d.z += d.vz * dt;
+      d.z += d.vz * dt - 0.5 * 7.2 * dt * dt;
+      d.vz -= 7.2 * dt;
       d.mesh.position.set(d.x, d.y, d.z);
     }
     for (let i = 0; i < this._wetDecals.length; i++) {

@@ -197,6 +197,24 @@ async function run() {
   await checkStopped('退锁后停在右上角仍在旋转');
   pass('1a. 连续转动三圈、指针显隐、退锁与重锁、停手无漂移通过');
 
+  // 图书馆前的旧手填锚点是石板；只有旁边的真实绿植能响应 F。
+  for (const [x, y] of [[-12, 34], [10, 34], [-32, 52], [26, 52]]) {
+    const start = await page.evaluate(([x, y]) => {
+      window.__CHUWorld.setPose({ x, y, z: 0 });
+      return window.__CHUWorld.getState().frameCount;
+    }, [x, y]);
+    await sleep(140);
+    const paving = await waitState(s => s.frameCount >= start + 3);
+    check(!/浇水|刚刚浇过/.test(paving.interactPrompt), '图书馆前石板误触浇水', JSON.stringify([x, y, paving.interactPrompt]));
+  }
+  await page.evaluate(() => window.__CHUWorld.setPose({ x: 31.84, y: 47.15, z: 0, yaw: 0, pitch: -0.4 }));
+  await waitState(s => s.interactPrompt === '给金叶女贞浇水', { timeout: 4000, label: '图书馆东侧灌木' });
+  await focusCanvas();
+  await page.keyboard.press('f');
+  await waitState(s => s.interactPrompt.includes('金叶女贞（刚刚浇过'), { timeout: 4000, label: '真实植株浇水冷却' });
+  await screenshot('library-watering.png');
+  pass('1b. 图书馆石板无浇水提示，金叶女贞可浇水并进入冷却');
+
   // 2. 1951 二层连桥零空气墙 + 东门外边界顶墙零弹回 + 天行健北侧绿坡挡墙不穿模
   await page.evaluate(() => window.__CHUWorld.setPose({ x: 416.8, y: 332.0, z: 0, yaw: 0, pitch: -0.14, zoom: 6.2 }));
   await sleep(150);
