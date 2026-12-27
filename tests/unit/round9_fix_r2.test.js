@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import * as THREE from 'three';
 
 import { decodeChunk } from '../../src/world/assetLoader.js';
 import { createCampusIndex } from '../../src/world/campusIndex.js';
+import { ENTERABLE_ID_SET } from '../../src/world/constants.js';
 import { createCollisionWorld } from '../../src/physics/collision.js';
 import { BvhWorldCollider } from '../../src/physics/bvhCollider.js';
 import { createElevationField } from '../../src/world/elevation.js';
@@ -74,6 +75,14 @@ describe('Round 9 Stage 2 · #4 北门 23 号公寓共享门厅自动切人称�
     const entered = indoor.checkAutoEnter({ x: 591.95, y: 350.9, z: 0.31, vx: -2.0, vy: 0, heading: -Math.PI / 2 }, 2.0);
     expect(entered).not.toBeNull();
     expect(['D23A', 'D23B']).toContain(entered.siteId);
+    expect(entered).toMatchObject({ entryLevel: 1, seamlessInPlace: true });
+    for (const sid of ['D23A', 'D23B']) {
+      const { floors, defaultIndex } = indoor.getBuildingFloors(sid);
+      expect(floors.map(f => f.label)).toEqual(Array.from({ length: 13 }, (_, i) => `${i + 1}F`));
+      expect(floors[defaultIndex]).toMatchObject({
+        level: 1, isHall: true, x: 588.5, y: sid === 'D23A' ? 348.5 : 353.3, z: 0.31,
+      });
+    }
 
     // 共享门厅 [209] 内部任意点均识别为室内，绝不误判退出
     const insideLobby = indoor.findEnterableSiteContaining(586.5, 350.9, 0.31);
@@ -100,6 +109,115 @@ describe('Round 9 Stage 2 · #4 北门 23 号公寓共享门厅自动切人称�
       stepWalk(p, { forward: 1, strafe: 0, run: false, yaw: 0 }, 0.05, col, elev);
     }
     expect(p.y).toBeGreaterThan(360.2);
+  });
+});
+
+describe('Stage 1 · T04 / T05 · 23 号共享门厅、屋面通行与原地着陆', () => {
+  const col = createCollisionWorld(meta.data);
+  const elev = createElevationField(meta.data);
+  const indoor = new IndoorManager(null, createCampusIndex(meta.data), col);
+  const bvh = new BvhWorldCollider();
+
+  beforeAll(() => {
+    // 两座首层、标准层、门厅与庭院，以及图书馆、修远和体育馆的挑空空间。
+    const specs = loadGeoSpecs([0, 49, 51, 52, 53, 54, 55, 196, 197, 198, 204, 205, 206, 209, 210, 437, 1010, 1051]);
+    for (const { spec, xyz, ind, col: colors } of specs.values()) {
+      bvh.addSpecMesh(spec, xyz, ind, spec.t.map((_, i) => specMatrix(spec, i)), colors);
+    }
+    indoor.registerBvhDoorExemptions(bvh);
+    bvh.build();
+    col.attachBvh(bvh);
+    elev.attachFloorBvh(bvh);
+  });
+  afterAll(() => bvh.dispose());
+
+  it('东门可通、相邻玻璃仍阻挡；沿真实门洞南北双向穿行不离开 1F、不重复切座', () => {
+    expect(bvh.resolveCapsule(591.85, 350.9, 0.31, 0.32, 1.68, { indoor: true }).hit).toBe(false);
+    expect(bvh.resolveCapsule(591.85, 345, 0.31, 0.32, 1.68, { indoor: true }).hit).toBe(true);
+    for (const [from, to, yaw] of [['D23A', 'D23B', 0], ['D23B', 'D23A', Math.PI]]) {
+      const p = createPlayerState(589.1, 350.9, 0.31, yaw);
+      const opts = {
+        freeBvhIndoor: true,
+        indoorPolygon: indoor.getBuildingFloors(from).floors[0].walkPolygon,
+        floorZ: 0.31,
+        indoorFloorSampler: (x, y, z) => bvh.sampleWalkableFloor(x, y, z) ?? 0.31,
+      };
+      let sid = from;
+      for (let step = 0; step < 180; step++) {
+        stepWalk(p, { forward: 1, yaw }, 1 / 60, col, elev, opts);
+        sid = indoor.getDorm23Transfer(p, sid, 1) ?? sid;
+        expect(indoor.checkAutoExit(p, indoor.index.byId.get(sid))).toBe(false);
+      }
+      expect(sid).toBe(to);
+      expect(indoor.getDorm23Transfer(p, from, 2)).toBeNull();
+      expect(indoor.getDorm23Transfer({ x: 589, y: 351, z: 0.31 }, sid, 1)).toBeNull();
+    }
+  });
+
+  it('庭院没有多余轮廓，开放建筑按 OSM 对应站点判断，飞行降落不改水平坐标', () => {
+    const buildings = col.colliders.filter(c => c.type === 'building');
+    expect(buildings.length).toBeGreaterThanOrEqual(115);
+    expect(buildings.some(c => c.id === 255697337)).toBe(false);
+    expect(col.containsBuilding(560, 350)).toBeNull();
+    expect(col.containsBuilding(-3, 91)).toMatchObject({ id: meta.data.info.LIB.osmid, siteId: 'LIB' });
+    for (const [x, y, z] of [
+      [568.14, 326.2, 0.65], [568.14, 375.79, 0.65], [560, 350, 0.65],
+      [589.1, 342, 0.65], [594.6, 350.9, 0.65], [586.5, 350.9, 7],
+      [-3, 91, 0.65], [-221.56, 89.792, 0.65], [-1083.6258, -153.67, 0.65],
+    ]) {
+      const p = createPlayerState(x, y, z);
+      p.flying = true;
+      p.onGround = false;
+      for (let i = 0; i < 60 && p.flying; i++) {
+        stepWalk(p, { flyDown: true }, 1 / 60, col, elev, { enterableIds: ENTERABLE_ID_SET });
+      }
+      expect(p).toMatchObject({ x, y, flightExited: true, onGround: true, flying: false });
+      if (z === 7) expect(p.z).toBeGreaterThan(4.9);
+    }
+  });
+
+  it('门厅及雨棚的四个开放边缘可以走落，脚下屋面连续，屋顶不会被吸进寝室', () => {
+    // 门厅南北端紧贴两座实体塔楼，选择伸出外墙的东侧雨棚验证南北开敞边。
+    for (const [x, yaw, minTravel] of [
+      [586.5, Math.PI / 2, 10.8], [586.5, -Math.PI / 2, 6.8],
+      [594, 0, 10], [594, Math.PI, 10],
+    ]) {
+      const p = createPlayerState(x, 350.9, elev.sample(x, 350.9, 5), yaw);
+      for (let step = 0; step < 150 && p.onGround; step++) {
+        expect(p.z).toBeGreaterThan(4.9);
+        expect(indoor.findEnterableSiteContaining(p.x, p.y, p.z)).toBeNull();
+        stepWalk(p, { forward: 1, yaw }, 1 / 60, col, elev);
+      }
+      expect(Math.hypot(p.x - x, p.y - 350.9)).toBeGreaterThan(minTravel);
+      expect(p.onGround).toBe(false);
+      expect(p.vz).toBeLessThan(0);
+    }
+    expect(indoor.findEnterableSiteContaining(589, 334.9, 5)).toBeNull();
+    expect(indoor.findEnterableSiteContaining(589, 366.8, 5)).toBeNull();
+  });
+
+  it('真实的图书馆 2F、修远天光中庭和体育馆仍识别为室内，顶层以上不误收', () => {
+    for (const sid of ['LIB', 'WX2', 'GYM']) {
+      const { floors, defaultIndex } = indoor.getBuildingFloors(sid);
+      const f = floors[defaultIndex];
+      expect(indoor.findEnterableSiteContaining(f.x, f.y, f.z)?.id).toBe(sid);
+      expect(indoor.findEnterableSiteContaining(f.x, f.y, floors.at(-1).z + 1.5)).toBeNull();
+    }
+    expect(indoor.findEnterableSiteContaining(-221.56, 89.792, 4.5)?.id).toBe('WX2');
+    expect(bvh.hasHeadroom(-221.56, 89.792, 4.5, 10)).toBe(true);
+  });
+
+  it('即使高度低于顶层，墙体与楼板两棵树均查空的露天平台也不触发进楼', () => {
+    const open = new BvhWorldCollider();
+    open.addRawTriangles([-230, 85, 0, -230, 95, 0, -230, 95, 12]);
+    open.addRawFloorTriangles([-230, 85, 5, -210, 85, 5, -230, 100, 5]);
+    open.build();
+    const localWorld = createCollisionWorld(meta.data);
+    localWorld.attachBvh(open);
+    const local = new IndoorManager(null, indoor.index, localWorld);
+    expect(open.sampleWalkableFloor(-221.56, 89.792, 5)).toBeCloseTo(5);
+    expect(local.findEnterableSiteContaining(-221.56, 89.792, 5)).toBeNull();
+    open.dispose();
   });
 });
 

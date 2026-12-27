@@ -6,7 +6,7 @@
  * 3. 全校水池游泳（修远湖 / 明远湖 / 东侧园林水面 / 南广场水景 / 乾健游泳馆室内泳池，水面波纹环 + 24 池化水花 + 划水音效 + 岸边上下水判定）
  */
 import * as THREE from 'three';
-import { closestPointOnPolygon, pointInPolygon } from '../physics/collision.js';
+import { closestPointOnPolygon, pointInPolygon, sampleDryDeck } from '../physics/collision.js';
 
 const SHARED_TRASH_GEO = new THREE.BoxGeometry(0.16, 0.14, 0.22);
 const SHARED_DROP_GEO = new THREE.SphereGeometry(0.042, 6, 5);
@@ -361,6 +361,11 @@ export class CampusLifeManager {
     return true;
   }
 
+  _onDryDeck(x, y, z) {
+    const deckZ = sampleDryDeck(this.elevation?.floorBvh, x, y, z);
+    return deckZ !== null && z >= deckZ - 0.12;
+  }
+
   /** 检测玩家跳跃/下落时是否已落入任意真实湖泊或游泳馆泳池内（支持跳跃直接入水）。 */
   findPoolContaining(px, py, pz = 0, mode = 'roam', indoorSiteId = null) {
     const pools = this.getPoolsForMode(mode, indoorSiteId);
@@ -369,6 +374,7 @@ export class CampusLifeManager {
       const waterZ = pool.waterZ ?? -0.18;
       if (pz > waterZ + 0.65 || pz < waterZ - 3.0) continue;
       if (!pointInPolygon(px, py, pool.polygon)) continue;
+      if (mode === 'roam' && this._onDryDeck(px, py, pz)) return null;
       const edge = closestPointOnPolygon(px, py, pool.polygon);
       let entryX = px, entryY = py;
       // 若落点太贴近岸边 (<0.55m)，自动轻推向湖心以确保不会半身卡在岸墙
@@ -408,6 +414,7 @@ export class CampusLifeManager {
       const waterZ = pool.waterZ ?? -0.18;
       if (Math.abs(pz - waterZ) > maxDz + 0.6) continue;
       const inside = pointInPolygon(px, py, pool.polygon);
+      if (inside && mode === 'roam' && this._onDryDeck(px, py, pz)) return null;
       const edge = closestPointOnPolygon(px, py, pool.polygon);
       const dist = inside ? 0 : edge.distance;
       if (dist <= bestDist) {

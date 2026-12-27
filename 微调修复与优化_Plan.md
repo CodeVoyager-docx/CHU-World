@@ -1,8 +1,8 @@
 # CHU-World 2.0 全面微调修复与新特性实施计划（AI 直接可执行版）
 
-> **目标代码仓库**：`/Users/xiaoxu/Downloads/CHU-World`（`Vite 6` + `ESM` + `Three.js 0.160.0` + `three-mesh-bvh` + `Vitest`）
+> **目标代码仓库**：[CodeVoyager-docx/CHU-World](https://github.com/CodeVoyager-docx/CHU-World)（`Vite 6` + `ESM` + `Three.js 0.160.0` + `three-mesh-bvh` + `Vitest`）
 > **配图目录**：`/Users/xiaoxu/Downloads/CHU-World bug修复与优化/微调修复与优化/`（共 **15 张** 实拍图，`图01`–`图15` 严格按任务 1 对 1 编号）
-> **执行方式**：本 Plan 已汇总原 11 项微调优化 + 第一轮新增 8 项 + 第二轮新增 8 项关键修复（含最高优先级无边界自由视角 Pointer Lock、全校空气墙系统性根治与品牌车真实 3D 物理模型）+ 收口打包同步，共计 **28 项任务**，划分为 **4 个解耦且可独立回归验证的实施阶段（Stage 1–4）**。请严格逐阶段执行：**每阶段完成 → 补齐该阶段单测 → `npm test` + `npm run build` 全绿通过 → 再进入下一阶段**，严禁跨阶段混改或跳测。
+> **执行方式**：本 Plan 已汇总原 11 项微调优化 + 第一轮新增 8 项 + 第二轮新增 8 项关键修复（含最高优先级无边界自由视角 Pointer Lock、全校空气墙系统性根治与品牌车真实 3D 物理模型）+ 收口打包同步，共计 **28 项任务**，划分为 **4 个解耦且可独立回归验证的实施阶段（Stage 1–4）**。各阶段按第 0.1 节完成测试、打包及三个本地入口验收，再进入下一阶段。
 
 ---
 
@@ -17,6 +17,18 @@
    - 所有非弹窗 HUD 按钮点击后必须调用 `hud._releaseFocus(btn)` 防 `Space` 误触；
    - 动态对象复用共享几何/材质/贴图，`dispose()` 严禁销毁全局共享资源（共享资源使用 `Set` 去重释放）；纯静态群组冻结 `matrixAutoUpdate = false`；
    - 所有新功能（含搜索整合、毛玻璃提示条、内置拍照/录屏反馈）在 GitHub Pages 在线版与 `file://` 双击离线单文件 `CHU-World.html` 下均零报错。
+
+---
+
+## 0.1 每阶段交付与最终发布
+
+**Stage 1–4 每次收尾都同步三个本地入口。**
+
+1. 以本阶段最终源码为准，执行 `npm run build:single`。该命令先执行 `npm run build` 生成 `dist/`，再将脚本、样式和资产内联到根目录 `CHU-World.html`。运行 `npm test`，完成本阶段回归。若验收后又改动源码，重新打包和验收。
+2. 断网双击 `CHU-World.html` 验证可进入漫游。Windows 的 `启动 CHU-World.bat` 与 macOS 的 `启动 CHU-World.command` 都从各自所在目录调用 `node scripts/serve-dist.mjs --rebuild`，构建成功后打开本目录的服务。保留 .bat 的 CRLF、.command 的 LF 和可执行权限。
+3. 比对三种入口的欢迎页、操作提示、HUD 和本阶段代表功能。检查已有服务和旧缓存不会打开其他目录或旧版页面。记录测试环境与未实测的平台。阶段 PR 同步提交最新离线 HTML 和必要的启动器改动。
+
+**四个阶段全部验收后再统一更新两份文档和线上站点。** Stage 1–3 不改动 `README.md`、`项目开发介绍与规范.md` 或 `gh-pages`。Stage 4 完成本地交付后，按下文的文档与发布步骤收尾。
 
 ---
 
@@ -67,10 +79,10 @@
 
 | 阶段 | 主题 | 包含任务 | 预计改动模块 | 阶段门禁 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Stage 1** | **【最高优先】无边界 PUBG 自由视角**、载具生态并排归置、NPC 分流/防抱团 & 23 号楼与**全校空气墙系统性根治** | **`T00` 原生 Pointer Lock 无限 360° 自由视角（必优先）**、`T01` 小白减至 5 辆、`T02` 单车集中管理与 15s 归位、`T02b` 全校自行车/电动车严格并排（禁止首尾相接）、`T03` NPC 身份/对话/电控更名、`T03b` NPC 人车分流、`T03c` 公路学院与朝晖 12 号公寓跑步 NPC 抱团修复、`T04` 23 号楼补 1F 与东门进 1F、`T05` 23 号楼屋顶空气墙与飞行落地瞬移根治、`T05b` 修远湖景观桥两端 & 全校亲水桥/台阶/步道 5 大系统性空气墙根治 | `cameraController.js`, `main.js`, `hud.js`, `constants.js`, `shuttleManager.js`, `vehicleManager.js`, `campusRenderer.js`, `campusAdditions.js`, `campusWalkGraph.js`, `npcManager.js`, `npcDialogues.js`, `indoorManager.js`, `collision.js`, `bvhCollider.js`, `movement.js`, `campusLifeManager.js` | `npm test` + `npm run build` |
-| **Stage 2** | 3D 校园场景精细修复、鸿远黑墙摘除、全校真实绿植浇水、瑞幸门店与 75 周年地标 | `T06` 清鸿渐园 21 号楼入口阻路树木草丛并还原空地、`T07` 修远/树蕙园白盖板与立面/楼梯色差统一、`T08` 7-11 楼梯 2 根残留灯管清除、`T08b` 鸿远一区大门内部黑墙摘除还原通透大门、`T09` 1951 瑞幸咖啡门店与肯德基隔离、`T10` 全校 4 处 75 周年校庆地标、`T10b` 全校花坛/草丛浇水锚点精准绑定真实绿植 | `campusRenderer.js`, `campusAdditions.js`, `bvhCollider.js`, `campusIndex.js`, `indoorManager.js`, `collision.js`, `campusLifeManager.js`, `npcManager.js`, `npcDialogues.js` | `npm test` + `npm run build` |
-| **Stage 3** | 核心驾驶物理与相机系统升级（坡道飞跃 + 汽车/小白 1P + 撞 NPC + 电动车 Shift 卡死 + 品牌车真实 3D 物理模型） | `T11` 汽车试验场东西双侧物理坡道 + 分人称特写/保视角 + 空中无敌智能退出 + 卡死 3s 按 `R` 复位、`T12` 汽车 & 小白代班司机第一人称默认朝前跟随车头 + 按住左键拖动环视 + UI 提示、`T12b` 开车撞击步行 NPC 撞开动作/特效/音效/车辆微减速与吐槽对话、`T12c` 修复电动车长按 Shift 松开后一直显示「冲刺中」（全载具 Shift 键粘滞根治）、`T12d` 全校 33 款品牌车真实 3D 阶梯物理模型（支持跳跃登引擎盖/沿风挡上车顶与飞行降落车顶） | `elevation.js`, `bvhCollider.js`, `movement.js`, `collision.js`, `cameraController.js`, `stylizedCharacter.js`, `npcManager.js`, `npcDialogues.js`, `teleportBeam.js`, `vehicleManager.js`, `shuttleManager.js`, `vehicleCatalog.js`, `main.js`, `hud.js` | `npm test` + `npm run build` |
-| **Stage 4** | HUD/UI 重构、飞书表单反馈系统与全量交付同步 | `T13` 搜索集成进大地图并取消右上角搜索键、`T14` 还原引导后顶部毛玻璃光标提示条、`T15` 精简 v2.0 版本更新记录、`T16` 右上角反馈按钮（Canvas 拍照/录屏 + 附件追加 + 一键复制 Bug 内容/附件 + 飞书多维表格表单统一提交）、`T17` 补齐专项单测、`T18` 同步 `CHU-World.html`、`README.md` 与 `项目开发介绍与规范.md` | `index.html`, `main.css`, `constants.js`, `fullMapModal.js`, `hud.js`, `changelogData.js`, `feedbackModal.js`(新), `main.js`, `tests/unit/*`, `CHU-World.html`, `README.md`, `项目开发介绍与规范.md` | 全量 `npm test` + `npm run build` + `npm run build:single` |
+| **Stage 1** | **【最高优先】无边界 PUBG 自由视角**、载具生态并排归置、NPC 分流/防抱团 & 23 号楼与**全校空气墙系统性根治** | **`T00` 原生 Pointer Lock 无限 360° 自由视角（必优先）**、`T01` 小白减至 5 辆、`T02` 单车集中管理与 15s 归位、`T02b` 全校自行车/电动车严格并排（禁止首尾相接）、`T03` NPC 身份/对话/电控更名、`T03b` NPC 人车分流、`T03c` 公路学院与朝晖 12 号公寓跑步 NPC 抱团修复、`T04` 23 号楼补 1F 与东门进 1F、`T05` 23 号楼屋顶空气墙与飞行落地瞬移根治、`T05b` 修远湖景观桥两端 & 全校亲水桥/台阶/步道 5 大系统性空气墙根治 | `cameraController.js`, `main.js`, `hud.js`, `constants.js`, `shuttleManager.js`, `vehicleManager.js`, `campusRenderer.js`, `campusAdditions.js`, `campusWalkGraph.js`, `npcManager.js`, `npcDialogues.js`, `indoorManager.js`, `collision.js`, `bvhCollider.js`, `movement.js`, `campusLifeManager.js` | 第 0.1 节测试、打包与三个入口验收 |
+| **Stage 2** | 3D 校园场景精细修复、鸿远黑墙摘除、全校真实绿植浇水、瑞幸门店与 75 周年地标 | `T06` 清鸿渐园 21 号楼入口阻路树木草丛并还原空地、`T07` 修远/树蕙园白盖板与立面/楼梯色差统一、`T08` 7-11 楼梯 2 根残留灯管清除、`T08b` 鸿远一区大门内部黑墙摘除还原通透大门、`T09` 1951 瑞幸咖啡门店与肯德基隔离、`T10` 全校 4 处 75 周年校庆地标、`T10b` 全校花坛/草丛浇水锚点精准绑定真实绿植 | `campusRenderer.js`, `campusAdditions.js`, `bvhCollider.js`, `campusIndex.js`, `indoorManager.js`, `collision.js`, `campusLifeManager.js`, `npcManager.js`, `npcDialogues.js` | 第 0.1 节测试、打包与三个入口验收 |
+| **Stage 3** | 核心驾驶物理与相机系统升级（坡道飞跃 + 汽车/小白 1P + 撞 NPC + 电动车 Shift 卡死 + 品牌车真实 3D 物理模型） | `T11` 汽车试验场东西双侧物理坡道 + 分人称特写/保视角 + 空中无敌智能退出 + 卡死 3s 按 `R` 复位、`T12` 汽车 & 小白代班司机第一人称默认朝前跟随车头 + 按住左键拖动环视 + UI 提示、`T12b` 开车撞击步行 NPC 撞开动作/特效/音效/车辆微减速与吐槽对话、`T12c` 修复电动车长按 Shift 松开后一直显示「冲刺中」（全载具 Shift 键粘滞根治）、`T12d` 全校 33 款品牌车真实 3D 阶梯物理模型（支持跳跃登引擎盖/沿风挡上车顶与飞行降落车顶） | `elevation.js`, `bvhCollider.js`, `movement.js`, `collision.js`, `cameraController.js`, `stylizedCharacter.js`, `npcManager.js`, `npcDialogues.js`, `teleportBeam.js`, `vehicleManager.js`, `shuttleManager.js`, `vehicleCatalog.js`, `main.js`, `hud.js` | 第 0.1 节测试、打包与三个入口验收 |
+| **Stage 4** | HUD/UI 重构、飞书表单反馈系统与全量交付同步 | `T13` 搜索集成进大地图并取消右上角搜索键、`T14` 还原引导后顶部毛玻璃光标提示条、`T15` 精简 v2.0 版本更新记录、`T16` 右上角反馈按钮（Canvas 拍照/录屏 + 附件追加 + 一键复制 Bug 内容/附件 + 飞书多维表格表单统一提交）、`T17` 补齐专项单测、`T18` 同步 `CHU-World.html`、`README.md` 与 `项目开发介绍与规范.md` | `index.html`, `main.css`, `constants.js`, `fullMapModal.js`, `hud.js`, `changelogData.js`, `feedbackModal.js`(新), `main.js`, `tests/unit/*`, `CHU-World.html`, `README.md`, `项目开发介绍与规范.md` | 第 0.1 节验收，统一更新文档和 Pages |
 
 ---
 
@@ -87,9 +99,9 @@
      - 封装 `exitCanvasPointerLock()`：递增 `plEpoch++`，若 `document.pointerLockElement === canvas` 安全调用 `document.exitPointerLock()`，并清 `lastFreeMouse = null` 与 `lockedLeftBtnDown = false`。
   2. **用户手势触发、Windows `Alt` 防抢焦与 `Esc` 吞键/双触发/切窗竞态隔离**：
      - 触发时机（全部在同步用户手势内，**早于任何 `setTimeout`**）：
-       1. `welcome-start` 点击回调中**同步**调用 `requestCanvasPointerLock()`（不等 `handleModalClosed` 的 `setTimeout(..., 0)`）；
+       1. 桌面端点击「开始漫游」时同步申请锁定。macOS Safari 仅在用户单击画布时申请，避免进入游戏就弹出浏览器原生横幅。
        2. 桌面端隐藏指针态（`!cursorVisible && !anyModalOpen()`）且当前未锁定时，**单击 3D 画布任意处立即重新锁定**（当次点击只负责锁定，不叠加启动 `pointerDrag`）；
-       3. 按 `Alt` / `Option` 切回隐藏指针时：先置 `cursorVisible = false` 并尝试 `requestCanvasPointerLock()`；因修饰键本身在 Chrome/Safari 常不授予 user activation，若未立即锁成功则显示轻量弱提示「单击画面进入无限 360° 自由视角」，首次单击即刻完成真锁定；
+       3. 用 `Alt` / `Option` 切回隐藏指针时，macOS Safari 提示单击画面开启无限环视，其他桌面浏览器尝试直接锁定。Safari 原生 Esc 横幅由浏览器管理，游戏内提示始终以平台显隐键为准。
        4. **`onKeyUp` 防 Windows `Alt` 菜单抢焦**：对 `AltLeft`/`AltRight` 补 `if (app.ready && !anyModalOpen()) e.preventDefault()` 确保焦点稳留画布。
      - **监听 `document` `pointerlockchange` 与 `pointerlockerror`（严格防 3 类并发竞态）**：
        - **竞态 1（异步迟到锁定）**：变为 `document.pointerLockElement === canvas` 时，**即时重校验** `if (!app.ready || anyModalOpen() || cursorVisible || document.hidden || isTouchPrimaryDevice() || plReqEpoch !== plEpoch)`，任一命中当场 `document.exitPointerLock()`，100% 杜绝弹窗内锁死光标；
@@ -98,17 +110,17 @@
          * **【终审硬规范】应用层绝不将 `Esc` 绑定为指针显隐键**（仅有 `Alt/Option` 键和弹窗开关控制 `cursorVisible`！）；
          * 当浏览器内核因安全策略在玩家按 `Esc` 时强制释放 Pointer Lock（窗口仍聚焦）时，**不将 `cursorVisible` 翻为 `true`**（维持隐藏指针自由视角语义，依托软兜底 + 轻量提示「点击画面恢复无限自由视角」，下次单击画布瞬间重锁），并记录 `lastExternalUnlockAt = performance.now()`（规避 1.25s 冷却报错）与 `lastPlEscAt = performance.now()`；
          * 若当前存在应由 `Esc` 关闭的最高优先级业务态（如 `#cursor-hint-banner`、`T16` 录屏、`resting`/`seated`、`indoor-roam` 等），仅当聚焦且浏览器吞掉 `keydown('Escape')` 时由 `pointerlockchange` 兜底触发单层 `handleEscape()`，并让 `onKeyDown('Escape')` 在 `performance.now() - lastPlEscAt < 150` 内直接 `return` 彻底消灭双触发！
-     - 同步更新 `index.html:426` 引导页文案为「移动鼠标无限环视（点击画面锁定）· `<kbd data-cursor-key>Alt</kbd>` 显隐指针」。
+     - 在资源加载前同步键帽，引导页、加载页、操作栏和临时提示均显示当前平台的显隐键。
   3. **`setPointerCapture` 互斥隔离 + `movementX / movementY` 尖峰与高刷屏滤波**：
      - **【P0 严禁与 Pointer Lock 混用 `setPointerCapture`】** 仅在 `!isPointerLocked()` 时走原有 `hiddenCaptureId` / `canvas.setPointerCapture`；**`isPointerLocked() === true` 时严禁调用 `setPointerCapture`**，左键按下态改由独立变量 `lockedLeftBtnDown`（监听 `window` `pointerup`/`pointercancel` 并以 `(e.buttons & 1)` 实时校验）维护，与 `T12` 汽车 1P 左键环视共享同一干净状态，零 `InvalidStateError`、零粘滞！
      - **高刷屏（1000Hz）+ 归中毛刺双滤波 + 高 DPI 鼠标灵敏度校准**：Pointer Lock 激活时设 `plWarmupFrames = 2` 且记录 `plLockedAt = performance.now()`，丢弃锁定后前 2 帧事件，并在锁定后 `35ms` 窗口内丢弃 `|mx| > 80 || |my| > 80` 的归中跳变；常态下丢弃 `|mx| > 350 || |my| > 350` 硬件尖峰，对 `unadjustedMovement` 原始硬件增量做平滑基础系数校准并限幅 `[-140, 140]` 传入 `controller.rotateFreeLook(dx, dy)`；同步将设置页灵敏度滑块下限（`main.js:810`、`index.html`、`settingsModal.js`）由 `0.5×` 放宽至 **`0.25×`**（上限维持 `1.8×`），兼顾高 DPI 游戏鼠标与 Mac 触控板；
      - 每次退出 Pointer Lock 同步重置 `lastFreeMouse = null` 防退锁首帧视角跳变；`probeWebTarget()` 纯走相机视线，右键飞丝与 Pointer Lock 100% 兼容。
   4. **未锁定软兜底 & 既有单测更新**：
-     - `!cursorVisible && !isPointerLocked()` 时保留 `clientX/Y` 追踪 + 贴近四边 `<= 20px` 持续平滑旋转兜底（**严禁命名为旧标识符 `edgeTurnRate`**，如命名为 `unlockedEdgePanSpeed`）；
+     - 未锁定时按本次坐标差旋转。到达边界后只接受新增的向外位移，禁止按边缘位置逐帧续转。锁定和未锁定状态均丢弃延迟超过 100 ms 的位移，未锁定时同步更新坐标基准。
      - 同步更新 `tests/unit/round3_controls.test.js:168-174`：将 `L170` 的 `not.toContain('requestPointerLock')` 改造为正向契约断言（校验 `requestPointerLock`、`pointerlockchange`、`pointerlockerror`、代际校验与降级保护存在，继续守住无 `triggerGroundClick`/`Comma` 与无 `edgeTurnRate`）。
 - **验收**：
-  - [ ] 在 Windows/Mac 的 Chrome、Edge、Safari 中点击「开始漫游」进入隐藏指针模式，鼠标朝左/右/上/下连续狂转多圈（>1080°），视角无限丝滑自由旋转（PUBG 手感），绝不撞边卡死、Safari 向左转绝不拉出侧边栏；
-  - [ ] 按 `Alt/Option` 瞬间释放锁定并呼出指针可点击所有按钮，再按 `Alt/Option` 或单击画面立即恢复无限自由视角；
+  - [ ] 在 Windows/macOS 桌面浏览器中开始漫游。Safari 须单击画面开启无限环视。锁定后可连续旋转超过 1080°，停手后视角保持不变。退锁后快速移到四边或角落，静止半秒，偏航和俯仰均不得变化。
+  - [ ] 按 `Alt/Option` 释放锁定并显示指针，再按一次隐藏指针。Safari 在这两次操作中均不得自动请求锁定。单击画布后验证原生锁定。
   - [ ] 打开/关闭弹窗、拍照、录屏、汽车第一人称左键环视、离线 `CHU-World.html` 下均零报错零视角甩飞。
 
 ---
@@ -317,7 +329,7 @@
   - [ ] 从南北两端自由步行/跑步/骑车往返穿越图15「修远湖 · 景观桥 `[586]`」，全程 `z = 0.24 ↔ 1.09m` 丝滑无阻、0 空气墙、0 误触发游泳；
   - [ ] 步入修远湖亲水台阶 `[595]` 与明远湖折廊/亲水岸沿，全部顺畅可达；
   - [ ] 走到三座湖泊的真水面岸边仍正常受水域阻挡（起跳落入湖中正常开始自由泳），绝不出现“水上行走”。
-- **Stage 1 门禁**：运行 `npm test` & `npm run build` 全绿通过后进入 Stage 2。
+- **Stage 1 门禁**：完成第 0.1 节的构建、单测及三个本地入口验收后进入 Stage 2。
 
 ---
 
@@ -460,7 +472,7 @@
      - `findNearestWaterSpot` 保持交互半径 `2.65m`（`round9_fix_r2.test.js:90` 已确认玩家步行跳过 `layer='bush'` 不会够不到）；
      - **【P1 防贴花埋在实心灌木球内 & 水珠落半路空砖】** 实测图书馆门口 `[960]/[961]` 灌木球实心半径 `0.83–1.22m`：开启湿润贴花 `polygonOffset` 并将贴花中心沿 **`spot → player` 方向外移 `0.35m`**（精准落于灌木根部可见土壤沿）；同时在 `startWatering()` 中按玩家与绿植真实水平距离 `dist = Math.hypot(spot.x - px, spot.y - py)` 动态计算水珠水平初速 **`vH = clamp((dist - 0.65) / 0.52, 0.9, 3.6)`**，确保 48 颗水珠抛物线精准落进真实绿植，绝不再半路掉在石板空地上！
 - **验收**：走到图书馆门口及全校任意教学楼/广场/宿舍旁花坛草丛，空石板地上 0 误触浇水提示；只有贴近真实绿植/郁金香/灌木球时才弹出 `[F] 给xxx浇水`，水珠与湿润贴花精准浇在真实绿植上。
-- **Stage 2 门禁**：运行 `npm test` & `npm run build` 全绿通过后进入 Stage 3。
+- **Stage 2 门禁**：完成第 0.1 节的构建、单测及三个本地入口验收后进入 Stage 3。
 
 ---
 
@@ -621,7 +633,7 @@
   - [ ] 针对全校超跑、轿车、SUV、MPV 等不同构型品牌车：地面靠近绝不穿模；单跳可稳稳踩上引擎盖/后备箱，继续沿前挡风玻璃斜面顺滑走上或跳上车顶，并可自由走下/跳下车顶（0 空气墙卡边）；
   - [ ] 飞行模式飞至任意品牌车上方下降，可精准平稳降落在车顶或引擎盖上站立行走，不被水平推飞也不穿入车内；
   - [ ] 驾驶汽车/骑单车撞停放品牌车仍严密碰撞，绝不会出现“车开到另一辆车顶上”的异常。
-- **Stage 3 门禁**：运行 `npm test` & `npm run build` 全绿通过后进入 Stage 4。
+- **Stage 3 门禁**：完成第 0.1 节的构建、单测及三个本地入口验收后进入 Stage 4。
 
 ---
 
@@ -651,7 +663,7 @@
   1. `index.html`：在 `#hud` 内添加顶部居中提示条 `#cursor-hint-banner`（`class="cursor-hint-banner glass-strong"`, `hidden`），内容为：`<kbd data-cursor-key>Alt</kbd> 显隐鼠标指针 · 点击画面恢复自由视角` + 轻量 `×` 关闭按钮（**文案明确不含 `Esc` 控制指针语义**）。
   2. `src/styles/main.css`：为 `.cursor-hint-banner` 编写顶部居中毛玻璃悬浮胶囊样式，**垂直位置下移至 `top: 68px; left: 50%; transform: translateX(-50%)`**（完美避开 Chrome/Edge/Safari 浏览器在 `top: 0–48px` 自动弹出的原生 Pointer Lock 黑条！），亮/暗主题双适配，不与左右上角 HUD 遮挡。
   3. `src/main.js` & `src/ui/hud.js`（**【P1 防拍照穿透 + 8s 自动渐隐 + 完整 `handleEscape()` 优先级链】**）：
-     - 点击引导页「开始漫游」执行 `closeWelcomeModal()` 时，若为桌面端（`!isTouchPrimaryDevice()`），立即展示该提示条并依据 `getCursorToggleKeyLabel()` 自适应写入 `Alt`（Win/Linux）或 `Option`（macOS），启动 **`8.0` 秒定时器自动渐隐关闭**（期间按 `Esc` 或点 `×` 亦可提前关闭）；
+     - 点击引导页「开始漫游」执行 `closeWelcomeModal()` 时，若为桌面端（`!isTouchPrimaryDevice()`），立即展示该提示条并依据 `pointerControls(navigator).keyLabel` 自适应写入 `Alt`（Win/Linux）或 `Option`（macOS），启动 **`8.0` 秒定时器自动渐隐关闭**（期间按 `Esc` 或点 `×` 亦可提前关闭）；
      - 严格固定 `handleEscape()` 完整优先级：`welcome-modal` → `feedback 预览层 / feedback-modal` → `录屏停止/取消` → `snakeModal` → `elevator` → `settings` → `fullMap` → `activeDialogNpc` → **`cursorHintBanner`（必须附加 `!app.photoHidden` 条件，严防拍照模式按 `Esc` 误关隐藏提示条而不退出拍照！）** → `resting` → `seated` → `indoor-roam` → `photoHidden`；
      - 进入拍照模式（`H`）或开始 `T16` 录屏时自动隐藏 `#cursor-hint-banner`，避免顶部浮条重叠。
   4. **单测同步**：将 `tests/unit/round3_controls.test.js:186` 的 `expect(html).not.toContain('id="cursor-hint-banner"')` 更新为正向断言 `toContain('id="cursor-hint-banner"')`。
@@ -715,7 +727,7 @@
      - `tests/unit/round9_fix_r1.test.js:235-248`（更新为校验汽车撞步行 NPC 产生 `hitActors` 与轻度减速、建筑仍刚性拦截）；
      - `tests/unit/round3_controls.test.js:168-174, 186, 196`（`L170` 改正向校验 `requestPointerLock` 与降级保护且不用 `edgeTurnRate`、`L186` `#cursor-hint-banner` 改正向断言 `toContain`，若删 `.directory-detail` 同步保响应式高度约束）；
      - `tests/unit/ui_smoke.test.js:7-11`（校验 `#quick-nav` 4 键含 `feedback` 且无独立 `search`/`#directory-modal`）。
-     - *注*：若运行 `npm run test:e2e`，留意 `tests/e2e/smoke.mjs:136,138` 存在既有历史计数脱节（`cyclistCount 72` / `catCount 28`，仓库现为 120 / 56）。
+     - 核对首屏回归的骑行人数与猫咪数量，Stage 1 基准为 120 名骑行师生、56 只校园猫咪。
   2. **补充 `main.js` `getPublicState()` 埋点与新增专项单测**（如 `tests/unit/round10_polish.test.js`）：
      - 在 `getPublicState()` 补充暴露 `airborne`、`stuntInvincible`、`vehicleStuck`、`feedbackOpen` 便于自动化断言；
      - 专项单测完整覆盖：
@@ -728,13 +740,15 @@
        - `T09`/`T10`/`T10b` 1951 瑞幸咖啡 BVH 墙体隔离 + `sites.length === 130` 守恒、4 处 75 周年校庆地标坐标 0 撞树 0 占路且含图书馆门口、全校全部浇水锚点 100% 落于真实绿植/花坛附近（`dist <= 1.0m` 且无空石板假点）；
        - `T11`/`T12`/`T12b`/`T12c`/`T12d` 汽车试验场物理坡道平滑高程、`[579]` `wallOut` 为 0、4 类载具（含小白与 `X` 键无敌车）爬坡抛物线与普通 vs Shift 距离/高度断言、3 正交无敌标志互不串扰、多圆出障保护、第三人称特写 vs 第一人称座舱 `pitch` 同步、卡死 3s（排除静止打方向与乘客观光）触发提示与 `R` 键智能复位（含 `allowOutsideBoundary: true`）、汽车/小白 1P 双指针/Pointer Lock 统一接管与拖拽回正、开车/无敌车/小白撞步行 NPC 动作与小白豁免候车同学、电动车松开 Shift 同帧取消 `boosting`、以及全校 8 大构型品牌车 3D 阶梯物理模型（支持跳跃踩引擎盖/风挡斜坡/车顶、飞行平稳落车顶、车顶自由走下、车辆互撞仍全高拦截）；
        - `T13`–`T16` 大地图整合搜索（含 `focusSearch` 与 3 参 `onEnterIndoor` 进档口）、顶部毛玻璃提示条与 `!photoHidden` Esc 优先级、`v2.0.0` 日志精简结构（`date: '2.0版'`）、反馈模块飞书多维表格表单配置、一键复制 Bug 文本、剪贴板复制图片/降级保存附件与录屏条 `#hud` 外层级。
-  3. **构建与单文件打包**：
-     - `npm test` → **100% 全绿通过**；
-     - `npm run build` → 零报错；
-     - `npm run build:single` → 重新生成根目录 **`CHU-World.html`**。
-  4. **文档同步**：
-     - 更新 **`README.md`**：同步无边界 Pointer Lock 自由视角、小白车 5 辆、汽车试验场物理坡道 GTA 飞跃、汽车/小白 1P 跟车视角、1951 瑞幸咖啡、4 处 75 周年校庆地标、搜索整合进大地图、右上角内置拍照/录屏与飞书收集表单反馈入口。
-     - 更新 **`项目开发介绍与规范.md`**：补充原生 Pointer Lock 与并发竞态防护、23 号楼粗糙多边形拆解与屋顶防瞬移经验、汽车试验场坡道与无敌不穿坡道规范、7-11 灯管与鸿远一区黑墙裁剪公式、树蕙园暗灰补洞防留洞经验、1951 瑞幸/肯德基隔离规范、鸿渐园入口清障、全校真实绿植浇水网格抽样与飞书反馈模块架构，并更新最新单测文件/用例数。
+  3. **最终构建与验收** 按第 0.1 节重新打包、运行全量单测和 `npm run test:e2e`，验证三个本地入口。
+  4. **四阶段全部完成后统一整理文档**
+     - **`README.md`** 面向玩家，简述项目、[在线入口](https://codevoyager-docx.github.io/CHU-World/)、离线 HTML、Windows 和 macOS 启动步骤、常用按键及必要环境。用短段落和一张按键表说明最终玩法，避免逐项罗列开发过程。
+     - **`项目开发介绍与规范.md`** 面向二次开发者，说明目录与模块职责、启动和渲染流程、输入与弹窗状态、坐标和物理约定、只读资产、碰撞与楼层、NPC 和资源释放、测试命令及打包发布流程。标注核心源码与测试路径，更新实际测试数量。
+     - 常见 Bug 按「现象 → 复现步骤 → 原因 → 修复要点 → 回归用例」记录。至少覆盖指针锁丢失、23 号楼跨座与屋顶瞬移、桥面误判入水、网格裁剪与 BVH 不一致、坡道穿模和视角、反馈附件兼容、启动器打开旧构建等实际问题。保留场景修复中的关键参数和验证方法。
+     - 开发规范另需补充原生 Pointer Lock 与并发竞态防护、23 号楼粗糙多边形拆解与屋顶防瞬移经验、汽车试验场坡道与无敌不穿坡道规范、7-11 灯管与鸿远一区黑墙裁剪公式、树蕙园暗灰补洞防留洞经验、1951 瑞幸/肯德基隔离规范、鸿渐园入口清障、全校真实绿植浇水网格抽样与飞书反馈模块架构，并更新最新单测文件/用例数。
+  5. **最终发布 GitHub Pages**
+     - 从 `CodeVoyager-docx/CHU-World` 已合入四阶段成果的最终版本发布。确认 `origin` 指向该仓库，获取最新 `gh-pages`，确认 `package.json` 包含 `deploy` 后运行 `npm run deploy`，仅将生产站点发布到 `gh-pages`。
+     - 等待 Pages 构建完成，访问 <https://codevoyager-docx.github.io/CHU-World/>，核对首页引用的 JS/CSS 与最终构建、资源加载及四阶段代表功能。记录发布提交与验证结果。仅生成离线 HTML 不会更新网站。
 
 ---
 
@@ -742,5 +756,5 @@
 
 每个 Stage 完成后简明汇报：
 1. 本阶段完成任务列表（`Txx`）与改动文件；
-2. `npm test` 与 `npm run build` 真实通过结果（Stage 4 追加 `npm run build:single` 产物确认）；
-3. Stage 4 收尾提醒作者：在 `src/world/constants.js` 的 `FEEDBACK_CONFIG.formUrl` 填入已设为「任何人可填写 + 匿名填写」的飞书多维表格收集表链接（若尚未提前提供）并重跑 `npm run build:single` 即可同步上线。
+2. 汇报构建、单测及回归结果，列出本阶段生成的 `CHU-World.html`、Windows 和 macOS 启动验证结果，注明未实测项。
+3. Stage 4 另报两份文档和 Pages 发布结果。若飞书匿名表单地址仍缺失，注明待配置项。填写 `FEEDBACK_CONFIG.formUrl` 后重新执行本地交付与线上发布流程。

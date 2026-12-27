@@ -16,5 +16,6 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "正在启动 CHU-World 1.0 · 长安大学渭水校区…"
-node scripts/serve-dist.mjs
+echo "按 Option 显示或隐藏指针。单击画面开启无限环视时，Safari 会显示系统提示。"
+echo "正在从当前源码构建并启动 CHU-World 2.0 · 长安大学渭水校区…"
+node scripts/serve-dist.mjs --rebuild

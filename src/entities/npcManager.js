@@ -1,9 +1,9 @@
 /**
- * CHU-World v4 多元活态校园人群与动态骑行车流系统（~220+ 活跃 NPC + 室内专属人群）。
+ * CHU-World 多元活态校园人群与动态骑行车流系统（1000 名室外 NPC + 室内专属人群）。
  * - 室外步行中国学生 / 老师教授（戴眼镜持教案）/ 外国留学生（多肤色中英双语）
- * - 校园情侣（10 对并肩漫步） / 三五成群干饭小队（12 队 compact 队形 + 接龙气泡）
+ * - 校园情侣（22 对并肩漫步） / 三五成群干饭小队（22 队 + 接龙气泡）
  * - 操场运动健将（慢跑/热身） / 小白 8 站候车师生
- * - 36 名骑共享单车 & 电动单车的动态骑行学生（复用原版高精度模板）
+ * - 120 名骑共享单车与电动单车的师生、25 辆巡航汽车
  * - 严格避开草丛花坛（collision.isInGrass），彻底修复 21A 同学站进草丛
  * - <= 60m 每帧实时骨骼动画（传 walkRefSpeed: 1.45 彻底告别飘着走）
  * - 室内专属人群（图书馆/食堂/教学楼/明远创客咖啡）
@@ -20,7 +20,7 @@ import {
 } from './stylizedCharacter.js';
 import { buildCanteenSeatRegistry } from '../world/canteenSeats.js';
 import { isPointOnCorridorDeck } from '../world/mingyuanCorridorCurve.js';
-import { CampusWalkGraph } from './campusWalkGraph.js';
+import { CampusWalkGraph, pointSafeForWalkEdge, walkRoadKind } from './campusWalkGraph.js';
 import {
   IndoorNavGrid,
   NpcSpatialHash,
@@ -120,6 +120,27 @@ function normalizeAngle(a) {
   return d - Math.PI;
 }
 
+// x/y 用于校内片区检索，跑道中心和旋转按 [555] / [561] 塑胶面实测，避开偏置的看台。
+const SPORTS_TRACKS = [
+  { x: -722, y: -111.4, cx: -714.615, cy: -114.271, angle: -0.00649, radius: 42, count: 32 },
+  { x: 729.5, y: 256.7, cx: 729.509, cy: 256.66, angle: -0.07318, radius: 41.5, count: 24 },
+];
+
+function trackPoint(track, lane, k) {
+  // 两条 84.4m 直道连接半圆弯道。沿弧长均分起点，避免用椭圆穿过足球场草皮。
+  const straight = 84.4;
+  const radius = track.radius + lane * 2.2;
+  const halfLap = straight + Math.PI * radius;
+  const distance = (k / track.count) * 2 * halfLap;
+  const sign = distance < halfLap ? 1 : -1;
+  const d = distance % halfLap;
+  const turn = Math.max(0, d - straight) / radius;
+  const u = sign * radius * Math.cos(turn);
+  const v = sign * (Math.min(d, straight) - straight / 2 + radius * Math.sin(turn));
+  const cos = Math.cos(track.angle), sin = Math.sin(track.angle);
+  return [track.cx + u * cos - v * sin, track.cy + u * sin + v * cos];
+}
+
 function classifyDialogueTopic(x, y) {
   if (Math.hypot(x + 121.5, y + 71.8) < 16) return 'cafe';
   if (Math.hypot(x + 145, y + 95) < 42) return 'lake';
@@ -127,7 +148,8 @@ function classifyDialogueTopic(x, y) {
   if (x > -280 && x < -120 && y > 130 && y < 260) return 'bridge';
   if (x < -1080 && y > 40 && y < 170) return 'dorm21';
   if (x > 370 && x < 480 && y > 260 && y < 400) return 'commercial';
-  if (x < -940 && y < -40 && y > -210) return 'sports';
+  if ((x < -960 && y < -90 && y > -210)
+    || SPORTS_TRACKS.some(sp => Math.hypot(x - sp.x, y - sp.y) < 95)) return 'sports';
   if (Math.hypot(x - 507, y - 75) < 62) return 'dining_shuhui';
   if (Math.hypot(x + 502, y - 85) < 62) return 'dining_zilan';
   if (Math.hypot(x + 892, y - 122) < 62) return 'dining_caiqin';
@@ -304,9 +326,10 @@ export class NpcManager {
     else this._lodDistances = { t0: 38, t1: 85, t2: 145 };
   }
 
-  _bindNpcToGraphEdge(npc, edge, rng = this.rng) {
+  _bindNpcToGraphEdge(npc, edge, rng = this.rng, accept = null) {
     if (!npc || !edge) return false;
     const sample = this.walkGraph.samplePointOnEdge(edge, rng);
+    if (accept && !accept(sample.x, sample.y)) return false;
     npc.x = sample.x;
     npc.y = sample.y;
     npc.z = this.elevation?.sample?.(sample.x, sample.y, 0) ?? 0;
@@ -315,7 +338,8 @@ export class NpcManager {
     npc.graphToNode = sample.toNode;
     npc.graphDirX = sample.dirX;
     npc.graphDirY = sample.dirY;
-    npc.graphLatOff = ((npc.seed ?? 0) % 2 === 0 ? 1 : -1) * (0.25 + ((npc.seed ?? 0) % 3) * 0.18);
+    npc.graphLatOff = sample.latOff;
+    npc.topic = classifyDialogueTopic(npc.x, npc.y);
     return true;
   }
 
@@ -349,7 +373,7 @@ export class NpcManager {
       teaching:   [{ x: -232, y: 34 }, { x: -252, y: 68 }, { x: -162, y: -32 }, { x: -495, y: -62 }],
       canteen:    [{ x: 472, y: 36 }, { x: -502, y: 42 }, { x: -895, y: 74 }, { x: 382, y: 382 }],
       library:    [{ x: -8, y: 44 }, { x: 24, y: 36 }],
-      sports:     [{ x: -1028, y: -38 }, { x: 560, y: 195 }],
+      sports:     SPORTS_TRACKS,
       lake:       [{ x: -128, y: -88 }, { x: -105, y: -98 }],
       commercial: [{ x: 422, y: 320 }],
       dorm:       [{ x: -1148, y: 112 }, { x: 465, y: 168 }, { x: -660, y: 110 }],
@@ -372,24 +396,27 @@ export class NpcManager {
       const plan = npc.profile.schedule[phase];
       if (!plan) continue;
       npc.activity = plan.label || npc.activity;
-      if (relocated >= maxRelocate || npc.behavior !== 'walk' || npc.z < -2.0) continue;
+      // 专属跑道是闭环，不能在作息切换时被重新绑定到楼前的普通路网。
+      if (relocated >= maxRelocate || npc.behavior !== 'walk' || npc.trackRunner || npc.z < -2.0) continue;
       const pool = zoneAnchors[plan.zone];
       if (!pool?.length) continue;
       const chosen = pool[i % pool.length];
       const distPlayer = pPos ? Math.hypot(pPos.x - npc.x, pPos.y - npc.y) : 999;
       if (distPlayer <= 120) continue;
-      const edge = this.walkGraph.findNearestEdge(chosen.x, chosen.y, 75, (ex, ey, ck) => {
+      const hasQuota = (ex, ey, ck = `${Math.floor(ex / 60)},${Math.floor(ey / 60)}`) => {
         if ((cellCounts.get(ck) ?? 0) >= 10) return false;
         if (Math.hypot(ex - 420, ey - 325) <= 55 && count1951 >= 12) return false;
         return true;
-      });
+      };
+      const edge = this.walkGraph.findNearestEdge(chosen.x, chosen.y, plan.zone === 'sports' ? 130 : 75, hasQuota);
       if (!edge) continue;
       const oldCk = `${Math.floor(npc.x / 60)},${Math.floor(npc.y / 60)}`;
       const was1951 = Math.hypot(npc.x - 420, npc.y - 325) <= 55;
-      if (this._bindNpcToGraphEdge(npc, edge, this.rng)) {
+      if (this._bindNpcToGraphEdge(npc, edge, this.rng, hasQuota)) {
         cellCounts.set(oldCk, Math.max(0, (cellCounts.get(oldCk) ?? 1) - 1));
         if (was1951) count1951 = Math.max(0, count1951 - 1);
-        cellCounts.set(edge.cellKey, (cellCounts.get(edge.cellKey) ?? 0) + 1);
+        const newCk = `${Math.floor(npc.x / 60)},${Math.floor(npc.y / 60)}`;
+        cellCounts.set(newCk, (cellCounts.get(newCk) ?? 0) + 1);
         if (Math.hypot(npc.x - 420, npc.y - 325) <= 55) count1951++;
         relocated++;
       }
@@ -584,11 +611,12 @@ export class NpcManager {
     return res.speed;
   }
 
-  _findSafePaved(x, y, margin = 0.95) {
+  _findSafePaved(x, y, margin = 0.95, avoidCrowd = false) {
     // Round 7/8 Bugfix (#5 / P2-31)：严格避开建筑(>=0.95m)、水域(>=1.15m)、明远折廊投影、草坪灌丛、车辆与 3D 护栏 BVH
     const isSpotClear = (cx, cy) => {
       if (isInSunkenPitWorld(cx, cy)) return false;
       if (isPointOnCorridorDeck(cx, cy, 2.35)) return false;
+      if (avoidCrowd && this._spatialHash.query(cx, cy, 2.5, this._neighborBuf).length >= 5) return false;
       if (!this.collision) return true;
       if (this.collision.containsBuilding?.(cx, cy)) return false;
       if (this.collision.containsWater?.(cx, cy)) return false;
@@ -631,7 +659,7 @@ export class NpcManager {
       for (let i = 1; i < coords.length; i++) {
         len += Math.hypot(coords[i][0] - coords[i - 1][0], coords[i][1] - coords[i - 1][1]);
       }
-      if (['footway', 'pedestrian', 'residential', 'service', 'path'].includes(hw) && len >= 28 && len <= 540) {
+      if (walkRoadKind(hw) === 'sidewalk' && len >= 28 && len <= 540) {
         routes.push(coords);
       }
       if (['residential', 'service', 'unclassified', 'tertiary', 'secondary'].includes(hw) && len >= 60 && len <= 900) {
@@ -704,7 +732,7 @@ export class NpcManager {
 
     return {
       walkRoutes: [...anchorRoutes, ...spreadWalk],
-      bikeRoutes: spreadBike.length >= 6 ? spreadBike : fallbackBikeRoutes,
+      bikeRoutes: spreadBike.length ? spreadBike : fallbackBikeRoutes,
     };
   }
 
@@ -763,7 +791,8 @@ export class NpcManager {
   }
 
   _spawnNpc({ x, y, zOverride = null, heading = 0, behavior = 'walk', role = 'student', route = null, topic = null, speed = 1.4, index = 0, list = this.npcs, seated = false, customLine = null, deskProp = null, talkative = null }) {
-    const safe = zOverride !== null ? { x, y } : this._findSafePaved(x, y, 0.55);
+    const pedestrian = list === this.npcs && (behavior === 'walk' || behavior === 'follow');
+    const safe = zOverride !== null ? { x, y } : this._findSafePaved(x, y, 0.55, pedestrian);
     const cfg = this._buildCharacterCfg(role, index);
     if (deskProp) cfg.deskProp = deskProp;
     // Round 8 (U-16)：全部 NPC 开启模块级共享材质池，千人规模材质总数压至 <80
@@ -818,7 +847,7 @@ export class NpcManager {
       character,
       topColorHex: cfg.top ?? 0x3b6ea5,
       nearPlayer: false,
-      radius: role === 'cyclist' ? 0.52 : 0.36,
+      radius: behavior === 'cycle' ? 0.52 : 0.36,
       cyclistObsId: null,
       graphEdge: null,
       graphToNode: -1,
@@ -842,6 +871,7 @@ export class NpcManager {
     };
     npc.line = customLine ?? getNpcDialogue(npc, this._context);
     list.push(npc);
+    if (pedestrian) this._spatialHash.insert(npc);
     return npc;
   }
 
@@ -859,18 +889,16 @@ export class NpcManager {
       y: p[1],
       heading,
       behavior: 'cycle',
-      role: 'cyclist',
+      role: isTeacherRider ? 'teacher' : 'cyclist',
       route,
       topic: 'general',
       speed: isEbike ? (5.4 + this.rng() * 1.8) : (4.1 + this.rng() * 1.3),
       index,
     });
+    npc.riderKind = isTeacherRider ? 'teacher' : 'student';
     if (isTeacherRider) {
-      npc.character.applyConfig(this._buildCharacterCfg('teacher', index));
-      npc.riderKind = 'teacher';
-      npc.roleBadge = '授课教师 · 骑行通勤';
-    } else {
-      npc.riderKind = 'student';
+      npc.roleBadge = npc.profile.roleBadge = `${npc.college} · 教师骑行通勤`;
+      npc.activity = npc.profile.activity = '骑车去授课';
     }
     npc.routeIndex = (startIdx + 1) % route.length;
     npc.isEbike = isEbike;
@@ -916,7 +944,7 @@ export class NpcManager {
     const heading = Math.atan2(next[0] - p[0], next[1] - p[1]);
     const spec = CAR_CATALOG[carIndex % CAR_CATALOG.length];
     const driverFit = getCatalogCarDriverFit(spec);
-    const driverRole = carIndex % 3 === 0 ? 'teacher' : (carIndex % 5 === 0 ? 'driver' : 'student');
+    const driverRole = carIndex % 3 === 0 ? 'teacher' : 'student';
 
     const npc = this._spawnNpc({
       x: p[0],
@@ -957,7 +985,7 @@ export class NpcManager {
     const { walkRoutes, bikeRoutes } = this._extractWalkRoutes();
     let idx = 0;
 
-    // 单元测试显式传 count 时按紧凑配比生成，保证既有兼容；默认生成 220+ 立体多元校园人群
+    // 显式传 count 时按紧凑配比生成
     if (this._customCount !== null && this._customCount <= 60) {
       for (let i = 0; i < Math.min(6, SHUTTLE_STOPS.length); i++) {
         const st = SHUTTLE_STOPS[i];
@@ -1114,24 +1142,28 @@ export class NpcManager {
     }
 
     // 7. 操场运动人群（东/西运动场共 56 名慢跑与热身）
-    const sportsCenters = [
-      { cx: -1028, cy: -38, rx: 32, ry: 52, count: 32 }, // 西区体育场
-      { cx: 560, cy: 195, rx: 28, ry: 48, count: 24 },   // 东区运动场
-    ];
-    for (const sp of sportsCenters) {
-      const oval = [];
-      for (let k = 0; k < 16; k++) {
-        const ang = (k / 16) * Math.PI * 2;
-        oval.push([sp.cx + Math.cos(ang) * sp.rx, sp.cy + Math.sin(ang) * sp.ry]);
-      }
+    for (const sp of SPORTS_TRACKS) {
+      const lanes = [-1, 0, 1].map(lane => {
+        const oval = [];
+        for (let k = 0; k < sp.count; k++) {
+          const [x, y] = trackPoint(sp, lane, k);
+          if (pointSafeForWalkEdge(x, y, this.collision, this.elevation)) oval.push([x, y]);
+        }
+        return oval;
+      }).filter(oval => oval.length >= 8);
+      if (!lanes.length) continue;
       for (let i = 0; i < sp.count; i++) {
+        const oval = lanes[i % lanes.length];
         const st = Math.floor((i / sp.count) * oval.length);
         const pt = oval[st];
+        const next = oval[(st + 1) % oval.length];
         const npc = this._spawnNpc({
           x: pt[0], y: pt[1], behavior: 'walk', role: 'athlete',
+          heading: Math.atan2(next[0] - pt[0], next[1] - pt[1]),
           route: oval, topic: 'sports', speed: i % 3 === 0 ? 1.4 : 2.9 + this.rng() * 0.6, index: idx++,
         });
         npc.routeIndex = (st + 1) % oval.length;
+        npc.trackRunner = true;
       }
     }
 
@@ -1284,16 +1316,18 @@ export class NpcManager {
     }
     // 11. Round 7/8 Bugfix (#6 / #10)：基于真实步行路网图 CampusWalkGraph 的 60m×60m Water-Filling 全局均匀补足至 1000 名
     //     - 彻底删除旧 xiuyuanTarget=55% 倾倒与 14 个穿墙矩形框
-    //     - 全图所有有效 60m 网格按最少人数优先轮询投放（严格尊重 HOT_ZONES 上限与单格上限 <= 12）
+    //     - 步道优先，在各 60m 网格之间均衡投放，拥挤时允许使用带安全路肩的车道
     //     - 沿真实连通步行路网自然选边漫步，路口平滑前向/转弯绝不机械原地往复
-    const cellDensity60 = new Map();
-    for (let i = 0; i < this.npcs.length; i++) {
-      const n = this.npcs[i];
-      const ck = `${Math.floor(n.x / 60)},${Math.floor(n.y / 60)}`;
-      cellDensity60.set(ck, (cellDensity60.get(ck) ?? 0) + 1);
+    gridDensity.clear();
+    for (const zone of HOT_ZONES) zone.count = 0;
+    for (const n of this.npcs) recordSpot(n.x, n.y);
+    const graphCells = [];
+    for (const [key, edges] of this.walkGraph.edgesByCell) {
+      const sidewalks = edges.filter(e => e.roadKind === 'sidewalk');
+      const roads = edges.filter(e => e.roadKind === 'road');
+      if (sidewalks.length) graphCells.push({ key, edges: sidewalks, penalty: 0 });
+      if (roads.length) graphCells.push({ key, edges: roads, penalty: 4 });
     }
-
-    const graphCells = [...this.walkGraph.edgesByCell.entries()].filter(([, arr]) => arr.length > 0);
     const targetOutdoorTotal = 1000;
     const needed = Math.max(0, targetOutdoorTotal - this.npcs.length);
 
@@ -1307,27 +1341,22 @@ export class NpcManager {
 
       let chosenEdge = null;
       if (graphCells.length > 0) {
-        let bestCell = null;
         let bestScore = Infinity;
         const startOffset = (k * 17) % graphCells.length;
-        const probeCount = Math.min(graphCells.length, 48);
+        const probeCount = graphCells.length;
         for (let p = 0; p < probeCount; p++) {
           const entry = graphCells[(startOffset + p) % graphCells.length];
-          const [ck, edgeArr] = entry;
-          const cnt = cellDensity60.get(ck) ?? 0;
-          if (cnt >= 12) continue;
-          const sampleE = edgeArr[(k + p) % edgeArr.length];
-          const hotPenalty = isHotCrowded(sampleE.mx, sampleE.my) ? 1000 : 0;
-          const score = cnt * 10 + hotPenalty;
+          const cnt = gridDensity.get(entry.key) ?? 0;
+          if (cnt >= 10) continue;
+          const score = cnt + entry.penalty;
           if (score < bestScore) {
+            const candidate = entry.edges[(k + p) % entry.edges.length];
+            if (isHotCrowded(candidate.mx, candidate.my)) continue;
             bestScore = score;
-            bestCell = entry;
+            chosenEdge = candidate;
             if (score === 0) break;
           }
         }
-        if (!bestCell) bestCell = graphCells[startOffset];
-        const edgeArr = bestCell[1];
-        chosenEdge = edgeArr[Math.floor(this.rng() * edgeArr.length)];
       }
 
       if (chosenEdge) {
@@ -1346,9 +1375,7 @@ export class NpcManager {
         npc.graphToNode = sample.toNode;
         npc.graphDirX = sample.dirX;
         npc.graphDirY = sample.dirY;
-        npc.graphLatOff = (k % 2 === 0 ? 1 : -1) * (0.25 + (k % 3) * 0.16);
-        const ck = `${Math.floor(npc.x / 60)},${Math.floor(npc.y / 60)}`;
-        cellDensity60.set(ck, (cellDensity60.get(ck) ?? 0) + 1);
+        npc.graphLatOff = sample.latOff;
         recordSpot(npc.x, npc.y);
       } else {
         const route = pickSmartRoute(walkRoutes, k * 7 + 19);
@@ -1359,8 +1386,6 @@ export class NpcManager {
           speed: 1.12 + this.rng() * 0.46, index: idx++,
         });
         npc.routeIndex = (st + 1) % route.length;
-        const ck = `${Math.floor(npc.x / 60)},${Math.floor(npc.y / 60)}`;
-        cellDensity60.set(ck, (cellDensity60.get(ck) ?? 0) + 1);
         recordSpot(npc.x, npc.y);
       }
     }
@@ -2081,8 +2106,7 @@ export class NpcManager {
       seated: false,
       talkative: true,
     });
-    npc.name = `${bus.name}司机师傅`;
-    npc.roleBadge = '校园通勤车司机';
+    npc.name = npc.profile.name = `${bus.name}司机师傅`;
     npc.isShuttleDriver = true;
     npc.hijackedBus = bus;
     npc.hijacked = true;
@@ -2880,6 +2904,7 @@ export class NpcManager {
         } else if (fd > 0.16) {
           const fMove = stepOutdoorNpcMove(npc, tx, ty, Math.max(1.2, ldr.speed * 1.15), stepDt, {
             collision: this.collision,
+            pedestrians: this._spatialHash, rng: this.rng,
             isInSunkenPit: isInSunkenPitWorld,
             allowGrass: false,
             turnRate: 8,
@@ -3047,6 +3072,7 @@ export class NpcManager {
       } else {
         const pRes = stepOutdoorNpcMove(npc, npc._portalGoal.x, npc._portalGoal.y, npc.speed, dt, {
           collision: this.collision,
+          pedestrians: this._spatialHash, rng: this.rng,
           isInSunkenPit: isInSunkenPitWorld,
           allowGrass: npc.role === 'athlete',
           fastOffscreen,
@@ -3073,12 +3099,15 @@ export class NpcManager {
             const sign = picked.edge.a === picked.fromNode ? 1 : -1;
             npc.graphDirX = picked.edge.dx * sign;
             npc.graphDirY = picked.edge.dy * sign;
+            const sidewalkOffset = -0.25 - (npc.seed % 3) * 0.18;
+            npc.graphLatOff = this.walkGraph.walkOffset(picked.edge, picked.toNode, sidewalkOffset);
             if (!fastOffscreen && this.rng() < 0.14) npc.pauseTimer = 0.7 + this.rng() * 1.4;
           }
           return 0;
         }
         const gRes = stepOutdoorNpcMove(npc, gx, gy, npc.speed, dt, {
           collision: this.collision,
+          pedestrians: this._spatialHash, rng: this.rng,
           isInSunkenPit: isInSunkenPitWorld,
           allowGrass: npc.role === 'athlete',
           fastOffscreen,
@@ -3089,6 +3118,7 @@ export class NpcManager {
           npc.graphToNode = altNode;
           npc.graphDirX = -npc.graphDirX;
           npc.graphDirY = -npc.graphDirY;
+          npc.graphLatOff = -npc.graphLatOff;
         }
         return gRes.speed;
       }
@@ -3101,8 +3131,8 @@ export class NpcManager {
     if (dist < 1.3) {
       let nextIdx = npc.routeIndex + npc.routeDir;
       if (nextIdx >= npc.route.length || nextIdx < 0) {
-        if (npc.role === 'athlete' && npc.route.length >= 8) {
-          nextIdx = 0;
+        if (npc.trackRunner) {
+          nextIdx = (nextIdx + npc.route.length) % npc.route.length;
         } else {
           npc.routeDir *= -1;
           nextIdx = Math.max(0, Math.min(npc.route.length - 1, npc.routeIndex + npc.routeDir));
@@ -3132,6 +3162,7 @@ export class NpcManager {
     // U-12 + P2-31：室外步行/骑行统一经 stepOutdoorNpcMove（避水 + 沿墙滑步 + 受阻 >1.5s 绕行/折返）
     const outRes = stepOutdoorNpcMove(npc, target[0], target[1], npc.speed, dt, {
       collision: this.collision,
+      pedestrians: this._spatialHash, rng: this.rng,
       isInSunkenPit: isInSunkenPitWorld,
       allowGrass: npc.role === 'athlete' || npc.reclaimDriveGrace > 0,
       fastOffscreen,

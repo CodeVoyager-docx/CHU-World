@@ -2,7 +2,7 @@
  * CHU-World v4 程序化校园补强（100% 不修改原始只读 HTML 资产）：
  * 1) 图三：明远湖折廊东西两侧栏杆无损内存开洞 + 6 级浅灰花岗岩踏步台阶与暖木扶手
  * 2) 图四：明远教学楼 A 栋临湖首层「明远创客咖啡」室外店面（招牌/雨棚/外摆桌椅/黑板立牌）与可进入室内咖啡馆
- * 3) 在教学楼/食堂/宿舍/1951/操场/明远湖边增补 160+ 辆高精度共享单车与电动单车（复用原版模板）
+ * 3) 在 10 处硬化广场边缘增补高精度共享单车与电动单车（复用原版模板）
  */
 import * as THREE from 'three';
 import {
@@ -1045,21 +1045,21 @@ function buildMakerCafe(group, collision) {
   };
 }
 
-// 仅在真正开阔的硬化广场边缘停放增补单车 & 电动单车（Round 7/8 Bugfix #7：图书馆东车队迁出 [583] 绿篱区至石板广场边沿，同步清理采芹苑南/南门东踩草点）
+// 根据实际铺装网格选位。OSM 的草地多边形不包含 [600] 底图和 [1065] 花池里的全部草皮。
 const EXTRA_VEHICLE_CLUSTERS = [
-  { x: -162, y: -20, count: 10, dir: 0, kind: 'mixed' },    // 明远 A 北开阔广场
-  { x: -215, y: 12, count: 10, dir: 0, kind: 'ebike' },     // 修远三区南
-  { x: -188, y: 108, count: 10, dir: Math.PI / 2, kind: 'mixed' }, // 修远二区东
-  { x: -492, y: -62, count: 12, dir: 0, kind: 'ebike' },    // 鸿远教学楼前
+  { x: -162, y: 56, count: 10, dir: Math.PI / 2, kind: 'mixed' }, // 明远北侧中轴广场南端
+  { x: -186, y: 59, count: 10, dir: Math.PI / 2, kind: 'ebike' }, // 修远三区东
+  { x: -184, y: 106, count: 10, dir: 0, kind: 'mixed' },    // 修远二区东
+  { x: -491, y: -57, count: 12, dir: 0, kind: 'ebike' },    // 鸿远教学楼前
   { x: 468, y: 26, count: 10, dir: 0, kind: 'mixed' },      // 树蕙园南远端广场
-  { x: -904, y: 58, count: 10, dir: 0, kind: 'ebike' },     // 采芹苑南硬化广场边沿（避开草坪）
+  { x: -899, y: 60, count: 10, dir: Math.PI / 2, kind: 'ebike' }, // 采芹苑南广场花池东侧
   { x: -1028, y: -96, count: 12, dir: 0, kind: 'mixed' },   // 乾健体育馆广场
-  { x: -78, y: -90, count: 8, dir: Math.PI / 2, kind: 'mixed' }, // 明远湖东路
-  { x: 26, y: 37.5, count: 10, dir: 0, kind: 'ebike' },     // 图书馆门前东侧灰白石板硬化广场（彻底脱离 x∈[17.3,55],y∈[41.2,60] 绿篱灌木区）
-  { x: 14, y: -192, count: 10, dir: 0, kind: 'mixed' },     // 南门内硬化主广场东（避开草坪）
+  { x: -29, y: -1, count: 8, dir: 0, kind: 'mixed' },       // 明远湖方向，图书馆广场西南沿
+  { x: 16.5, y: 34, count: 10, dir: 0, kind: 'ebike' },     // 图书馆门前东侧石板广场
+  { x: 37, y: -177, count: 10, dir: Math.PI / 2, kind: 'mixed' }, // 南门内北辰楼西侧铺装
 ];
 
-function addExtraParkedFleet(renderer, collision, elevation = null) {
+export function addExtraParkedFleet(renderer, collision, elevation = null) {
   const templates = [...(renderer?.vehicleRegistry?.bikeTemplates?.values?.() ?? [])];
   if (!templates.length) return { count: 0, meshes: [], bikeIds: [] };
   const bikeTpls = templates.filter(t => !t.isEbike);
@@ -1070,7 +1070,7 @@ function addExtraParkedFleet(renderer, collision, elevation = null) {
 
   const existingBikes = renderer.vehicleRegistry.bikes ?? [];
   const placed = existingBikes.map(b => [b.x, b.y]);
-  const isTooClose = (x, y, minDist = 1.6) => {
+  const isTooClose = (x, y, minDist) => {
     const md2 = minDist * minDist;
     for (let k = 0; k < placed.length; k++) {
       const dx = x - placed[k][0];
@@ -1086,18 +1086,20 @@ function addExtraParkedFleet(renderer, collision, elevation = null) {
 
   for (const cl of EXTRA_VEHICLE_CLUSTERS) {
     for (let i = 0; i < cl.count; i++) {
-      const offset = (i - (cl.count - 1) * 0.5) * 1.38;
+      const offset = (i - (cl.count - 1) * 0.5) * 1.15;
       const rx = cl.x + Math.cos(cl.dir) * offset;
       const ry = cl.y + Math.sin(cl.dir) * offset;
       const safe = collision?.findNearestSafeGround?.(rx, ry, 2.2);
-      if (!safe) continue;
+      if (!safe || Math.hypot(safe.x - rx, safe.y - ry) > 0.35) continue;
+      if (renderer.isOnCarRoad?.(safe.x, safe.y)) continue;
       // 严防与既有车队重合叠放、严防进草丛/灌丛/图书馆东绿篱、严防撞入 3D 景观花坛或台阶
       if (collision?.isInGrass?.(safe.x, safe.y, 0.9)) continue;
       if (safe.x >= 16.5 && safe.x <= 56.0 && safe.y >= 40.5 && safe.y <= 61.0) continue; // 严禁落入图书馆东 [583] 绿篱区
       if (!collision?.isSafe?.(safe.x, safe.y, 3.2, { ignoreObstacles: true })) continue;
       if (!collision?.isSafe?.(safe.x, safe.y, 1.0, { checkBikes: true, checkBushes: true })) continue;
-      if (isTooClose(safe.x, safe.y, 1.55)) continue;
-      const heading = cl.dir + Math.PI * 0.5;
+      if (isTooClose(safe.x, safe.y, 1.00)) continue;
+      // 车头局部 +Y，世界朝向 (sin heading, cos heading)，与队列轴 (cos dir, sin dir) 正交。
+      const heading = -cl.dir;
       const gz = elevation?.sample?.(safe.x, safe.y, 0) ?? 0;
       if (collision?.bvh?.ready) {
         const bRes = collision.bvh.resolveCapsule(safe.x, safe.y, gz, 0.72, 1.4, { indoor: false });
@@ -1146,7 +1148,7 @@ function addExtraParkedFleet(renderer, collision, elevation = null) {
       tmp.compose(posVec, qRot, scaleVec);
       attr.array.set(tmp.elements, i * 16);
 
-      const id = `extra-${renderer.vehicleRegistry.originalBikeCount++}`;
+      const id = `extra-${addedBikeIds.length}`;
       addedBikeIds.push(id);
       renderer.vehicleRegistry.bikes.push({
         id,

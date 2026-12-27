@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import {
   FLIGHT_BANNED_INDOOR_IDS,
+  SHUTTLE_SCHEDULE,
   isFlightBannedSite,
 } from '../../src/world/constants.js';
 import { closestPointOnPolygon, createCollisionWorld, pointInPolygon } from '../../src/physics/collision.js';
@@ -282,7 +283,7 @@ describe('Round 6 · R6-EX4 / R6-EX5 / R6-EX6 小白乘员显位、Cos司机拉�
     sm.dispose();
   });
 
-  it('R6-EX6：地图绘制完全移除「已脱离轨迹 / 脱轨」文字，并全量实时渲染全部 7 辆小白车位置', () => {
+  it('R6-EX6：地图绘制完全移除「已脱离轨迹 / 脱轨」文字，并实时渲染整支小白车队的位置', () => {
     const index = createCampusIndex(meta);
     const drawnTexts = [];
     let arcCalls = 0;
@@ -297,13 +298,13 @@ describe('Round 6 · R6-EX4 / R6-EX5 / R6-EX6 小白乘员显位、Cos司机拉�
       fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '', lineCap: '', lineJoin: '',
     };
 
-    const shuttles = Array.from({ length: 7 }, (_, i) => ({
+    const shuttles = Array.from({ length: SHUTTLE_SCHEDULE.BUS_COUNT }, (_, i) => ({
       id: `shuttle-${i + 1}`,
       name: `小白 ${i + 1} 号`,
       x: -100 + i * 30,
       y: 20,
       heading: 0,
-      operating: i < 4, // 刻意模拟部分收车状态，地图仍应全量显示 7 辆
+      operating: i < 4, // 刻意模拟部分收车状态，地图仍应全量显示
       hijacked: i === 1,
       controlledByPlayer: i === 1,
       offRoutePos: i === 1 ? { x: -70, y: 20 } : null,
@@ -321,7 +322,7 @@ describe('Round 6 · R6-EX4 / R6-EX5 / R6-EX6 小白乘员显位、Cos司机拉�
 
     expect(drawnTexts.some(t => /脱离轨迹|脱轨/.test(t))).toBe(false);
     expect(drawnTexts.some(t => t.includes('小白2号·我在开'))).toBe(true);
-    expect(drawnTexts.filter(t => t.startsWith('小白')).length).toBe(7);
+    expect(drawnTexts.filter(t => t.startsWith('小白'))).toHaveLength(SHUTTLE_SCHEDULE.BUS_COUNT);
     expect(arcCalls).toBeGreaterThan(0);
   });
 });

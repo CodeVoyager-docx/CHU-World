@@ -467,7 +467,7 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
       ctx.restore();
     }
 
-    // 2) 每一辆小白车实时位置与车头方向图标（始终实时显示全部 7 辆，不显示任何脱轨文字提示）
+    // 2) 实时绘制车队中每辆小白的位置与车头方向
     const [sx, sy] = project(sh.x, sh.y);
     if (sx < -20 || sy < -20 || sx > width + 20 || sy > height + 20) continue;
     drawShuttleMarker(ctx, sx, sy, sh.heading ?? 0, compact, false);

@@ -190,16 +190,17 @@ describe('Round 4 模块 E：33 款主流品牌汽车 + 10 款品牌电动车独
   });
 });
 
-describe('Round 4 GTA 抢车、7 辆统一像素司机小白、25 辆汽车 NPC 与地图动态轨迹', () => {
-  it('小白车增至 7 辆且配备统一像素风司机；抢走后脱轨自由驾驶、地图绘制已脱离轨迹并在离车 30s 后归位', () => {
+describe('Round 4 GTA 抢车、5 辆统一像素司机小白、25 辆汽车 NPC 与地图动态轨迹', () => {
+  it('小白车等距发车且配备统一像素风司机，抢走后脱轨自由驾驶并在离车 30s 后归位', () => {
     const scene = new THREE.Scene();
     const collision = createCollisionWorld(meta.data);
     const elevation = createElevationField(meta.data);
     const clock = new CampusClock(10 * 60);
     const mgr = new ShuttleManager({ scene, vehicleRegistry: {} }, meta.data, collision, elevation, clock);
 
-    expect(SHUTTLE_SCHEDULE.BUS_COUNT).toBe(7);
-    expect(mgr.buses).toHaveLength(7);
+    expect(SHUTTLE_SCHEDULE.BUS_COUNT).toBe(5);
+    expect(mgr.buses).toHaveLength(SHUTTLE_SCHEDULE.BUS_COUNT);
+    mgr.buses.forEach((b, i) => expect(b.distance).toBeCloseTo(i * mgr.loop.totalLength / 5));
     expect(mgr.buses.every(b => Boolean(b.driverChar))).toBe(true);
 
     const bus = mgr.buses[1]; // 避开 0 号站初始 8s 停靠，验证巡航中动态尾迹采样
@@ -241,6 +242,11 @@ describe('Round 4 GTA 抢车、7 辆统一像素司机小白、25 辆汽车 NPC 
     for (let i = 0; i < 65; i++) mgr.update(0.5, { x: bus.x + 2, y: bus.y, z: 0 });
     expect(bus.hijacked).toBe(false);
     expect(bus.offRoutePos).toBeNull();
+    mgr.buses.forEach((b, i) => mgr._parkBusAtDepot(b, i));
+    for (const [parity, offsets] of [[0, [-6.5, 0, 6.5]], [1, [-3.25, 3.25]]]) {
+      const parked = mgr.getMapMarkers().filter((_, i) => i % 2 === parity);
+      expect(parked.map(b => b.x)).toEqual(offsets.map(dx => mgr.stops[parity * 2].x + dx));
+    }
     mgr.dispose();
   });
 

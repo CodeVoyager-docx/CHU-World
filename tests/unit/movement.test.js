@@ -89,12 +89,25 @@ describe('爽快漫游速度 / 零反弹 / 持续 Shift 冲刺 / 电动单车物
     expect(c.speed).toBeLessThan(-5.0);
   });
 
-  it('室外高处（彩虹桥/二层平台）步行遇缺栏杆悬崖自动防坠落', () => {
-    const elev = (x, y) => (y < 2.0 ? 4.5 : 0.0);
-    const p = createPlayerState(0, 1.5, 4.5, 0);
+  it('室外低台阶、护栏仍保留防坠保护', () => {
+    const elev = (x, y) => (y < 2.0 ? 3.79 : 0.0);
+    const p = createPlayerState(0, 1.5, 3.79, 0);
     for (let i = 0; i < 40; i++) stepWalk(p, { forward: 1, strafe: 0, run: false, yaw: 0 }, 1 / 60, null, elev);
-    expect(p.z).toBeCloseTo(4.5, 2);
+    expect(p.z).toBeCloseTo(3.79, 2);
     expect(p.y).toBeLessThan(2.05);
+  });
+
+  it.each([3.8, 4.5, 50])('室外 %sm 平台允许自然走落，持续滞空才自动起飞', height => {
+    const elev = (x, y) => (y < 2 ? height : 0);
+    const p = createPlayerState(0, 1.5, height);
+    for (let i = 0; i < 40; i++) stepWalk(p, { forward: 1 }, 1 / 60, null, elev);
+    expect(p.y).toBeGreaterThan(2);
+    expect(p.z).toBeLessThan(height);
+    expect(p.vz).toBeLessThan(0);
+    expect(p.flying).toBe(false);
+    for (let i = 0; i < 120 && !p.flying && !p.onGround; i++) stepWalk(p, { forward: 1 }, 1 / 60, null, elev);
+    if (height === 50) expect(p.flightEntered).toBe(true);
+    else expect(p).toMatchObject({ flying: false, onGround: true, z: 0 });
   });
 
   it('站在高于本层地板的栏杆/图书小推车上时，走回安全地板不会被防坠反锁卡死', () => {

@@ -11,6 +11,13 @@ import { SITE_BOUNDARY_ID, SPAWN_POINT } from '../world/constants.js';
 const EPS = 1e-8;
 const DRIVABLE_HIGHWAYS = new Set(['residential', 'service', 'pedestrian', 'footway', 'unclassified', 'tertiary', 'secondary', 'path']);
 
+// 水域轮廓包含引桥和岸边台阶。只采样真实可行走网格，不能用默认地面高度替代。
+export function sampleDryDeck(bvh, x, y, footZ) {
+  if (!bvh?.floorReady) return null;
+  const z = bvh.sampleWalkableFloor(x, y, Math.max(footZ, 0.05), { maxStepUp: 0.75, maxStepDown: 0.45 });
+  return Number.isFinite(z) && z >= 0.18 ? z : null;
+}
+
 // 架空连桥/二层连廊黑名单（绝不可作为地面实心空气墙）
 const ELEVATED_BRIDGE_IDS = new Set([
   1202005654, // 1951 商业街 · 二层连桥
@@ -395,6 +402,7 @@ export class CollisionWorld {
     const collider = {
       type,
       id: item.id ?? null,
+      siteId: item.siteId ?? null,
       name: item.name ?? item.properties?.name ?? '',
       polygon,
       bounds,
@@ -515,6 +523,7 @@ export class CollisionWorld {
         ) continue;
         const hitResult = polygonCollision(x, y, radius, collider.polygon);
         if (!hitResult) continue;
+        if (collider.type === 'water' && sampleDryDeck(this.bvh, x, y, footZ) !== null) continue;
         x = hitResult.x;
         y = hitResult.y;
         moved = true;
@@ -1082,6 +1091,11 @@ export function createCollisionWorld(metaOrData, options = {}) {
   const waters = [];
   const grassPolys = [];
   const addedOsmIds = new Set();
+  const infoMap = data.info ?? {};
+  const siteIdByOsm = new Map();
+  for (const [sid, site] of Object.entries(infoMap)) {
+    if (site?.osmid != null) siteIdByOsm.set(site.osmid, sid);
+  }
   let boundary = null;
 
   for (const feature of features) {
@@ -1092,13 +1106,15 @@ export function createCollisionWorld(metaOrData, options = {}) {
       continue;
     }
     if (props.building) {
+      // 23 号楼原始大框还包住庭院与共享门厅。下方按 D23A / D23B 的真实轮廓分别建碰撞体。
+      if (feature.id === 255697337) continue;
       // 跳过架空连桥/高架建筑（彻底消除 1951 二层连桥、北辰连桥等地面空气墙）
       if (ELEVATED_BRIDGE_IDS.has(feature.id)) continue;
       if (Number(props.layer) >= 1 && (props.bridge || /连桥/.test(props.name || ''))) continue;
 
       const poly = featurePolygon(feature);
       if (poly) {
-        buildings.push({ id: feature.id, name: props.name ?? '', polygon: poly });
+        buildings.push({ id: feature.id, siteId: siteIdByOsm.get(feature.id), name: props.name ?? '', polygon: poly });
         addedOsmIds.add(feature.id);
       }
     } else if (props.natural === 'water') {
@@ -1111,7 +1127,6 @@ export function createCollisionWorld(metaOrData, options = {}) {
   }
 
   // 补齐 data.info 中缺失于 props.building 的实体建筑（D23A/B、游泳馆、南门校名墙、幼儿园等）
-  const infoMap = data.info ?? {};
   for (const [sid, site] of Object.entries(infoMap)) {
     if (!site || site.group === '湖园' || site.group === '实训场地') continue;
     if (site.group === '运动空间' && !['GYM', 'SWIM', 'GRAND'].includes(sid)) continue;

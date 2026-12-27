@@ -4,6 +4,7 @@
  * 零外部依赖；对 .gz 资产返回 application/octet-stream 且不附带 Content-Encoding，避免双重解压。
  */
 import http from 'node:http';
+import { createHash } from 'node:crypto';
 import { existsSync, createReadStream, readFileSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -44,29 +45,30 @@ const MIME_TYPES = {
   '.woff2': 'font/woff2',
 };
 
-function ensureBuilt() {
+function runNpm(...args) {
   const isWin = process.platform === 'win32';
-  const npmCmd = isWin ? 'npm.cmd' : 'npm';
-  const spawnOpts = { cwd: root, stdio: 'inherit', shell: isWin };
-  // 若已打包好 dist/index.html 与 dist/assets/manifest.json，直接秒开（发给同学免装 Node 依赖或无源 HTML 都能玩！）
-  if (existsSync(distIndexPath) && existsSync(distManifestPath)) {
+  const cmd = isWin ? 'cmd.exe' : 'npm';
+  const argv = isWin ? ['/d', '/c', 'npm.cmd', ...args] : args;
+  const result = spawnSync(cmd, argv, { cwd: root, stdio: 'inherit' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) process.exit(result.status || 1);
+}
+
+function ensureBuilt(rebuild) {
+  if (!rebuild && existsSync(distIndexPath) && existsSync(distManifestPath)) {
     return;
   }
   if (!existsSync(path.join(root, 'node_modules'))) {
     console.log('[CHU-World] 检测到首次运行，正在安装依赖…');
-    const r = spawnSync(npmCmd, ['install'], spawnOpts);
-    if (r.status !== 0) process.exit(r.status || 1);
+    runNpm('install');
   }
   if (!existsSync(manifestPath)) {
     console.log('[CHU-World] 正在检查/拆包三维校园资产…');
     const r = spawnSync(process.execPath, [path.join(root, 'scripts', 'extract-assets.mjs')], { cwd: root, stdio: 'inherit' });
     if (r.status !== 0) process.exit(r.status || 1);
   }
-  if (!existsSync(distIndexPath) || !existsSync(distManifestPath)) {
-    console.log('[CHU-World] 检测到 dist/ 缺失或不完整，正在自动构建生产包…');
-    const r = spawnSync(npmCmd, ['run', 'build'], spawnOpts);
-    if (r.status !== 0) process.exit(r.status || 1);
-  }
+  console.log('[CHU-World] 正在从当前源码构建生产包…');
+  runNpm('run', 'build');
 }
 
 export function parsePort(raw, fallback = 4173) {
@@ -96,8 +98,14 @@ export function safeResolve(urlPath, baseDir = distDir) {
   return { status: 200, filePath: candidate };
 }
 
+// 多份校园源码可能同时启动，只复用同一目录的服务，不在响应头暴露本机路径。
+function siteId(baseDir) {
+  return createHash('sha256').update(path.resolve(baseDir)).digest('hex');
+}
+
 export function createStaticServer(baseDir = distDir) {
   const indexPath = path.join(path.resolve(baseDir), 'index.html');
+  const id = siteId(baseDir);
   return http.createServer((req, res) => {
     const method = req.method || 'GET';
     if (method !== 'GET' && method !== 'HEAD') {
@@ -144,6 +152,7 @@ export function createStaticServer(baseDir = distDir) {
       'Content-Length': stat.size,
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
       'X-CHU-World-Server': '1',
+      'X-CHU-World-Site': id,
     };
     res.writeHead(200, headers);
     if (method === 'HEAD') {
@@ -172,7 +181,8 @@ async function isCHUWorldRunning(port) {
       method: 'HEAD',
       signal: AbortSignal.timeout(1500),
     });
-    return res.ok && res.headers.get('x-chu-world-server') === '1';
+    return res.ok && res.headers.get('x-chu-world-server') === '1'
+      && res.headers.get('x-chu-world-site') === siteId(distDir);
   } catch {
     return false;
   }
@@ -207,7 +217,7 @@ async function tryListen(server, port) {
 }
 
 async function main() {
-  ensureBuilt();
+  ensureBuilt(process.argv.includes('--rebuild'));
   const basePort = parsePort(process.env.PORT, 4173);
   const maxPort = Math.min(65535, basePort + 17);
 

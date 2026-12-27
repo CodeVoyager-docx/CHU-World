@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 
 export const CAMERA_LOOK = Object.freeze({
+  MIN_SENSITIVITY: 0.25,
+  MAX_SENSITIVITY: 1.8,
   YAW_SENSITIVITY: 0.00272,   // Round 5 (R5-EX3): 0.8× of previous 0.0034
   PITCH_SENSITIVITY: 0.00208, // Round 5 (R5-EX3): 0.8× of previous 0.0026
   PITCH_MIN: -1.2,
@@ -95,7 +97,7 @@ export class CameraController {
   }
 
   setSensitivity(value) {
-    this.sensitivity = clamp(Number(value) || 1, 0.35, 2.5);
+    this.sensitivity = clamp(Number(value) || 1, CAMERA_LOOK.MIN_SENSITIVITY, CAMERA_LOOK.MAX_SENSITIVITY);
   }
 
   addBump(strength = 0.4) {
@@ -280,10 +282,7 @@ export class CameraController {
   }
 
   /**
-   * 无 Pointer Lock 隐藏指针环视专用：
-   * - 仅响应真实鼠标位移（手停即止，绝对零漂移）
-   * - 动态近边防卡死补偿：从屏幕任意坐标向四向边缘移动，水平保证剩余像素足够轻松完成 ≥180° 回头，
-   *   垂直保证必达完整仰角/俯角极限，彻底消除撞到窗口边缘无法回头或调上下视角的问题。
+   * 锁定时采用线性相对位移。只有未锁定时才传入指针坐标，用于近边补偿。
    */
   rotateFreeLook(dx, dy, { prevX = null, prevY = null, viewportWidth = 0, viewportHeight = 0 } = {}) {
     const s = this.sensitivity;

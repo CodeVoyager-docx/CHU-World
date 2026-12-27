@@ -29,6 +29,7 @@ import { NpcManager } from './entities/npcManager.js';
 import { CampusLifeManager } from './entities/campusLifeManager.js';
 import { TeleportEffectManager } from './entities/teleportBeam.js';
 import { CameraController } from './camera/cameraController.js';
+import { createPointerLook, pointerControls } from './camera/pointerLook.js';
 import { Minimap } from './ui/minimap.js';
 import { FullMapModal } from './ui/fullMapModal.js';
 import { DirectoryModal } from './ui/directoryModal.js';
@@ -78,7 +79,8 @@ let booted = false;
 let pointerDrag = null;
 let hiddenCaptureId = null;
 let cursorVisible = false; // 默认隐藏鼠标指针，主动按 Alt / Option 才召唤指针
-let lastFreeMouse = null; // { x, y }
+let pointerLook = null;
+let cursorBeforeAlt = null;
 let mobileFlyUpHeld = false;
 let mobileFlyDownHeld = false;
 let lastTime = 0;
@@ -343,7 +345,7 @@ function openWelcomeModal() {
   syncCursorUi();
 }
 
-function closeWelcomeModal({ markSeen = true } = {}) {
+function closeWelcomeModal({ markSeen = true, lock = false } = {}) {
   const modal = $('welcome-modal');
   if (!modal || modal.hidden) return;
   modal.hidden = true;
@@ -353,27 +355,39 @@ function closeWelcomeModal({ markSeen = true } = {}) {
   // 通过引导页进入时，默认隐藏鼠标指针
   cursorVisible = false;
   handleModalClosed();
+  if (lock) enterFreeLook();
 }
 
+// MediaQueryList 会随主输入设备变化更新，避免为高轮询率鼠标每次移动都创建查询。
+const coarsePointer = window.matchMedia?.('(pointer: coarse)');
 function isTouchPrimaryDevice() {
-  if (typeof window === 'undefined') return false;
-  return Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+  return Boolean(coarsePointer?.matches);
 }
 
-function getCursorToggleKeyLabel() {
-  if (typeof navigator === 'undefined') return 'Alt';
-  const plat = String(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '');
-  return /mac|darwin/i.test(plat) ? 'Option' : 'Alt';
+const { keyLabel: cursorKeyLabel, clickToLock } = pointerControls(navigator);
+
+function showLockHint() {
+  if (!freeLookEnabled() || !canvas.requestPointerLock || pointerLook?.isPointerLocked()) return;
+  hud?.setPointerLockHint(clickToLock
+    ? 'Option 显隐指针 · 单击画面开启无限环视（Safari 会显示系统提示）'
+    : `${cursorKeyLabel} 显隐指针 · 单击画面开启无限环视`);
+}
+
+function enterFreeLook() {
+  if (clickToLock) showLockHint();
+  else pointerLook?.requestCanvasPointerLock();
+}
+
+function freeLookEnabled() {
+  return app.ready && !cursorVisible && !anyModalOpen() && !isTouchPrimaryDevice();
 }
 
 function syncCursorUi() {
-  const hideNow = Boolean(app.ready && !anyModalOpen() && !isTouchPrimaryDevice() && !cursorVisible);
+  const hideNow = freeLookEnabled();
   canvas?.classList.toggle('is-cursor-hidden', hideNow);
   document.body?.classList.toggle('is-cursor-hidden', hideNow);
-  if (!hideNow) {
-    lastFreeMouse = null;
-  }
-  hud?.setCursorVisibleBadge?.(Boolean(cursorVisible && !isTouchPrimaryDevice()), getCursorToggleKeyLabel());
+  if (!hideNow) pointerLook?.exitCanvasPointerLock();
+  hud?.setCursorVisibleBadge?.(Boolean(cursorVisible && !isTouchPrimaryDevice()), cursorKeyLabel);
 }
 
 function setCursorVisible(visible, { announce = false } = {}) {
@@ -385,14 +399,15 @@ function setCursorVisible(visible, { announce = false } = {}) {
     canvas?.classList.remove('is-dragging');
     controller?.endDrag?.();
   }
-  lastFreeMouse = null;
+  pointerLook?.resetMotion();
   syncCursorUi();
+  if (!cursorVisible) enterFreeLook();
   if (announce) {
-    const keyLabel = getCursorToggleKeyLabel();
+    if (!cursorVisible && canvas.requestPointerLock && !pointerLook?.isPointerLocked()) return;
     hud?.toast?.(
       cursorVisible
-        ? `已召唤鼠标指针 · 可点击界面或左键拖拽视角（按 ${keyLabel} 隐藏）`
-        : `已隐藏鼠标指针 · 移动鼠标自由环视（按 ${keyLabel} 召唤）`,
+        ? `已召唤鼠标指针 · 可点击界面或左键拖拽视角（按 ${cursorKeyLabel} 隐藏）`
+        : `已隐藏鼠标指针 · 移动鼠标自由环视（按 ${cursorKeyLabel} 召唤）`,
       { tone: cursorVisible ? 'success' : 'info', duration: 2200 },
     );
   }
@@ -466,7 +481,7 @@ function clearInputState() {
   lastTap = null;
   mobileFlyUpHeld = false;
   mobileFlyDownHeld = false;
-  lastFreeMouse = null;
+  pointerLook?.resetMotion();
   if (pointerDrag) {
     try { canvas?.releasePointerCapture(pointerDrag.pointerId); } catch { /* ignore */ }
     pointerDrag = null;
@@ -659,7 +674,10 @@ function closeNpcDialog() {
 function handleModalClosed() {
   clearInputState();
   syncCursorUi();
-  setTimeout(() => { try { canvas?.focus({ preventScroll: true }); } catch { /* ignore */ } }, 0);
+  setTimeout(() => {
+    if (anyModalOpen()) return;
+    try { canvas?.focus({ preventScroll: true }); } catch { /* ignore */ }
+  }, 0);
 }
 
 function closeOtherModals(keep = null) {
@@ -807,8 +825,8 @@ function setQuality(id, { announce = false } = {}) {
 }
 
 function setSensitivity(value) {
-  app.sensitivity = clamp(Number(value) || 1, 0.5, 1.8);
-  controller?.setSensitivity(app.sensitivity);
+  controller.setSensitivity(value);
+  app.sensitivity = controller.sensitivity;
   settings?.setState({ sensitivity: app.sensitivity });
 }
 
@@ -1373,7 +1391,7 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
         ? '已下车并关闭无敌模式 · 已自动移至安全地面'
         : coasting
           ? (prevKind === 'car' ? '高速跳车！车辆惯性滑行减速中，停稳后自动归位' : '高速下车！单车滑行减速中，停稳后自动归位')
-          : (prevKind === 'car' ? '已停车熄火 · 远离后自动归位' : '已落锁停放 · 远离或 25 秒后自动归位');
+          : (prevKind === 'car' ? '已停车熄火 · 远离后自动归位' : '已落锁停放 · 远离或 15 秒后自动归位');
     }
   } catch (err) {
     exitError = String(err?.message || err);
@@ -1482,7 +1500,8 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   if (app.resting) cancelOrFinishBedSleep({ cancelled: true });
   clearSwimmingState();
   standUpFromSeat({ announce: false });
-  resetStance();
+  const indoorTransfer = seamlessInPlace && app.mode === 'indoor-roam';
+  if (!indoorTransfer) resetStance();
   const wasFlyingIntoBanned = app.player.flying && isFlightBannedSite(info.site);
   exitFlightState({ resetVelocity: !seamlessInPlace });
   if (wasFlyingIntoBanned) toastFlightBanned('已进入禁飞室内区域，自动平稳落地');
@@ -1588,11 +1607,14 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
     app.player.onGround = true; app.player.jumpCount = 0;
   } else if (siteId === 'WH1' && matchedDoor) {
     app.player.heading = spawnYaw;
+  } else if (door?.seamlessInPlace && app.player.onGround) {
+    app.player.z = f.z;
+    app.player.takeoffZ = f.z;
   }
 
   if (wasOutdoor) controller.indoorUserLocked = false;
   const comfortStyle = pickIndoorComfortStyle(siteId, f.level);
-  controller.setMode('indoor-roam', { comfortStyle });
+  if (!indoorTransfer) controller.setMode('indoor-roam', { comfortStyle });
   if (!seamlessInPlace || (siteId === 'WH1' && matchedDoor)) controller.yaw = spawnYaw;
   app.viewMode = controller.viewMode;
   hud.setFirstPerson(app.viewMode);
@@ -2075,7 +2097,7 @@ function handleEscape() {
   const welcome = $('welcome-modal');
   if (welcome && !welcome.hidden) { closeWelcomeModal(); return; }
   if (snakeModal?.isOpen) { snakeModal.close(); syncCursorUi(); return; }
-  if (hud?.isElevatorOpen?.()) { hud.hideElevatorModal(); syncCursorUi(); return; }
+  if (hud?.isElevatorOpen?.()) { hud.hideElevatorModal(); return; }
   if (settings?.isOpen) { settings.close(); return; }
   if (directory?.isOpen) { directory.close(); return; }
   if (fullMap?.isOpen) { fullMap.close(); return; }
@@ -2118,6 +2140,7 @@ function toggleFlightMode() {
       return;
     }
     app.player.flying = false;
+    doorCooldown = Math.max(doorCooldown, 0.9);
     keys.delete('KeyC');
     mobileFlyUpHeld = false;
     mobileFlyDownHeld = false;
@@ -2280,7 +2303,7 @@ function onKeyDown(e) {
   const target = e.target;
   if (e.code === 'Escape') {
     e.preventDefault();
-    if (app.ready) handleEscape();
+    if (app.ready && !e.repeat) pointerLook.handleEscapeKey();
     return;
   }
   if (e.code === 'KeyK' && (e.ctrlKey || e.metaKey)) {
@@ -2300,6 +2323,7 @@ function onKeyDown(e) {
     if (!app.ready || anyModalOpen() || isTouchPrimaryDevice()) return;
     e.preventDefault();
     if (e.repeat) return;
+    cursorBeforeAlt = cursorVisible;
     togglePointerCursorMode();
     return;
   }
@@ -2415,6 +2439,10 @@ function onKeyDown(e) {
 }
 
 function onKeyUp(e) {
+  if (e.code === 'AltLeft' || e.code === 'AltRight') {
+    if (app.ready && !anyModalOpen()) e.preventDefault();
+    cursorBeforeAlt = null;
+  }
   syncShiftFromEvent(e);
   keys.delete(e.code);
   const movement = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
@@ -2441,6 +2469,13 @@ function getControlInput() {
 }
 
 function bindCanvasEvents() {
+  pointerLook = createPointerLook(canvas, {
+    enabled: freeLookEnabled,
+    rotate: (dx, dy, viewport) => controller.rotateFreeLook(dx, dy, viewport),
+    hint: message => hud?.setPointerLockHint(message ? `${cursorKeyLabel} 显隐指针 · ${message}` : ''),
+    clearInput: clearInputState,
+    escape: handleEscape,
+  });
   canvas.addEventListener('pointerdown', e => {
     syncShiftFromEvent(e);
     if (e.button === 2) {
@@ -2454,14 +2489,18 @@ function bindCanvasEvents() {
     if (e.button !== 0 || !app.ready || anyModalOpen() || app.teleportAnim) return;
     e.preventDefault();
     try { canvas.focus({ preventScroll: true }); } catch { /* ignore */ }
-    // 触屏单指拖拽环视；桌面端召唤指针态左键拖拽；隐藏指针态按住左键捕获指针以支持跨窗继续拖拽
+    // 已锁定或正在请求锁定时，绝不再 setPointerCapture。
+    if (pointerLook.isPointerLocked()) {
+      pointerLook.pressLeft();
+      return;
+    }
     const isTouch = e.pointerType === 'touch' || e.pointerType === 'pen';
     if (isTouch || cursorVisible) {
       pointerDrag = { pointerId: e.pointerId, startX: e.clientX, startY: e.clientY, lastX: e.clientX, lastY: e.clientY, moved: false };
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
       controller.beginDrag();
       canvas.classList.add('is-dragging');
-    } else {
+    } else if (!pointerLook.requestCanvasPointerLock()) {
       hiddenCaptureId = e.pointerId;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
     }
@@ -2470,45 +2509,13 @@ function bindCanvasEvents() {
   // 触屏单指拖拽 / 召唤指针态左键拖拽切换视角
   canvas.addEventListener('pointermove', e => {
     syncShiftFromEvent(e);
-    if (!pointerDrag || pointerDrag.pointerId !== e.pointerId) return;
+    if (pointerLook.isPointerLocked() || !pointerDrag || pointerDrag.pointerId !== e.pointerId) return;
     const dx = e.clientX - pointerDrag.lastX;
     const dy = e.clientY - pointerDrag.lastY;
     pointerDrag.lastX = e.clientX;
     pointerDrag.lastY = e.clientY;
     if (Math.hypot(e.clientX - pointerDrag.startX, e.clientY - pointerDrag.startY) >= 4) pointerDrag.moved = true;
     if (pointerDrag.moved) controller.rotateBy(dx, dy);
-  });
-
-  // 隐藏鼠标指针态（默认）：高灵敏度纯位移自由环视 + 四向近边防卡死补偿（手停即止、零漂移）
-  document.addEventListener('pointermove', e => {
-    if (!app.ready || anyModalOpen() || cursorVisible) return;
-    if (e.pointerType === 'touch' || e.pointerType === 'pen') return;
-    const cx = Number(e.clientX);
-    const cy = Number(e.clientY);
-    if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
-    if (!lastFreeMouse) {
-      lastFreeMouse = { x: cx, y: cy };
-      return;
-    }
-    const vw = window.innerWidth || 1280;
-    const vh = window.innerHeight || 720;
-    const prevX = lastFreeMouse.x;
-    const prevY = lastFreeMouse.y;
-    let rawDx = cx - prevX;
-    let rawDy = cy - prevY;
-    if (rawDx === 0 && (cx <= 2 || cx >= vw - 2) && Number.isFinite(e.movementX) && e.movementX !== 0) {
-      rawDx = e.movementX;
-    }
-    if (rawDy === 0 && (cy <= 2 || cy >= vh - 2) && Number.isFinite(e.movementY) && e.movementY !== 0) {
-      rawDy = e.movementY;
-    }
-    lastFreeMouse.x = cx;
-    lastFreeMouse.y = cy;
-    const dx = clamp(rawDx, -160, 160);
-    const dy = clamp(rawDy, -160, 160);
-    if (dx !== 0 || dy !== 0) {
-      controller.rotateFreeLook(dx, dy, { prevX, prevY, viewportWidth: vw, viewportHeight: vh });
-    }
   });
 
   // 隐藏鼠标指针态下拦截浏览器默认拖拽/选中/辅助键交互，防止与浏览器自身交互
@@ -2519,10 +2526,6 @@ function bindCanvasEvents() {
   document.addEventListener('dragstart', blockHiddenBrowserAction);
   document.addEventListener('selectstart', blockHiddenBrowserAction);
   document.addEventListener('auxclick', blockHiddenBrowserAction);
-
-  document.addEventListener('mouseleave', () => {
-    if (hiddenCaptureId === null) lastFreeMouse = null;
-  });
 
   const endDrag = e => {
     if (hiddenCaptureId !== null && hiddenCaptureId === e.pointerId) {
@@ -2553,10 +2556,22 @@ function bindCanvasEvents() {
 }
 
 function bindGlobalEvents() {
+  coarsePointer?.addEventListener?.('change', syncCursorUi);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
-  window.addEventListener('blur', () => clearInputState());
-  document.addEventListener('visibilitychange', () => { if (document.hidden) clearInputState(); });
+  const loseFocus = () => {
+    // Alt+Tab 不是单独按 Alt，保留切窗前的指针选择。
+    if (cursorBeforeAlt !== null) {
+      cursorVisible = cursorBeforeAlt;
+      cursorBeforeAlt = null;
+      syncCursorUi();
+    }
+    pointerLook.exitCanvasPointerLock();
+    clearInputState();
+  };
+  window.addEventListener('blur', loseFocus);
+  window.addEventListener('focus', showLockHint);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) loseFocus(); });
   window.addEventListener('pageshow', () => clearInputState());
   bindCanvasEvents();
 }
@@ -2581,6 +2596,7 @@ function tick(now, initial = false) {
   const dt = initial ? 1 / 60 : Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000 || 1 / 60));
   lastTime = now;
   app.frameCount++;
+  pointerLook?.step();
 
   if (doorCooldown > 0) doorCooldown = Math.max(0, doorCooldown - dt);
   clock.step(dt);
@@ -2870,6 +2886,7 @@ function tick(now, initial = false) {
         { tone: 'success', duration: 3000 },
       );
     } else if (app.player.flightExited) {
+      doorCooldown = Math.max(doorCooldown, 0.9);
       keys.delete('KeyC');
       mobileFlyUpHeld = false;
       mobileFlyDownHeld = false;
@@ -2939,7 +2956,11 @@ function tick(now, initial = false) {
     if (app.mode === 'roam' && !app.player.flying) {
       const enterDoor = indoorManager.checkAutoEnter(app.player, speedNow);
       if (enterDoor) {
-        enterBuilding(enterDoor.siteId, null, { transition: true, door: enterDoor });
+        enterBuilding(enterDoor.siteId, null, {
+          transition: !enterDoor.seamlessInPlace,
+          seamlessInPlace: enterDoor.seamlessInPlace,
+          door: enterDoor,
+        });
       } else {
         const insideSite = indoorManager.findEnterableSiteContaining(app.player.x, app.player.y, app.player.z);
         if (insideSite) {
@@ -2947,8 +2968,11 @@ function tick(now, initial = false) {
         }
       }
     } else if (app.mode === 'indoor-roam' && app.indoor?.site && !app.player.flying) {
-      // U-06：严格门线/外沿瞬切回第三人称（滞回 0.30–0.36m，跨门 ≤0.5m 即切）
-      if (indoorManager.checkAutoExit(app.player, app.indoor.site)) {
+      const level = app.indoor.floors[app.indoor.currentIndex].level;
+      const nextTower = indoorManager.getDorm23Transfer(app.player, app.indoor.site.id, level);
+      if (nextTower) {
+        enterBuilding(nextTower, null, { seamlessInPlace: true });
+      } else if (indoorManager.checkAutoExit(app.player, app.indoor.site)) {
         exitIndoor({ seamlessInPlace: true, announce: false });
       }
     } else if (app.mode === 'indoor-roam' && app.indoor?.site && app.player.flying) {
@@ -3238,7 +3262,9 @@ function getPublicState() {
     capsuleHeight: app.player?.capsuleHeight ?? PHYSICS.STAND_HEIGHT,
     cursorVisible: Boolean(cursorVisible),
     cursorHidden: !cursorVisible,
-    cursorKeyLabel: getCursorToggleKeyLabel(),
+    pointerLocked: Boolean(pointerLook?.isPointerLocked()),
+    lockedLeftBtnDown: Boolean(pointerLook?.leftDown),
+    cursorKeyLabel,
     spiderMode: Boolean(app.spiderMode),
     webActive: Boolean(spiderWeb?.isActive?.()),
     elevatorOpen: Boolean(hud?.isElevatorOpen?.()),
@@ -3271,6 +3297,7 @@ async function boot() {
   if (!hud) {
     hud = new Hud({
       onAction: action => handleAction(action),
+      onElevatorClose: handleModalClosed,
       onIndoorExit: () => exitIndoor(),
       onIndoorViewToggle: () => {
         if (!controller) return;
@@ -3297,6 +3324,7 @@ async function boot() {
   } else {
     hud.resetProgress('正在重试加载校园资产…');
   }
+  hud.syncCursorKeyLabels(cursorKeyLabel);
   hud.setProgress(0.02, '读取 CHU-World 资产清单');
   if (!loader) {
     loader = new AssetLoader(null, (fraction, label) => hud.setProgress(fraction, label));
@@ -3493,7 +3521,6 @@ async function boot() {
   } catch { /* ignore */ }
   // 进入游戏默认隐藏鼠标指针，按系统平台自适应显示 Alt / Option 键帽
   cursorVisible = false;
-  hud?.syncCursorKeyLabels?.(getCursorToggleKeyLabel());
   syncCursorUi();
   renderer.setQuality(app.quality);
   npcManager?.setQuality?.(app.quality);
@@ -3507,8 +3534,8 @@ async function boot() {
   app.currentZone = index.zoneFor(app.player.x, app.player.y);
   hud.updateStatus({ clockText: clock.format(), zone: app.currentZone, operating: clock.isShuttleOperating() });
 
-  $('welcome-start')?.addEventListener('click', () => closeWelcomeModal());
-  $('welcome-modal')?.addEventListener('click', e => { if (e.target?.id === 'welcome-modal') closeWelcomeModal(); });
+  $('welcome-start')?.addEventListener('click', () => closeWelcomeModal({ lock: true }));
+  $('welcome-modal')?.addEventListener('click', e => { if (e.target?.id === 'welcome-modal') closeWelcomeModal({ lock: true }); });
 
   booted = true;
   lastTime = performance.now();
@@ -3522,7 +3549,10 @@ async function boot() {
     let seen = false;
     try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
     if (!seen) openWelcomeModal();
-    else syncCursorUi();
+    else {
+      syncCursorUi();
+      showLockHint();
+    }
   }, 60);
 }
 

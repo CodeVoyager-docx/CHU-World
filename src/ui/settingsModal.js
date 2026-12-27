@@ -3,6 +3,7 @@ import {
   ACTIVITY_PRESETS, APP_VERSION, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, TIME_PRESETS, UI_THEMES, WEATHER_PRESETS,
 } from '../world/constants.js';
 import { CHANGELOG_ENTRIES } from './changelogData.js';
+import { CAMERA_LOOK } from '../camera/cameraController.js';
 
 export function renderChangelogInto(container, entries = CHANGELOG_ENTRIES) {
   if (!container || typeof document === 'undefined') return;
@@ -117,6 +118,8 @@ export class SettingsModal {
     this.qualityEl = document.getElementById('settings-quality');
     this.themeEl = document.getElementById('settings-theme');
     this.sensitivityEl = document.getElementById('settings-sensitivity');
+    this.sensitivityEl.min = String(CAMERA_LOOK.MIN_SENSITIVITY);
+    this.sensitivityEl.max = String(CAMERA_LOOK.MAX_SENSITIVITY);
     this.sensitivityValue = document.getElementById('settings-sensitivity-value');
     this.guideBtn = document.getElementById('settings-open-guide');
     this.versionBadge = document.getElementById('settings-version-badge');

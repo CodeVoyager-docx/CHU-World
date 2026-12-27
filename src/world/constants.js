@@ -51,7 +51,7 @@ export const SHUTTLE_SCHEDULE = Object.freeze({
   DEFAULT_MINUTES: 9 * 60,           // 09:00
   DWELL_SECONDS: 8,
   CRUISE_SPEED: 6.2,
-  BUS_COUNT: 7,
+  BUS_COUNT: 5,
 });
 
 /** 开放绝大多数校园建筑自由进入（65+ 栋：图书馆/四大食堂/12 教学楼/公路学院/25 公寓含 21A&21B/体育馆/游泳馆/1951 商街/生活配套/创客咖啡） */

@@ -2,7 +2,7 @@
  * 校园通勤车「双折门小白」环校运营系统 + 内置校园时钟。
  * - 运营时间：07:30–21:00（450 ~ 1260 分钟发车，21:00 末班发车跑完本圈回库再收车）
  * - 沿渭水真实 OSM 路网对齐官方图16 外围逆时针蓝虚线串联 8 大固定站点
- * - 复用原版高精度「白色校园摆渡车 · 双折门小白」模型驱动 7 辆动态小白
+ * - 复用原版高精度「白色校园摆渡车 · 双折门小白」模型驱动 5 辆动态小白
  * - 每站平滑停靠 8 秒，支持靠近按 F 乘车观光或抢车 Cos 司机，随时按 F 安全下车
  */
 import * as THREE from 'three';
@@ -679,7 +679,9 @@ export class ShuttleManager {
     bus.departedStopIndex = -1;
     if (bus.passengers.length) this.alightNpcPassengers(bus, { stopName: '南门车库站' });
     const parkStop = this.stops[idx % 2 === 0 ? 0 : Math.min(2, this.stops.length - 1)];
-    const offset = (Math.floor(idx / 2) - 1.5) * 6.5;
+    // 奇偶编号分停两处车库，分别按各自车数居中（5 辆时为 3 + 2）。
+    const depotCount = Math.ceil((this.buses.length - idx % 2) / 2);
+    const offset = (Math.floor(idx / 2) - (depotCount - 1) / 2) * 6.5;
     bus.x = parkStop.x + offset;
     bus.y = parkStop.y + (idx % 2 === 0 ? -4.2 : 4.2);
     bus.z = 0.08;
