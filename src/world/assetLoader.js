@@ -371,7 +371,8 @@ export class AssetLoader {
     this.stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    // 绑定 this 到 globalThis，避免浏览器原生 fetch 作为实例方法调用时报 Illegal invocation
+    this.fetchImpl = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.signal = options.signal ?? null;
     this.cacheStorageEnabled = options.cacheStorageEnabled !== false;
     this.cachesImpl = options.cachesImpl ?? (typeof globalThis !== 'undefined' ? globalThis.caches : undefined);
@@ -529,12 +530,13 @@ export class AssetLoader {
     if (getEmbeddedAsset(manifestRel, 'buffer') || this._bufferCache.has(manifestRel)) {
       manifestPayload = await this._fetchAsset(manifestRel, manifestRel);
     } else {
+      const fetchFn = this.fetchImpl;
       manifestPayload = await fetchWithRetry(this.url(manifestRel), manifestRel, {
         timeoutMs: this.timeoutMs,
         stallTimeoutMs: this.stallTimeoutMs,
         maxRetries: this.maxRetries,
         baseDelayMs: this.baseDelayMs,
-        fetchImpl: (u, init = {}) => this.fetchImpl(u, { ...init, cache: 'no-cache' }),
+        fetchImpl: (u, init = {}) => fetchFn(u, { ...init, cache: 'no-cache' }),
         signal: this.signal,
         onActivity: () => this.onActivity?.(),
       });

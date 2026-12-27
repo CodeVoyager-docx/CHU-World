@@ -35,12 +35,78 @@
             <code id="boot-error-text"></code>
             <div class="loading-error-actions">
               <button id="retry-button" class="primary-button" type="button">重试加载</button>
-              <a id="offline-download-link" class="secondary-button" href="https://github.com/yuqilou1/CHU-World/raw/main/CHU-World.html" target="_blank" rel="noopener noreferrer">下载离线单文件版</a>
+              <a id="offline-download-link" class="secondary-button" href="https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html">下载离线单文件</a>
             </div>
+            <p class="loading-error-mirror">下载慢？试试 <a id="offline-mirror-link" href="https://ghfast.top/https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html">国内加速下载通道</a></p>
           </div>
         </div>
         <p class="loading-credit">基于 Lcrab1 / Weishui-Campus-Tour 三维资产 · OpenStreetMap 数据署名</p>
       </section>
+
+      <!-- L0 首屏内联看门狗：不依赖打包 JS，防止 three.js 主包本身卡死时无人兜底。离线单文件模式下自动失效。 -->
+      <script>
+        (function () {
+          var OFFLINE_URL = 'https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html';
+          var guard = {
+            bootAlive: false,
+            gameReady: false,
+            inlineTimedOut: false,
+            externalHandler: null,
+            inlineRetryCleanup: null,
+            trigger: null
+          };
+          function isEmbedded() {
+            return typeof window.__CHU_EMBEDDED_LOADER__ === 'function';
+          }
+          function showInlineTimeout(detail) {
+            if (guard.gameReady || guard.inlineTimedOut || isEmbedded()) return;
+            guard.inlineTimedOut = true;
+            var box = document.getElementById('loading-error');
+            var title = document.getElementById('loading-error-title');
+            var hint = document.getElementById('loading-error-hint');
+            var code = document.getElementById('boot-error-text');
+            var label = document.getElementById('loading-label');
+            var pct = document.getElementById('loading-percent');
+            var retryBtn = document.getElementById('retry-button');
+            var dl = document.getElementById('offline-download-link');
+            if (box) box.hidden = false;
+            if (title) title.textContent = '加载超时，未能进入校园';
+            if (hint) hint.textContent = '网络较慢或主程序拉取中断。可点击「重试加载」刷新页面重试（已下载资源会走浏览器缓存），或直接下载离线单文件 CHU-World.html 本地畅玩。';
+            if (code) code.textContent = detail || '';
+            if (label) label.textContent = '加载超时';
+            if (pct) pct.textContent = '!';
+            if (dl) dl.setAttribute('href', OFFLINE_URL);
+            if (retryBtn) {
+              var handler = function (e) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                window.location.reload();
+              };
+              guard.inlineRetryCleanup = function () {
+                retryBtn.removeEventListener('click', handler, true);
+              };
+              retryBtn.addEventListener('click', handler, true);
+            }
+          }
+          guard.trigger = function (kind, detail) {
+            if (guard.gameReady || isEmbedded()) return;
+            if (typeof guard.externalHandler === 'function') {
+              guard.externalHandler({ kind: kind, detail: detail || '' });
+            } else {
+              showInlineTimeout(detail || '');
+            }
+          };
+          window.__CHU_BOOT_GUARD__ = guard;
+          setTimeout(function () {
+            if (guard.gameReady || guard.bootAlive || isEmbedded()) return;
+            guard.trigger('bundle-timeout', '首屏脚本加载超时：打开 25 秒主程序仍未开始执行');
+          }, 25000);
+          setTimeout(function () {
+            if (guard.gameReady || isEmbedded()) return;
+            guard.trigger('hard-limit', '加载总时长超过 95 秒，仍未进入校园');
+          }, 95000);
+        })();
+      </script>
 
       <div id="npc-bubbles" class="npc-bubbles" aria-hidden="true"></div>
       <div id="door-transition" class="door-transition" aria-hidden="true"></div>

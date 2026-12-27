@@ -2,6 +2,11 @@
 
 export const APP_VERSION = '2.0.0';
 
+/** 离线单文件永久下载直链：锁定 tag=latest 的滚动 Release 资产，原生 attachment 强制下载、URL 不变。 */
+export const OFFLINE_DOWNLOAD_URL = 'https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html';
+/** 国内网络加速镜像（ghfast.top 代理 Release 资产直链）。 */
+export const OFFLINE_DOWNLOAD_MIRROR_URL = `https://ghfast.top/${OFFLINE_DOWNLOAD_URL}`;
+
 export const SPAWN_POINT = Object.freeze({
   x: -0.6,
   y: 26.5,

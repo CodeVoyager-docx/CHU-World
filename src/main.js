@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import './styles/main.css';
 import { AssetLoader } from './world/assetLoader.js';
+import { BootWatchdog } from './world/bootWatchdog.js';
 import { CampusRenderer } from './world/campusRenderer.js';
 import { buildCampusAdditions, buildCanteen2FBvhTriangles } from './world/campusAdditions.js';
 import { buildCorridorBvhTriangles } from './world/mingyuanCorridorCurve.js';
@@ -76,6 +77,10 @@ let camera = null;
 let canvas = null;
 
 let booted = false;
+let currentBootEpoch = 0;
+let activeBootAbort = null;
+let bootWatchdog = null;
+const bootGuard = typeof window !== 'undefined' ? (window.__CHU_BOOT_GUARD__ || null) : null;
 let pointerDrag = null;
 let hiddenCaptureId = null;
 let cursorVisible = false; // 默认隐藏鼠标指针，主动按 Alt / Option 才召唤指针
@@ -3292,7 +3297,36 @@ function getPublicState() {
   };
 }
 
-async function boot() {
+function createBootAbortError() {
+  const err = new Error('本次启动已被重试或取消');
+  err.name = 'AbortError';
+  return err;
+}
+
+function makeBootTimeoutError(reasonText) {
+  const pct = hud?.loadingPercent?.textContent || '';
+  const stage = hud?.lastProgressLabel || hud?.loadingLabel?.textContent || '';
+  const at = pct && pct !== '!' ? `（超时前进度 ${pct}${stage ? ` · ${stage}` : ''}）` : '';
+  const err = new Error(`${reasonText}${at}`);
+  err.isTimeout = true;
+  err.isBootTimeout = true;
+  return err;
+}
+
+function clearInlineTimeoutState() {
+  if (!bootGuard) return;
+  if (typeof bootGuard.inlineRetryCleanup === 'function') {
+    try { bootGuard.inlineRetryCleanup(); } catch { /* ignore */ }
+    bootGuard.inlineRetryCleanup = null;
+  }
+  bootGuard.inlineTimedOut = false;
+}
+
+async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null } = {}) {
+  const ensureEpoch = () => {
+    if (signal?.aborted || epoch !== currentBootEpoch) throw createBootAbortError();
+  };
+  clearInlineTimeoutState();
   canvas = $('campus-canvas');
   if (!hud) {
     hud = new Hud({
@@ -3326,15 +3360,23 @@ async function boot() {
   }
   hud.syncCursorKeyLabels(cursorKeyLabel);
   hud.setProgress(0.02, '读取 CHU-World 资产清单');
+  const reportProgress = (fraction, label) => {
+    if (epoch !== currentBootEpoch) return;
+    watchdog?.notifyActivity();
+    hud.setProgress(fraction, label);
+  };
   if (!loader) {
-    loader = new AssetLoader(null, (fraction, label) => hud.setProgress(fraction, label));
-  } else {
-    loader.onProgress = (fraction, label) => hud.setProgress(fraction, label);
+    loader = new AssetLoader(null, reportProgress, { signal });
   }
+  loader.signal = signal;
+  loader.onProgress = reportProgress;
+  loader.onActivity = () => { if (epoch === currentBootEpoch) watchdog?.notifyActivity(); };
 
   core = await loader.loadCore();
+  ensureEpoch();
   hud.setProgress(0.18, '构建碰撞网、高程场与真实门洞索引');
   await nextFrame();
+  ensureEpoch();
 
   collision = createCollisionWorld(core.meta.data);
   elevation = createElevationField(core.meta.data);
@@ -3351,9 +3393,15 @@ async function boot() {
     renderer = null;
   }
   renderer = new CampusRenderer(canvas, loader, core);
+  const myRenderer = renderer;
   await renderer.init(
-    (fraction, label) => hud.setProgress(0.20 + clamp(fraction, 0, 1) * 0.66, label),
+    (fraction, label) => {
+      if (epoch !== currentBootEpoch) return;
+      watchdog?.notifyActivity();
+      hud.setProgress(0.20 + clamp(fraction, 0, 1) * 0.66, label);
+    },
     {
+      signal,
       beforeBvhBuild: bvh => {
         indoorManager.registerBvhDoorExemptions(bvh);
         // Round 7 (U-07 / U-28 / U-10)：注入明远折廊圆弧甲板/护栏与树蕙园/天行健 2F 平台楼梯碰撞三角面
@@ -3366,6 +3414,8 @@ async function boot() {
       },
     },
   );
+  ensureEpoch();
+  if (renderer !== myRenderer) throw createBootAbortError();
   collision.attachBvh(renderer.bvhCollider);
   elevation.attachFloorBvh(renderer.bvhCollider);
 
@@ -3382,10 +3432,12 @@ async function boot() {
 
   hud.setProgress(0.90, '构建折廊台阶、明远创客咖啡与增补小蓝单车/电动车');
   await nextFrame();
+  ensureEpoch();
   campusAdditions = buildCampusAdditions(renderer, collision, elevation);
 
   hud.setProgress(0.93, '初始化多元师生、校园猫咪与小白礼让环线');
   await nextFrame();
+  ensureEpoch();
 
   camera = renderer.camera;
   controller = new CameraController(camera, { elevation, bvhCollider: renderer.bvhCollider });
@@ -3463,6 +3515,7 @@ async function boot() {
 
   hud.setProgress(0.96, '预渲染大地图离屏缓存');
   await nextFrame();
+  ensureEpoch();
   baseCache = createMapBaseCache(index.mapModel, 2048);
 
   minimap = new Minimap($('minimap-canvas'), () => openMap());
@@ -3537,10 +3590,13 @@ async function boot() {
   $('welcome-start')?.addEventListener('click', () => closeWelcomeModal({ lock: true }));
   $('welcome-modal')?.addEventListener('click', e => { if (e.target?.id === 'welcome-modal') closeWelcomeModal({ lock: true }); });
 
+  ensureEpoch();
   booted = true;
   lastTime = performance.now();
   tick(lastTime, true);
   app.ready = true;
+  if (bootGuard) bootGuard.gameReady = true;
+  watchdog?.stop();
   syncCursorUi();
   hud.setProgress(1, '已到达逸夫图书馆南广场');
   requestAnimationFrame(frame);
@@ -3616,9 +3672,50 @@ window.__CHUWorld = Object.freeze({
   interact: () => handleInteractAction(),
 });
 
+function handleBootTimeout(error, epoch, abortCtrl, watchdog) {
+  if (epoch !== currentBootEpoch || booted || app.ready) return;
+  currentBootEpoch++; // 使旧 boot 后续所有 await 恢复点失效
+  watchdog?.stop();
+  abortCtrl?.abort(); // 立即掐断全部在途下载请求，不再后台偷跑流量
+  clearInlineTimeoutState();
+  app.bootError = `加载超时：${error.message}`;
+  hud?.showLoadingError(error, {
+    isTimeout: true,
+    onRetry: () => {
+      if (!booted && !app.ready) startBoot();
+    },
+  });
+}
+
 function startBoot() {
+  if (booted || app.ready) return;
+  currentBootEpoch++;
+  const epoch = currentBootEpoch;
+  const abortCtrl = new AbortController();
+  activeBootAbort?.abort();
+  activeBootAbort = abortCtrl;
+  bootWatchdog?.stop();
+
+  const isOfflineMode = () => typeof window !== 'undefined' && typeof window.__CHU_EMBEDDED_LOADER__ === 'function';
+  const myWatchdog = new BootWatchdog({
+    isOffline: isOfflineMode,
+    onTimeout: kind => {
+      const reason = kind === 'stall'
+        ? '网络连接超过 25 秒没有任何数据下载（连接假死或网络中断）'
+        : '页面加载超过 90 秒仍未完成（网络带宽不足或跨境线路不稳定）';
+      handleBootTimeout(makeBootTimeoutError(reason), epoch, abortCtrl, myWatchdog);
+    },
+  });
+  bootWatchdog = myWatchdog;
+  myWatchdog.start();
+
   app.bootError = null;
-  boot().catch(error => {
+  boot({ epoch, signal: abortCtrl.signal, watchdog: myWatchdog }).catch(error => {
+    // 已被新 boot 取代、或属于主动取消的请求：静默退出，绝不弹错或覆盖新 boot 状态
+    if (epoch !== currentBootEpoch || error?.name === 'AbortError') return;
+    myWatchdog.stop();
+    abortCtrl.abort();
+    if (error?.isBootTimeout) return; // 超时弹窗已由看门狗展示
     app.bootError = String(error?.stack || error?.message || error);
     console.error('[CHU-World] 启动失败', error);
     hud?.showLoadingError(error, {
@@ -3627,6 +3724,19 @@ function startBoot() {
       },
     });
   });
+}
+
+if (typeof window !== 'undefined') {
+  window.__CHU_BOOT_ALIVE__ = true;
+}
+if (bootGuard) {
+  bootGuard.bootAlive = true;
+  // L0 内联守卫在 95s 硬上限触发时交给游戏内超时处理逻辑（掐断请求并显示软重试弹窗）
+  bootGuard.externalHandler = info => {
+    if (booted || app.ready) return;
+    const msg = info?.detail || (info?.kind === 'hard-limit' ? '加载总时长超限，仍未进入游戏' : '首屏脚本加载超时');
+    handleBootTimeout(makeBootTimeoutError(msg), currentBootEpoch, activeBootAbort, bootWatchdog);
+  };
 }
 
 startBoot();

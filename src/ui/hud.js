@@ -1,5 +1,6 @@
 /** CHU-World v2 极简 HUD：左上状态、右上 4 键、底部 34px PC 操作栏、右下紧凑胶囊、NPC 气泡。 */
 import { escapeHtml } from './mapDrawing.js';
+import { OFFLINE_DOWNLOAD_MIRROR_URL, OFFLINE_DOWNLOAD_URL } from '../world/constants.js';
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
@@ -58,10 +59,22 @@ export class Hud {
     this.photoMode = false;
     this._maxProgressSoFar = 0;
     this._retryHandler = null;
+    this.lastProgressLabel = '';
     this._bubblePool = [];
     this._vhCache = { speed: null, title: null, sub: null, boosting: null, isCar: null, invincible: null };
     this._dialogCallbacks = null;
     this._bind();
+    // 离线包统一走固定 latest tag Release 强制下载直链，去掉新窗口打开避免空白页中转
+    const offlineLink = this.$('offline-download-link');
+    if (offlineLink) {
+      offlineLink.href = OFFLINE_DOWNLOAD_URL;
+      offlineLink.removeAttribute?.('target');
+    }
+    const mirrorLink = this.$('offline-mirror-link');
+    if (mirrorLink) {
+      mirrorLink.href = OFFLINE_DOWNLOAD_MIRROR_URL;
+      mirrorLink.removeAttribute?.('target');
+    }
   }
 
   _releaseFocus(btn) {
@@ -260,6 +273,7 @@ export class Hud {
       // 严禁左侧阶段文案自带第二套百分比，保证单一权威进度显示
       const cleanLabel = String(label).replace(/\s*\d{1,3}%\s*$/g, '').trim();
       this.loadingLabel.textContent = cleanLabel || label;
+      this.lastProgressLabel = cleanLabel || label;
     }
   }
 
@@ -269,24 +283,29 @@ export class Hud {
     setTimeout(() => { this.loadingScreen.hidden = true; }, 480);
   }
 
-  showLoadingError(error, { onRetry = null } = {}) {
+  showLoadingError(error, { onRetry = null, isTimeout = false } = {}) {
     this._retryHandler = typeof onRetry === 'function' ? onRetry : null;
     this.loadingError.hidden = false;
+    const timeout = Boolean(isTimeout || error?.isTimeout);
     const msg = String(error?.message || error || '未知错误').slice(0, 600);
-    const isNetwork = Boolean(error?.assetLabel) || /加载资产|HTTP|超时|网络|fetch/i.test(msg);
+    const isNetwork = timeout || Boolean(error?.assetLabel) || /加载资产|HTTP|超时|网络|fetch/i.test(msg);
     const titleEl = this.$('loading-error-title');
     const hintEl = this.$('loading-error-hint');
     if (titleEl) {
-      titleEl.textContent = isNetwork ? '校园资产加载未完成' : '三维视图未能启动';
+      titleEl.textContent = timeout ? '加载超时，未能进入校园' : (isNetwork ? '校园资产加载未完成' : '三维视图未能启动');
     }
     if (hintEl) {
-      hintEl.textContent = isNetwork
-        ? '检测到网络较慢或资产拉取中断，可点击下方「重试加载」（自动跳过已下载文件），或下载离线单文件 CHU-World.html 本地直开。'
-        : '请使用支持 WebGL 2 的现代浏览器，并确认已开启硬件加速。';
+      hintEl.textContent = timeout
+        ? '网络较慢或连接长时间无数据，已自动停止本次加载。可点击「重试加载」（已下载部分会自动跳过），或下载离线单文件 CHU-World.html 本地直开。'
+        : isNetwork
+          ? '检测到网络较慢或资产拉取中断，可点击下方「重试加载」（自动跳过已下载文件），或下载离线单文件 CHU-World.html 本地直开。'
+          : '请使用支持 WebGL 2 的现代浏览器，并确认已开启硬件加速。';
     }
     this.$('boot-error-text').textContent = msg;
-    this.loadingLabel.textContent = isNetwork ? '资产加载中断' : '三维视图未能启动';
-    this.loadingPercent.textContent = '!';
+    this.loadingLabel.textContent = timeout ? '加载超时' : (isNetwork ? '资产加载中断' : '三维视图未能启动');
+    this.loadingPercent.textContent = timeout
+      ? `${Math.round(this._maxProgressSoFar * 100)}%`
+      : '!';
   }
 
   toast(message, { duration = 2600, tone = 'info' } = {}) {
