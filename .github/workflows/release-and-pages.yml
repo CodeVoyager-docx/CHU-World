@@ -43,6 +43,9 @@ jobs:
       - name: Build dist and single-file offline HTML
         run: npm run build:single
 
+      - name: Publish offline chunks and China CDN download page
+        run: node scripts/publish-offline.mjs
+
       - name: Deploy dist/ to gh-pages (single orphan commit)
         run: node scripts/publish-pages.mjs --ci
 

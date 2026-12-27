@@ -12,17 +12,22 @@
 
 ### 方式一：下载单文件 HTML 本地直开（弱网 / 离线最推荐）
 
-1. 点击链接直接下载单文件离线包：**[⬇️ 下载 CHU-World.html](https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)**（约 43MB，点击即开始下载，无需在网页里预览源码）。也可前往 [Releases 页面](https://github.com/CodeVoyager-docx/CHU-World/releases/tag/latest) 手动下载 Assets 中的 `CHU-World.html`（该 `latest` Release 随 `main` 代码更新由 GitHub Actions 自动同步最新构建）。
-   - 下载慢可试备用加速通道：[国内加速下载](https://ghfast.top/https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)。
-2. 将下载到本地电脑的 `CHU-World.html` **直接双击用 Chrome / Edge / Safari 打开即可畅玩**，无需安装 Node.js、无需联网、无加载卡顿。
+1. **国内免梯子首选（推荐）**：打开 **[⬇️ 国内免梯子高速下载页](https://codevoyager-docx.github.io/CHU-World/download.html)**，页面会自动并行从 jsDelivr 国内可直连节点拉取 4 个分片并校验拼回 **`CHU-World.html`**（约 43MB，无需翻墙、无需解压；若浏览器未自动弹出保存，点击页面里的蓝色「点击保存」按钮即可）。
+   - 想纯链接直接下载、不开下载页：点 **[ZIP 压缩包直链](https://codevoyager-docx.github.io/CHU-World/CHU-World.zip)**（走国内免梯子可达的 `github.io` CDN，约 31MB，浏览器原生直接下载不预览源码，下载后解压出 `CHU-World.html`）。
+   - 有梯子或 GitHub Release 直连稳定的用户，也可下 **[GitHub Release 原版 .html](https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)** 或在 [Releases 页面](https://github.com/CodeVoyager-docx/CHU-World/releases/tag/latest) 下载（随 `main` 更新自动同步）。不再使用第三方 ghproxy 镜像链接（实测开不开梯子都会失败或超时）。
+2. 将下载到本地电脑的 `CHU-World.html`（若下载的是 ZIP 包请先解压）**直接右键用 Chrome / Edge 浏览器打开、即可畅玩**
 
 > **注意**：
+>
+> - 建议使用 Chrome 或 Edge 浏览器打开。**Mac用户不建议使用Safari，移动视角会自动唤出侧栏**
+>
 > - 请将 `CHU-World.html` **下载到本地后再用浏览器打开**，不要在浏览器标签页或 GitHub 网页中直接在线预览。
-> - Mac 用户建议使用 Chrome 或 Edge 浏览器打开。
+>
+>   
 
 ### 方式二：GitHub Pages 在线打开
 
-- 直接访问在线地址：<https://codevoyager-docx.github.io/CHU-World/>（Mac 用户建议使用 Chrome 或 Edge 浏览器打开）
+- 直接访问在线地址：<https://codevoyager-docx.github.io/CHU-World/>（Mac 用户建议使用 Chrome 或 Edge 浏览器）
 - 2.0 版本内置 4 路并发、真实字节进度、单文件传输停滞自动重试（15s 无数据）与持久缓存；若全连接 25s 无任何数据或总加载超 90s，会自动弹出「重试加载 / 下载离线单文件」提示，不会无限卡在加载进度条。
 - 若希望自建国内访问更快的在线站点，可将 `npm run build` 产出的 `dist/` 文件夹直接托管至 **Cloudflare Pages** / Netlify 等静态托管平台（无需额外后端配置）。
 
@@ -30,14 +35,14 @@
 
 ## 核心特性
 
-- **开放探索与无缝进出**：覆盖逸夫图书馆、四大食堂（树蕙园 / 滋兰苑 / 采芹苑 / 天行健）、明远/修远/鸿远/微电子等教学楼、21A/21B 等学生公寓、乾健体育馆、游泳馆、明远创客咖啡与东/西区商业街。
+- **开放探索与无缝进出**：覆盖逸夫图书馆、四大食堂（树蕙园 / 滋兰苑 / 采芹苑 / 天行健）、明远/修远/鸿远等教学楼、21A/21B 等学生公寓、乾健体育馆、游泳馆、明远创客咖啡与东/西区商业街。
 - **多元交通工具**：
-  - **7MA 共享单车（小蓝车）& 电动单车**：全校多处停放点可靠近按 `F` 解锁骑行，也可按 `B` 一键召唤。
+  - **7MA 共享单车 & 电动单车**：全校多处停放点可靠近按 `F` 解锁骑行，也可按 `B` 一键召唤。
   - **校园汽车**：支持上车驾驶、`Shift` 加速、倒车与下车。
-  - **「小白」通勤车**：沿校园真实路网 8 站环校运行，支持候车搭乘与大地图查看路线；路上 NPC 会主动侧移避让。
+  - **「小白」通勤车**：沿 8 站环校运行，支持候车搭乘与大地图查看路线；路上 NPC 会主动侧移避让。
 - **自由飞行与蜘蛛侠飞丝彩蛋**：
   - 按 `G`、点击左上角 **「飞行」** 按钮，或直接从建筑物/楼梯护栏跳出即可进入飞行模式（`Space` 上升、`C` 下降）。
-  - 登上屋顶后左上角自动解锁 **「蜘蛛侠」** 模式（须先处于飞行模式方可开启）；开启后可按 `F` / **鼠标右键** 发射最远 `480m` 的飞丝。
+  - 飞行模式下达到一定高度后，左上角可解锁 **「蜘蛛侠」** 模式；开启后可按 `F` / **鼠标右键** 发射最远 `480m` 的飞丝。
 - **活态校园生态**：约 1000 名室外活态师生（12 类持久人设、分时段作息轨迹与多轮防重对话、含 120 名骑行者与 25 辆巡航汽车）与 56 只 5 种花色的可互动像素小猫咪共同构筑生动校园。
 - **实时昼夜与个性换装**：首次进入自动同步当前现实时间与光影；设置面板支持切换时段、天气、校园活动、画质、灵敏度、UI 主题、**男女各 10 套穿搭**，以及查看版本更新记录。
 
@@ -107,14 +112,14 @@ npm run deploy
 
 仓库内置 `.github/workflows/release-and-pages.yml`：
 - **触发时机**：代码或资产 push 到 `main` 分支时自动触发（仅修改 `*.md` 文档不会触发），也可在 GitHub Actions 页面手动 `Run workflow`。
-- **自动完成三件事**：先跑 `npm test` 把关 → `npm run build:single` 构建 → ① 以单提交 orphan 方式强推更新 `gh-pages`（GitHub Pages 在线版自动更新且分支历史不膨胀）；② 更新固定 tag 为 `latest` 的滚动 Release，用最新 `CHU-World.html` 覆盖同名资产；③ 保证永久下载链接 `releases/download/latest/CHU-World.html` 永远指向最新离线包。
+- **自动完成四件事**：先跑 `npm test` 把关 → `npm run build:single` 构建 → ① 切 4 个分片并以单提交 orphan 方式强推 `offline-cdn` 分支，生成国内免梯子下载页 `dist/download.html` 与 `dist/CHU-World.zip`；② 以单提交 orphan 方式强推更新 `gh-pages`（GitHub Pages 在线版、下载页、ZIP 直链自动更新且分支历史不膨胀）；③ 更新固定 tag 为 `latest` 的滚动 Release，用最新 `CHU-World.html` 覆盖同名资产；④ 保证永久下载链接 `releases/download/latest/CHU-World.html` 与 `download.html` 永远对应最新离线包。
 - **权限要求**：Settings → Actions → General → Workflow permissions 需保持 **Read and write permissions**（本仓库已配置）。
 
 ### 打包分享与公网部署
 
 | 场景 | 需要发/传的东西 | 不需要发/传的东西 |
 | :--- | :--- | :--- |
-| **1. 发给朋友零门槛本地玩** | 直接发永久下载链接 `https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html`，或下载好的单个 **`CHU-World.html`** | 其余全部文件都不用 |
+| **1. 发给朋友零门槛本地玩** | 国内免梯子直接发 `https://codevoyager-docx.github.io/CHU-World/download.html`（或 ZIP 直链 `.../CHU-World.zip`），或下载好的单个 **`CHU-World.html`** | 其余全部文件都不用 |
 | **2. 直接部署静态站点**（Cloudflare Pages / Netlify） | **只传 `dist/` 文件夹** | 其他所有文件和文件夹都不用 |
 | **3. 开源到 GitHub / 自动部署**（GitHub Actions / Pages / Release） | `src/`、`index.html`、`package.json`、`package-lock.json`、`vite.config.js`、`scripts/`、`.github/workflows/`、`启动 CHU-World.*`、`README.md`、实体 **`public/assets/`** | `CHU-World.html`（CI 构建产物）、`node_modules/`、`dist/`、`test-results/`、原始 68 段源 `*.html` |
 

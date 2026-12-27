@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BootWatchdog, GLOBAL_STALL_MS, TOTAL_LOAD_TIMEOUT_MS } from '../../src/world/bootWatchdog.js';
-import { OFFLINE_DOWNLOAD_MIRROR_URL, OFFLINE_DOWNLOAD_URL } from '../../src/world/constants.js';
+import {
+  OFFLINE_DOWNLOAD_PAGE_URL,
+  OFFLINE_DOWNLOAD_URL,
+  OFFLINE_ZIP_URL,
+} from '../../src/world/constants.js';
 
 describe('启动全局超时看门狗与离线下载链接常量', () => {
   beforeEach(() => vi.useFakeTimers());
@@ -53,11 +57,16 @@ describe('启动全局超时看门狗与离线下载链接常量', () => {
     expect(reasons).toEqual([]);
   });
 
-  it('离线单文件下载链接锁定 latest tag 直链且无预览中转，镜像使用 ghfast.top', () => {
+  it('离线下载主入口为国内免梯子下载页，备用 Release 直链锁定 latest tag，ZIP 走 Pages CDN', () => {
+    expect(OFFLINE_DOWNLOAD_PAGE_URL).toBe('https://codevoyager-docx.github.io/CHU-World/download.html');
+    expect(OFFLINE_ZIP_URL).toBe('https://codevoyager-docx.github.io/CHU-World/CHU-World.zip');
     expect(OFFLINE_DOWNLOAD_URL).toBe('https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html');
-    expect(OFFLINE_DOWNLOAD_URL).not.toContain('/raw/');
-    expect(OFFLINE_DOWNLOAD_URL).not.toContain('yuqilou1');
-    expect(OFFLINE_DOWNLOAD_MIRROR_URL).toBe(`https://ghfast.top/${OFFLINE_DOWNLOAD_URL}`);
+    for (const u of [OFFLINE_DOWNLOAD_PAGE_URL, OFFLINE_ZIP_URL, OFFLINE_DOWNLOAD_URL]) {
+      expect(u).not.toContain('/raw/');
+      expect(u).not.toContain('yuqilou1');
+      expect(u).not.toContain('ghproxy.io');
+      expect(u).not.toContain('ghfast.top');
+    }
   });
 });
 
@@ -125,7 +134,7 @@ describe('index.html 内嵌 L0 首屏看门狗（不依赖打包 JS）', () => {
     const box = env.els.get('loading-error');
     expect(box.hidden).toBe(false);
     expect(env.els.get('loading-error-title').textContent).toContain('加载超时');
-    expect(env.els.get('offline-download-link').attrs.href).toContain('releases/download/latest/CHU-World.html');
+    expect(env.els.get('offline-download-link').attrs.href).toContain('codevoyager-docx.github.io/CHU-World/download.html');
 
     let bubbleListenerRan = false;
     env.els.get('retry-button').addEventListener('click', () => { bubbleListenerRan = true; });

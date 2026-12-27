@@ -1,6 +1,6 @@
 /** CHU-World v2 极简 HUD：左上状态、右上 4 键、底部 34px PC 操作栏、右下紧凑胶囊、NPC 气泡。 */
 import { escapeHtml } from './mapDrawing.js';
-import { OFFLINE_DOWNLOAD_MIRROR_URL, OFFLINE_DOWNLOAD_URL } from '../world/constants.js';
+import { OFFLINE_DOWNLOAD_PAGE_URL, OFFLINE_DOWNLOAD_URL, OFFLINE_ZIP_URL } from '../world/constants.js';
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
@@ -64,16 +64,21 @@ export class Hud {
     this._vhCache = { speed: null, title: null, sub: null, boosting: null, isCar: null, invincible: null };
     this._dialogCallbacks = null;
     this._bind();
-    // 离线包统一走固定 latest tag Release 强制下载直链，去掉新窗口打开避免空白页中转
+    // 主下载按钮走国内免梯子高速下载页（github.io 域名）；备用 ZIP / Release 直链保持原标签直接下载
     const offlineLink = this.$('offline-download-link');
     if (offlineLink) {
-      offlineLink.href = OFFLINE_DOWNLOAD_URL;
+      offlineLink.href = OFFLINE_DOWNLOAD_PAGE_URL;
       offlineLink.removeAttribute?.('target');
     }
-    const mirrorLink = this.$('offline-mirror-link');
-    if (mirrorLink) {
-      mirrorLink.href = OFFLINE_DOWNLOAD_MIRROR_URL;
-      mirrorLink.removeAttribute?.('target');
+    const zipLink = this.$('offline-zip-link');
+    if (zipLink) {
+      zipLink.href = OFFLINE_ZIP_URL;
+      zipLink.removeAttribute?.('target');
+    }
+    const releaseLink = this.$('offline-release-link');
+    if (releaseLink) {
+      releaseLink.href = OFFLINE_DOWNLOAD_URL;
+      releaseLink.removeAttribute?.('target');
     }
   }
 
@@ -296,7 +301,7 @@ export class Hud {
     }
     if (hintEl) {
       hintEl.textContent = timeout
-        ? '网络较慢或连接长时间无数据，已自动停止本次加载。可点击「重试加载」（已下载部分会自动跳过），或下载离线单文件 CHU-World.html 本地直开。'
+        ? '网络较慢或连接长时间无数据，已自动停止本次加载。可点击「重试加载」（已下载部分会自动跳过），或点下方「下载离线单文件」进入国内免梯子高速下载页获取 CHU-World.html。'
         : isNetwork
           ? '检测到网络较慢或资产拉取中断，可点击下方「重试加载」（自动跳过已下载文件），或下载离线单文件 CHU-World.html 本地直开。'
           : '请使用支持 WebGL 2 的现代浏览器，并确认已开启硬件加速。';

@@ -35,9 +35,9 @@
             <code id="boot-error-text"></code>
             <div class="loading-error-actions">
               <button id="retry-button" class="primary-button" type="button">重试加载</button>
-              <a id="offline-download-link" class="secondary-button" href="https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html">下载离线单文件</a>
+              <a id="offline-download-link" class="secondary-button" href="https://codevoyager-docx.github.io/CHU-World/download.html">下载离线单文件</a>
             </div>
-            <p class="loading-error-mirror">下载慢？试试 <a id="offline-mirror-link" href="https://ghfast.top/https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html">国内加速下载通道</a></p>
+            <p class="loading-error-mirror">备用：<a id="offline-zip-link" href="https://codevoyager-docx.github.io/CHU-World/CHU-World.zip">直接下载 ZIP 包（国内直连原生下载）</a> · <a id="offline-release-link" href="https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html">原版 .html 直链</a></p>
           </div>
         </div>
         <p class="loading-credit">基于 Lcrab1 / Weishui-Campus-Tour 三维资产 · OpenStreetMap 数据署名</p>
@@ -46,7 +46,7 @@
       <!-- L0 首屏内联看门狗：不依赖打包 JS，防止 three.js 主包本身卡死时无人兜底。离线单文件模式下自动失效。 -->
       <script>
         (function () {
-          var OFFLINE_URL = 'https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html';
+          var OFFLINE_URL = 'https://codevoyager-docx.github.io/CHU-World/download.html';
           var guard = {
             bootAlive: false,
             gameReady: false,
@@ -71,7 +71,7 @@
             var dl = document.getElementById('offline-download-link');
             if (box) box.hidden = false;
             if (title) title.textContent = '加载超时，未能进入校园';
-            if (hint) hint.textContent = '网络较慢或主程序拉取中断。可点击「重试加载」刷新页面重试（已下载资源会走浏览器缓存），或直接下载离线单文件 CHU-World.html 本地畅玩。';
+            if (hint) hint.textContent = '网络较慢或主程序拉取中断。可点击「重试加载」刷新页面重试，或点下方「下载离线单文件」进入国内免梯子高速下载页获取 CHU-World.html。';
             if (code) code.textContent = detail || '';
             if (label) label.textContent = '加载超时';
             if (pct) pct.textContent = '!';
