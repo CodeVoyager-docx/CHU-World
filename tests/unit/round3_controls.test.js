@@ -170,10 +170,11 @@ describe('Round 3 · 地面射线工具与隐藏指针规范', () => {
     const look = readFileSync(new URL('../../src/camera/pointerLook.js', import.meta.url), 'utf8');
     expect(mainSrc).toContain('requestCanvasPointerLock()');
     expect(mainSrc).toContain('exitCanvasPointerLock()');
-    for (const token of ['requestPointerLock', 'pointerlockchange', 'pointerlockerror', 'plReqEpoch === plEpoch', 'unadjustedMovement', 'unlockedEdgePanSpeed']) {
+    for (const token of ['requestPointerLock', 'pointerlockchange', 'pointerlockerror', 'plReqEpoch === plEpoch', 'unadjustedMovement']) {
       expect(look).toContain(token);
     }
     expect(look).not.toContain('edgeTurnRate');
+    expect(look).not.toContain('unlockedEdgePanSpeed');
     expect(mainSrc).not.toContain('triggerGroundClick');
     expect(mainSrc).not.toContain("e.code === 'Comma'");
     expect(mainSrc).not.toContain('edgeTurnRate');

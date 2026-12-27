@@ -29,7 +29,7 @@ import { NpcManager } from './entities/npcManager.js';
 import { CampusLifeManager } from './entities/campusLifeManager.js';
 import { TeleportEffectManager } from './entities/teleportBeam.js';
 import { CameraController } from './camera/cameraController.js';
-import { createPointerLook } from './camera/pointerLook.js';
+import { createPointerLook, pointerControls } from './camera/pointerLook.js';
 import { Minimap } from './ui/minimap.js';
 import { FullMapModal } from './ui/fullMapModal.js';
 import { DirectoryModal } from './ui/directoryModal.js';
@@ -354,8 +354,8 @@ function closeWelcomeModal({ markSeen = true, lock = false } = {}) {
   }
   // 通过引导页进入时，默认隐藏鼠标指针
   cursorVisible = false;
-  if (lock) pointerLook?.requestCanvasPointerLock();
   handleModalClosed();
+  if (lock) enterFreeLook();
 }
 
 // MediaQueryList 会随主输入设备变化更新，避免为高轮询率鼠标每次移动都创建查询。
@@ -364,10 +364,18 @@ function isTouchPrimaryDevice() {
   return Boolean(coarsePointer?.matches);
 }
 
-function getCursorToggleKeyLabel() {
-  if (typeof navigator === 'undefined') return 'Alt';
-  const plat = String(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || '');
-  return /mac|darwin/i.test(plat) ? 'Option' : 'Alt';
+const { keyLabel: cursorKeyLabel, clickToLock } = pointerControls(navigator);
+
+function showLockHint() {
+  if (!freeLookEnabled() || !canvas.requestPointerLock || pointerLook?.isPointerLocked()) return;
+  hud?.setPointerLockHint(clickToLock
+    ? 'Option 显隐指针 · 单击画面开启无限环视（Safari 会显示系统提示）'
+    : `${cursorKeyLabel} 显隐指针 · 单击画面开启无限环视`);
+}
+
+function enterFreeLook() {
+  if (clickToLock) showLockHint();
+  else pointerLook?.requestCanvasPointerLock();
 }
 
 function freeLookEnabled() {
@@ -379,7 +387,7 @@ function syncCursorUi() {
   canvas?.classList.toggle('is-cursor-hidden', hideNow);
   document.body?.classList.toggle('is-cursor-hidden', hideNow);
   if (!hideNow) pointerLook?.exitCanvasPointerLock();
-  hud?.setCursorVisibleBadge?.(Boolean(cursorVisible && !isTouchPrimaryDevice()), getCursorToggleKeyLabel());
+  hud?.setCursorVisibleBadge?.(Boolean(cursorVisible && !isTouchPrimaryDevice()), cursorKeyLabel);
 }
 
 function setCursorVisible(visible, { announce = false } = {}) {
@@ -393,17 +401,13 @@ function setCursorVisible(visible, { announce = false } = {}) {
   }
   pointerLook?.resetMotion();
   syncCursorUi();
-  if (!cursorVisible) pointerLook?.requestCanvasPointerLock();
+  if (!cursorVisible) enterFreeLook();
   if (announce) {
-    const keyLabel = getCursorToggleKeyLabel();
-    if (!cursorVisible && canvas.requestPointerLock && !pointerLook?.isPointerLocked()) {
-      hud?.setPointerLockHint('单击画面进入无限 360° 自由视角');
-      return;
-    }
+    if (!cursorVisible && canvas.requestPointerLock && !pointerLook?.isPointerLocked()) return;
     hud?.toast?.(
       cursorVisible
-        ? `已召唤鼠标指针 · 可点击界面或左键拖拽视角（按 ${keyLabel} 隐藏）`
-        : `已隐藏鼠标指针 · 移动鼠标自由环视（按 ${keyLabel} 召唤）`,
+        ? `已召唤鼠标指针 · 可点击界面或左键拖拽视角（按 ${cursorKeyLabel} 隐藏）`
+        : `已隐藏鼠标指针 · 移动鼠标自由环视（按 ${cursorKeyLabel} 召唤）`,
       { tone: cursorVisible ? 'success' : 'info', duration: 2200 },
     );
   }
@@ -2468,7 +2472,7 @@ function bindCanvasEvents() {
   pointerLook = createPointerLook(canvas, {
     enabled: freeLookEnabled,
     rotate: (dx, dy, viewport) => controller.rotateFreeLook(dx, dy, viewport),
-    hint: message => hud?.setPointerLockHint(message),
+    hint: message => hud?.setPointerLockHint(message ? `${cursorKeyLabel} 显隐指针 · ${message}` : ''),
     clearInput: clearInputState,
     escape: handleEscape,
   });
@@ -2566,6 +2570,7 @@ function bindGlobalEvents() {
     clearInputState();
   };
   window.addEventListener('blur', loseFocus);
+  window.addEventListener('focus', showLockHint);
   document.addEventListener('visibilitychange', () => { if (document.hidden) loseFocus(); });
   window.addEventListener('pageshow', () => clearInputState());
   bindCanvasEvents();
@@ -2591,7 +2596,7 @@ function tick(now, initial = false) {
   const dt = initial ? 1 / 60 : Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000 || 1 / 60));
   lastTime = now;
   app.frameCount++;
-  pointerLook?.step(dt);
+  pointerLook?.step();
 
   if (doorCooldown > 0) doorCooldown = Math.max(0, doorCooldown - dt);
   clock.step(dt);
@@ -3259,7 +3264,7 @@ function getPublicState() {
     cursorHidden: !cursorVisible,
     pointerLocked: Boolean(pointerLook?.isPointerLocked()),
     lockedLeftBtnDown: Boolean(pointerLook?.leftDown),
-    cursorKeyLabel: getCursorToggleKeyLabel(),
+    cursorKeyLabel,
     spiderMode: Boolean(app.spiderMode),
     webActive: Boolean(spiderWeb?.isActive?.()),
     elevatorOpen: Boolean(hud?.isElevatorOpen?.()),
@@ -3319,6 +3324,7 @@ async function boot() {
   } else {
     hud.resetProgress('正在重试加载校园资产…');
   }
+  hud.syncCursorKeyLabels(cursorKeyLabel);
   hud.setProgress(0.02, '读取 CHU-World 资产清单');
   if (!loader) {
     loader = new AssetLoader(null, (fraction, label) => hud.setProgress(fraction, label));
@@ -3515,7 +3521,6 @@ async function boot() {
   } catch { /* ignore */ }
   // 进入游戏默认隐藏鼠标指针，按系统平台自适应显示 Alt / Option 键帽
   cursorVisible = false;
-  hud?.syncCursorKeyLabels?.(getCursorToggleKeyLabel());
   syncCursorUi();
   renderer.setQuality(app.quality);
   npcManager?.setQuality?.(app.quality);
@@ -3544,7 +3549,10 @@ async function boot() {
     let seen = false;
     try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
     if (!seen) openWelcomeModal();
-    else syncCursorUi();
+    else {
+      syncCursorUi();
+      showLockHint();
+    }
   }, 60);
 }
 

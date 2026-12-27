@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { PerspectiveCamera } from 'three';
-import { createPointerLook } from '../../src/camera/pointerLook.js';
+import { createPointerLook, pointerControls } from '../../src/camera/pointerLook.js';
 import { CAMERA_LOOK, CameraController } from '../../src/camera/cameraController.js';
 
 function setup() {
@@ -139,27 +139,75 @@ it('锁定后连续多圈保持线性，滑块与相机使用相同的灵敏度�
   expect(camera.yaw - start).toBeGreaterThan(6 * Math.PI);
 });
 
-it('无原生接口时四边持续转动，触摸、失焦与离开边缘不漂移', () => {
+it('未锁定时快速扫到四边，停手后不再旋转，继续向外移动时只计实际位移', () => {
   const { look, canvas, point, rotate, doc } = setup();
   delete canvas.requestPointerLock;
   expect(look.requestCanvasPointerLock()).toBe(false);
-  point(0, 0, 'touch');
-  look.step(0.02);
-  expect(rotate).not.toHaveBeenCalled();
-  for (const [x, y, sx, sy] of [[2, 360, -1, 0], [1279, 360, 1, 0], [600, 3, 0, -1], [600, 715, 0, 1]]) {
+  const camera = new CameraController(new PerspectiveCamera());
+  rotate.mockImplementation((...args) => camera.rotateFreeLook(...args));
+  for (const [x, y, movementX, movementY] of [[0, 360, -2, 0], [1279, 360, 2, 0], [600, 0, 0, -2], [600, 719, 0, 2]]) {
     look.resetMotion();
+    point(640, 360);
     point(x, y);
-    look.step(0.02);
-    look.step(0.02);
+    const { yaw, pitch } = camera;
+    for (let i = 0; i < 60; ++i) look.step();
+    expect([camera.yaw, camera.pitch]).toEqual([yaw, pitch]);
+    expect(rotate).toHaveBeenCalledOnce();
+    doc.dispatchEvent(Object.assign(new Event('pointermove'), {
+      pointerType: 'mouse', clientX: x, clientY: y, movementX, movementY,
+    }));
+    expect(rotate).toHaveBeenLastCalledWith(movementX, movementY, expect.any(Object));
+    point(x, y);
+    look.step();
     expect(rotate).toHaveBeenCalledTimes(2);
-    expect(rotate.mock.calls[1].map(Math.sign)).toEqual([sx, sy]);
     rotate.mockClear();
   }
+});
+
+it('触摸、失焦、离开窗口再进入不会引起跳转', () => {
+  const { look, point, rotate, doc } = setup();
+  point(0, 0, 'touch');
+  point(600, 360);
   doc.hasFocus = () => false;
-  look.step(0.02);
+  point(1279, 360);
   doc.hasFocus = () => true;
   doc.dispatchEvent(new Event('mouseleave'));
   point(640, 360);
-  look.step(0.02);
+  look.step();
   expect(rotate).not.toHaveBeenCalled();
+});
+
+it('过期的锁定位移不回放，未锁定时丢弃旧事件后不累加距离', () => {
+  const { look, change, doc, now, rotate } = setup();
+  const send = (type, timeStamp, clientX) => {
+    const e = Object.assign(new Event(type), { pointerType: 'mouse', movementX: 60, movementY: 5, clientX, clientY: 10 });
+    doc.dispatchEvent(Object.defineProperty(e, 'timeStamp', { value: timeStamp }));
+  };
+  now.mockReturnValue(500);
+  send('pointermove', 10, 10);
+  send('pointermove', 30, 90);
+  send('pointermove', 496, 93);
+  expect(rotate).toHaveBeenCalledOnce();
+  expect(rotate).toHaveBeenCalledWith(3, 0, expect.any(Object));
+  look.requestCanvasPointerLock();
+  change(true);
+  look.step();
+  look.step();
+  now.mockReturnValue(800);
+  send('mousemove', 520);
+  expect(rotate).toHaveBeenCalledOnce();
+  send('mousemove', 797);
+  expect(rotate).toHaveBeenLastCalledWith(48, 4);
+  for (let i = 0; i < 60; ++i) look.step();
+  expect(rotate).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ['MacIntel', 'AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15', 'Option', true],
+  ['MacIntel', 'AppleWebKit/537.36 Chrome/130.0 Safari/537.36', 'Option', false],
+  ['MacIntel', 'Gecko/20100101 Firefox/133.0', 'Option', false],
+  ['Win32', 'Chrome/130.0 Safari/537.36', 'Alt', false],
+  ['Linux x86_64', 'Firefox/133.0', 'Alt', false],
+])('%s %s 指针键帽与主动点击锁定策略', (platform, userAgent, keyLabel, clickToLock) => {
+  expect(pointerControls({ platform, userAgent })).toEqual({ keyLabel, clickToLock });
 });

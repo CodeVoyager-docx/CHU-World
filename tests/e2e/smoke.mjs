@@ -162,12 +162,18 @@ async function run() {
   // Chromium 实际授予锁后，合成相对增量以排除系统鼠标加速度和屏幕宽度干扰。
   const locked = await waitState(s => s.pointerLocked && !s.cursorVisible, { label: '开始漫游锁定画布' });
   await waitState(s => s.frameCount >= locked.frameCount + 3);
+  async function checkStopped(label) {
+    const end = await getState();
+    const idle = await waitState(s => s.frameCount >= end.frameCount + 8);
+    check(idle.yaw === end.yaw && idle.pitch === end.pitch, label, JSON.stringify([end.yaw, end.pitch, idle.yaw, idle.pitch]));
+  }
   const rotation = await page.evaluate(() => {
     const before = window.__CHUWorld.getState().yaw;
     for (let i = 0; i < 120; i++) document.dispatchEvent(new MouseEvent('mousemove', { movementX: 75 }));
     return window.__CHUWorld.getState().yaw - before;
   });
   check(rotation > 6 * Math.PI, '锁定后未能连续环视三圈', String(rotation));
+  await checkStopped('锁定后高速转动停手漂移');
   await page.keyboard.press('AltLeft');
   await waitState(s => s.cursorVisible && !s.pointerLocked, { label: 'Alt 释放指针' });
   await page.keyboard.press('AltLeft');
@@ -180,7 +186,16 @@ async function run() {
   await waitState(s => s.pointerLocked, { label: '单击画布恢复锁定' });
   await page.evaluate(() => document.exitPointerLock());
   await waitState(s => !s.pointerLocked && !s.cursorVisible, { label: '浏览器退锁保留隐藏指针' });
-  pass('1a. Pointer Lock 超过三圈、Alt 显隐、弹窗释放和点击重锁通过');
+  const swept = await page.evaluate(() => {
+    const before = window.__CHUWorld.getState().yaw;
+    for (const x of [400, 720, innerWidth - 1]) {
+      document.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', clientX: x, clientY: 1 }));
+    }
+    return window.__CHUWorld.getState().yaw - before;
+  });
+  check(swept > 0, '退锁后无法环视');
+  await checkStopped('退锁后停在右上角仍在旋转');
+  pass('1a. 连续转动三圈、指针显隐、退锁与重锁、停手无漂移通过');
 
   // 2. 1951 二层连桥零空气墙 + 东门外边界顶墙零弹回 + 天行健北侧绿坡挡墙不穿模
   await page.evaluate(() => window.__CHUWorld.setPose({ x: 416.8, y: 332.0, z: 0, yaw: 0, pitch: -0.14, zoom: 6.2 }));

@@ -99,9 +99,9 @@
      - 封装 `exitCanvasPointerLock()`：递增 `plEpoch++`，若 `document.pointerLockElement === canvas` 安全调用 `document.exitPointerLock()`，并清 `lastFreeMouse = null` 与 `lockedLeftBtnDown = false`。
   2. **用户手势触发、Windows `Alt` 防抢焦与 `Esc` 吞键/双触发/切窗竞态隔离**：
      - 触发时机（全部在同步用户手势内，**早于任何 `setTimeout`**）：
-       1. `welcome-start` 点击回调中**同步**调用 `requestCanvasPointerLock()`（不等 `handleModalClosed` 的 `setTimeout(..., 0)`）；
+       1. 桌面端点击「开始漫游」时同步申请锁定。macOS Safari 仅在用户单击画布时申请，避免进入游戏就弹出浏览器原生横幅。
        2. 桌面端隐藏指针态（`!cursorVisible && !anyModalOpen()`）且当前未锁定时，**单击 3D 画布任意处立即重新锁定**（当次点击只负责锁定，不叠加启动 `pointerDrag`）；
-       3. 按 `Alt` / `Option` 切回隐藏指针时：先置 `cursorVisible = false` 并尝试 `requestCanvasPointerLock()`；因修饰键本身在 Chrome/Safari 常不授予 user activation，若未立即锁成功则显示轻量弱提示「单击画面进入无限 360° 自由视角」，首次单击即刻完成真锁定；
+       3. 用 `Alt` / `Option` 切回隐藏指针时，macOS Safari 提示单击画面开启无限环视，其他桌面浏览器尝试直接锁定。Safari 原生 Esc 横幅由浏览器管理，游戏内提示始终以平台显隐键为准。
        4. **`onKeyUp` 防 Windows `Alt` 菜单抢焦**：对 `AltLeft`/`AltRight` 补 `if (app.ready && !anyModalOpen()) e.preventDefault()` 确保焦点稳留画布。
      - **监听 `document` `pointerlockchange` 与 `pointerlockerror`（严格防 3 类并发竞态）**：
        - **竞态 1（异步迟到锁定）**：变为 `document.pointerLockElement === canvas` 时，**即时重校验** `if (!app.ready || anyModalOpen() || cursorVisible || document.hidden || isTouchPrimaryDevice() || plReqEpoch !== plEpoch)`，任一命中当场 `document.exitPointerLock()`，100% 杜绝弹窗内锁死光标；
@@ -110,17 +110,17 @@
          * **【终审硬规范】应用层绝不将 `Esc` 绑定为指针显隐键**（仅有 `Alt/Option` 键和弹窗开关控制 `cursorVisible`！）；
          * 当浏览器内核因安全策略在玩家按 `Esc` 时强制释放 Pointer Lock（窗口仍聚焦）时，**不将 `cursorVisible` 翻为 `true`**（维持隐藏指针自由视角语义，依托软兜底 + 轻量提示「点击画面恢复无限自由视角」，下次单击画布瞬间重锁），并记录 `lastExternalUnlockAt = performance.now()`（规避 1.25s 冷却报错）与 `lastPlEscAt = performance.now()`；
          * 若当前存在应由 `Esc` 关闭的最高优先级业务态（如 `#cursor-hint-banner`、`T16` 录屏、`resting`/`seated`、`indoor-roam` 等），仅当聚焦且浏览器吞掉 `keydown('Escape')` 时由 `pointerlockchange` 兜底触发单层 `handleEscape()`，并让 `onKeyDown('Escape')` 在 `performance.now() - lastPlEscAt < 150` 内直接 `return` 彻底消灭双触发！
-     - 同步更新 `index.html:426` 引导页文案为「移动鼠标无限环视（点击画面锁定）· `<kbd data-cursor-key>Alt</kbd>` 显隐指针」。
+     - 在资源加载前同步键帽，引导页、加载页、操作栏和临时提示均显示当前平台的显隐键。
   3. **`setPointerCapture` 互斥隔离 + `movementX / movementY` 尖峰与高刷屏滤波**：
      - **【P0 严禁与 Pointer Lock 混用 `setPointerCapture`】** 仅在 `!isPointerLocked()` 时走原有 `hiddenCaptureId` / `canvas.setPointerCapture`；**`isPointerLocked() === true` 时严禁调用 `setPointerCapture`**，左键按下态改由独立变量 `lockedLeftBtnDown`（监听 `window` `pointerup`/`pointercancel` 并以 `(e.buttons & 1)` 实时校验）维护，与 `T12` 汽车 1P 左键环视共享同一干净状态，零 `InvalidStateError`、零粘滞！
      - **高刷屏（1000Hz）+ 归中毛刺双滤波 + 高 DPI 鼠标灵敏度校准**：Pointer Lock 激活时设 `plWarmupFrames = 2` 且记录 `plLockedAt = performance.now()`，丢弃锁定后前 2 帧事件，并在锁定后 `35ms` 窗口内丢弃 `|mx| > 80 || |my| > 80` 的归中跳变；常态下丢弃 `|mx| > 350 || |my| > 350` 硬件尖峰，对 `unadjustedMovement` 原始硬件增量做平滑基础系数校准并限幅 `[-140, 140]` 传入 `controller.rotateFreeLook(dx, dy)`；同步将设置页灵敏度滑块下限（`main.js:810`、`index.html`、`settingsModal.js`）由 `0.5×` 放宽至 **`0.25×`**（上限维持 `1.8×`），兼顾高 DPI 游戏鼠标与 Mac 触控板；
      - 每次退出 Pointer Lock 同步重置 `lastFreeMouse = null` 防退锁首帧视角跳变；`probeWebTarget()` 纯走相机视线，右键飞丝与 Pointer Lock 100% 兼容。
   4. **未锁定软兜底 & 既有单测更新**：
-     - `!cursorVisible && !isPointerLocked()` 时保留 `clientX/Y` 追踪 + 贴近四边 `<= 20px` 持续平滑旋转兜底（**严禁命名为旧标识符 `edgeTurnRate`**，如命名为 `unlockedEdgePanSpeed`）；
+     - 未锁定时按本次坐标差旋转。到达边界后只接受新增的向外位移，禁止按边缘位置逐帧续转。锁定和未锁定状态均丢弃延迟超过 100 ms 的位移，未锁定时同步更新坐标基准。
      - 同步更新 `tests/unit/round3_controls.test.js:168-174`：将 `L170` 的 `not.toContain('requestPointerLock')` 改造为正向契约断言（校验 `requestPointerLock`、`pointerlockchange`、`pointerlockerror`、代际校验与降级保护存在，继续守住无 `triggerGroundClick`/`Comma` 与无 `edgeTurnRate`）。
 - **验收**：
-  - [ ] 在 Windows/Mac 的 Chrome、Edge、Safari 中点击「开始漫游」进入隐藏指针模式，鼠标朝左/右/上/下连续狂转多圈（>1080°），视角无限丝滑自由旋转（PUBG 手感），绝不撞边卡死、Safari 向左转绝不拉出侧边栏；
-  - [ ] 按 `Alt/Option` 瞬间释放锁定并呼出指针可点击所有按钮，再按 `Alt/Option` 或单击画面立即恢复无限自由视角；
+  - [ ] 在 Windows/macOS 桌面浏览器中开始漫游。Safari 须单击画面开启无限环视。锁定后可连续旋转超过 1080°，停手后视角保持不变。退锁后快速移到四边或角落，静止半秒，偏航和俯仰均不得变化。
+  - [ ] 按 `Alt/Option` 释放锁定并显示指针，再按一次隐藏指针。Safari 在这两次操作中均不得自动请求锁定。单击画布后验证原生锁定。
   - [ ] 打开/关闭弹窗、拍照、录屏、汽车第一人称左键环视、离线 `CHU-World.html` 下均零报错零视角甩飞。
 
 ---
@@ -663,7 +663,7 @@
   1. `index.html`：在 `#hud` 内添加顶部居中提示条 `#cursor-hint-banner`（`class="cursor-hint-banner glass-strong"`, `hidden`），内容为：`<kbd data-cursor-key>Alt</kbd> 显隐鼠标指针 · 点击画面恢复自由视角` + 轻量 `×` 关闭按钮（**文案明确不含 `Esc` 控制指针语义**）。
   2. `src/styles/main.css`：为 `.cursor-hint-banner` 编写顶部居中毛玻璃悬浮胶囊样式，**垂直位置下移至 `top: 68px; left: 50%; transform: translateX(-50%)`**（完美避开 Chrome/Edge/Safari 浏览器在 `top: 0–48px` 自动弹出的原生 Pointer Lock 黑条！），亮/暗主题双适配，不与左右上角 HUD 遮挡。
   3. `src/main.js` & `src/ui/hud.js`（**【P1 防拍照穿透 + 8s 自动渐隐 + 完整 `handleEscape()` 优先级链】**）：
-     - 点击引导页「开始漫游」执行 `closeWelcomeModal()` 时，若为桌面端（`!isTouchPrimaryDevice()`），立即展示该提示条并依据 `getCursorToggleKeyLabel()` 自适应写入 `Alt`（Win/Linux）或 `Option`（macOS），启动 **`8.0` 秒定时器自动渐隐关闭**（期间按 `Esc` 或点 `×` 亦可提前关闭）；
+     - 点击引导页「开始漫游」执行 `closeWelcomeModal()` 时，若为桌面端（`!isTouchPrimaryDevice()`），立即展示该提示条并依据 `pointerControls(navigator).keyLabel` 自适应写入 `Alt`（Win/Linux）或 `Option`（macOS），启动 **`8.0` 秒定时器自动渐隐关闭**（期间按 `Esc` 或点 `×` 亦可提前关闭）；
      - 严格固定 `handleEscape()` 完整优先级：`welcome-modal` → `feedback 预览层 / feedback-modal` → `录屏停止/取消` → `snakeModal` → `elevator` → `settings` → `fullMap` → `activeDialogNpc` → **`cursorHintBanner`（必须附加 `!app.photoHidden` 条件，严防拍照模式按 `Esc` 误关隐藏提示条而不退出拍照！）** → `resting` → `seated` → `indoor-roam` → `photoHidden`；
      - 进入拍照模式（`H`）或开始 `T16` 录屏时自动隐藏 `#cursor-hint-banner`，避免顶部浮条重叠。
   4. **单测同步**：将 `tests/unit/round3_controls.test.js:186` 的 `expect(html).not.toContain('id="cursor-hint-banner"')` 更新为正向断言 `toContain('id="cursor-hint-banner"')`。

@@ -1,8 +1,16 @@
-// 锁定时用相对位移。拒绝授权或暂时退锁时，窗口四边最后 20px 连续转动。
-export function unlockedEdgePanSpeed(pos, size) {
-  const distance = Math.max(0, Math.min(pos, size - pos));
-  if (distance >= 20) return 0;
-  return (pos < size / 2 ? -1 : 1) * 920 * (1 - distance / 20) ** 2;
+// Safari 的系统横幅由浏览器绘制，只在玩家主动单击画布时申请无限环视。
+export function pointerControls(nav) {
+  const platform = nav.userAgentData?.platform || nav.platform || nav.userAgent || '';
+  const mac = /mac|darwin/i.test(platform);
+  const clickToLock = mac && /Version\/[^ ]+.*Safari\//.test(nav.userAgent || '');
+  return { keyLabel: mac ? 'Option' : 'Alt', clickToLock };
+}
+
+// 仅在坐标被窗口边界截断时使用本次事件的向外增量。静止坐标本身不能产生旋转。
+function unlockedAxisDelta(pos, prev, size, movement) {
+  if (pos !== prev) return pos - prev;
+  if (!Number.isFinite(movement)) return 0;
+  return (pos <= 0 && movement < 0) || (pos >= size - 1 && movement > 0) ? movement : 0;
 }
 
 const limit = (delta, max) => Math.max(-max, Math.min(max, delta));
@@ -25,6 +33,8 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
 
   const isPointerLocked = () => doc.pointerLockElement === canvas;
   const canLook = () => !doc.hidden && doc.hasFocus() && enabled();
+  // 主线程忙时，丢弃排队超过 100ms 的旧位移，避免停手后逐帧回放。
+  const stale = e => e.timeStamp > 0 && now() - e.timeStamp > 100;
   const validRequest = epoch => epoch === plEpoch && plReqEpoch === plEpoch && canLook();
 
   function resetMotion() {
@@ -122,7 +132,7 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
   doc.addEventListener('mousemove', e => {
     if (!locked || !isPointerLocked() || !canLook()) return;
     lockedLeftBtnDown = Boolean(e.buttons & 1);
-    if (plWarmupFrames > 0) return;
+    if (plWarmupFrames > 0 || stale(e)) return;
     const mx = e.movementX, my = e.movementY;
     if (!Number.isFinite(mx) || !Number.isFinite(my)) return;
     const peak = Math.max(Math.abs(mx), Math.abs(my));
@@ -142,8 +152,12 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
     const { x: prevX, y: prevY } = lastFreeMouse;
     lastFreeMouse.x = x;
     lastFreeMouse.y = y;
-    if (x !== prevX || y !== prevY) {
-      rotate(limit(x - prevX, 160), limit(y - prevY, 160), {
+    // 过期事件也要更新绝对坐标基准，避免下次移动补上整段距离。
+    if (stale(e)) return;
+    const dx = unlockedAxisDelta(x, prevX, win.innerWidth, e.movementX);
+    const dy = unlockedAxisDelta(y, prevY, win.innerHeight, e.movementY);
+    if (dx || dy) {
+      rotate(limit(dx, 160), limit(dy, 160), {
         prevX, prevY, viewportWidth: win.innerWidth, viewportHeight: win.innerHeight,
       });
     }
@@ -152,12 +166,8 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
   win.addEventListener('pointerup', e => { if (!(e.buttons & 1)) lockedLeftBtnDown = false; });
   win.addEventListener('pointercancel', () => { lockedLeftBtnDown = false; });
 
-  function step(dt) {
+  function step() {
     if (plWarmupFrames > 0) --plWarmupFrames;
-    if (!lastFreeMouse || locked || isPointerLocked() || !canLook()) return;
-    const dx = unlockedEdgePanSpeed(lastFreeMouse.x, win.innerWidth) * dt;
-    const dy = unlockedEdgePanSpeed(lastFreeMouse.y, win.innerHeight) * dt;
-    if (dx || dy) rotate(dx, dy);
   }
 
   return {
