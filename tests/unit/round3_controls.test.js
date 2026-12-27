@@ -137,7 +137,7 @@ describe('Round 3 · U-02 蹲趴物理、头顶净空与飞行 C 消歧', () => 
   });
 });
 
-describe('Round 3 · 地面射线工具与无 Pointer Lock 隐藏指针规范', () => {
+describe('Round 3 · 地面射线工具与隐藏指针规范', () => {
   it('raycastGround 支持室外高程求交并在前方有实墙时标记 blockedByWall', () => {
     const bvh = new BvhWorldCollider();
     const wallXyz = new Float32Array([
@@ -165,9 +165,15 @@ describe('Round 3 · 地面射线工具与无 Pointer Lock 隐藏指针规范', 
     bvh.dispose();
   });
 
-  it('主控不再调用 requestPointerLock（彻底消除浏览器顶部 ESC 系统横幅）、删除鼠标点地与冲突的 Cmd+, 快捷键', () => {
+  it('主控启用带竞态保护与降级的 Pointer Lock，保留点地与 Cmd+, 冲突禁令', () => {
     const mainSrc = readFileSync(new URL('../../src/main.js', import.meta.url), 'utf8');
-    expect(mainSrc).not.toContain('requestPointerLock');
+    const look = readFileSync(new URL('../../src/camera/pointerLook.js', import.meta.url), 'utf8');
+    expect(mainSrc).toContain('requestCanvasPointerLock()');
+    expect(mainSrc).toContain('exitCanvasPointerLock()');
+    for (const token of ['requestPointerLock', 'pointerlockchange', 'pointerlockerror', 'plReqEpoch === plEpoch', 'unadjustedMovement', 'unlockedEdgePanSpeed']) {
+      expect(look).toContain(token);
+    }
+    expect(look).not.toContain('edgeTurnRate');
     expect(mainSrc).not.toContain('triggerGroundClick');
     expect(mainSrc).not.toContain("e.code === 'Comma'");
     expect(mainSrc).not.toContain('edgeTurnRate');

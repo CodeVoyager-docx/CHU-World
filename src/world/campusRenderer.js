@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three';
 import { decodeChunk } from './assetLoader.js';
+import { BIKE_STATIONS } from './constants.js';
 import { BvhWorldCollider } from '../physics/bvhCollider.js';
 import {
   carveCanteenStructures,
@@ -256,6 +257,45 @@ function minDistToSegments(px, py, segs) {
     if (d2 < best2) best2 = d2;
   }
   return Math.sqrt(best2);
+}
+
+// 车棚常混停不同车型和颜色，必须在整校坐标上统计邻车，不能按分块、模板或渲染桶分别统计。
+export function buildBikeExclusions(meta = {}, roads = extractCarRoadSegments(meta.data)) {
+  const radius = 6.5;
+  const grid = new Map();
+  const excluded = new Set();
+  for (const [specIdx, spec] of (meta.items ?? []).entries()) {
+    if (!isRideableBikeSpec(spec)) continue;
+    for (const [ti, [x, y]] of (spec.t ?? []).entries()) {
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      const gx = Math.floor(x / radius), gy = Math.floor(y / radius);
+      const cell = `${gx},${gy}`;
+      if (!grid.has(cell)) grid.set(cell, []);
+      grid.get(cell).push({ x, y, gx, gy, id: `${specIdx}:${ti}` });
+    }
+  }
+  function isIsolated(bike) {
+    let neighbors = 0;
+    for (let i = bike.gx - 1; i <= bike.gx + 1; i++) {
+      for (let j = bike.gy - 1; j <= bike.gy + 1; j++) {
+        const cell = grid.get(`${i},${j}`);
+        if (!cell) continue;
+        for (const other of cell) {
+          if (other === bike) continue;
+          if (Math.hypot(bike.x - other.x, bike.y - other.y) <= radius && ++neighbors === 2) return false;
+        }
+      }
+    }
+    return true;
+  }
+  for (const cell of grid.values()) {
+    for (const bike of cell) {
+      const { x, y } = bike;
+      if (BIKE_STATIONS.some(s => Math.hypot(x - s.x, y - s.y) <= 12)) continue;
+      if (minDistToSegments(x, y, roads) < 3.2 || isIsolated(bike)) excluded.add(bike.id);
+    }
+  }
+  return excluded;
 }
 
 const ACTIVITY_COLLIDE_GROUPS = new Set(['wall', 'hero', 'floor', 'terrace', 'basement', 'sport', 'park', 'court']);
@@ -909,7 +949,12 @@ export class CampusRenderer {
     this._forceDynamic = true;
   }
 
+  isOnCarRoad(x, y, clearance = 3.2) {
+    return minDistToSegments(x, y, this._carRoadSegments) < clearance;
+  }
+
   async init(onProgress = () => {}, options = {}) {
+    this._excludedBikes = buildBikeExclusions(this.meta, this._carRoadSegments);
     const chunks = this.core.manifest.geo;
     const prefetchLimit = Math.max(1, Math.min(this.loader?.concurrency ?? 6, chunks.length));
     const prefetch = new Map();
@@ -1451,7 +1496,7 @@ export class CampusRenderer {
 
     const material = this._surfaceMaterial(colors, spec.g);
 
-    // 2. 捕获原版高精「双折门小白」校车模板，不渲染静止实例（交由 ShuttleManager 跑 7 辆活态小白）
+    // 2. 捕获原版高精「双折门小白」校车模板，不渲染静止实例（交由 ShuttleManager 统一调度）
     if (spec.g === 'bus') {
       if (spec.name?.includes('双折门小白') && !sharedBody) {
         const stripped = stripBakedShuttleDriver(spec, xyz, colors, ind);
@@ -1575,7 +1620,10 @@ export class CampusRenderer {
       }
     }
 
+    // specCount 含重涂实例和其他补强网格，原始下标必须取自 meta.items。
+    const bikeSpecIdx = isBike ? this.meta.items.indexOf(rawSpec) : -1;
     for (let ti = 0; ti < transforms.length; ti++) {
+      if (isBike && this._excludedBikes.has(`${bikeSpecIdx}:${ti}`)) continue;
       const arr = transforms[ti].length ? transforms[ti] : identity;
       const px = arr[0] ?? 0;
       const py = arr[1] ?? 0;
@@ -1591,7 +1639,7 @@ export class CampusRenderer {
       const z = pz + c[2] * sz;
 
       // U-22：同步剔除落入机动车道内的突兀路牌与导览牌（渲染 buckets、staticPropObstacles、BVH 三处同步清除，绝不留隐形杆）
-      if (isSignOrGuide && this._carRoadSegments.length && minDistToSegments(px, py, this._carRoadSegments) < 3.5) {
+      if (isSignOrGuide && this.isOnCarRoad(px, py, 3.5)) {
         continue;
       }
       // Round 9 Stage 2 (#5)：剔除挡在树蕙园西南外部楼梯口底部的银杏树 [606] ti=794（渲染、树冠卡、树干碰撞同步移除）

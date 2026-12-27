@@ -308,7 +308,7 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
       // P2-15：室外飞行落地若困入非开放封闭建筑空壳（z < 2.0），自动推出至最近安全地面
       if (!options.indoorFloorSampler && state.z < 2.0 && collision && typeof collision.containsBuilding === 'function') {
         const hitBld = collision.containsBuilding(state.x, state.y);
-        const isOpen = hitBld && options.enterableIds?.has?.(hitBld.id);
+        const isOpen = hitBld && (options.enterableIds?.has(hitBld.siteId) || options.enterableIds?.has(hitBld.id));
         if (hitBld && !isOpen) {
           const safe = collision.findNearestSafeGround(state.x, state.y, 0.85, { allowOutsideBoundary: true });
           if (safe) {
@@ -445,8 +445,8 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
   } else {
     groundZ = groundHeight(elevation, state.x, state.y, state.z, prevZ);
     floorBelowForFlight = groundZ;
-    // 贴地行走遇高处悬崖防误滑落；空中连续悬空超过 AUTO_FLIGHT_AIR_TIME 秒且离地 >1m 才自动切入飞行，避免短跳/台阶误判
-    if (state.onGround && !input.jumpPressed && state.z > 1.25 && groundZ < state.z - 0.95) {
+    // 仅保护低台阶和护栏。屋顶边缘允许走落，由下方通用重力与滞空计时接管。
+    if (state.onGround && !input.jumpPressed && state.z > 1.25 && state.z < 3.8 && groundZ < state.z - 0.95) {
       state.x = prevX;
       state.y = prevY;
       state.vx = 0;

@@ -165,6 +165,7 @@ export class BvhWorldCollider {
     // U-15：解除外圈围墙（outside 校园界面）碰撞阻挡，保留其视觉地标供任意方向自由出校
     const isProvingTrack = g === 'sport' && /汽车试验场|试车场/.test(spec.name || '');
     const isLakeRailing = g === 'park' && /明远湖 · 绿岸、水面与莲叶/.test(spec.name || '');
+    const isLakeSurface = g === 'park' && /绿岸、水面与莲叶/.test(spec.name || '');
     const is1951OutdoorProp = g === 'prop' && /一九五一 · 折板灯箱|户外桌椅/.test(spec.name || '');
     const isSunkenRailing = /鸿渐园|生活荟|下沉天井|护栏|栏杆/.test(spec.name || '') || isLakeRailing;
     const isWallGroup = WALL_GROUPS.has(g) || is1951OutdoorProp;
@@ -184,7 +185,8 @@ export class BvhWorldCollider {
     // 2) roof 组 51/53 个屋顶在 lowLOD 被砍掉 85%~97% 面片，必须全量 LOD 才能无洞行走！
     // 3) 「长安大学」红色校名、路牌、车辆必须全量 LOD 收录进飞丝与站立目标树！
     const useFullLodForRailing = /鸿渐园 · (下沉天井|入口导览|蓝字校训)|生活荟 · 双层平台/.test(spec.name || '') || isLakeRailing;
-    const useFullLodForRoof = g === 'roof' || (g === 'wall' && /屋面|屋顶|屋冠/.test(spec.name || ''));
+    const isDorm23Lobby = spec.name === '23号公寓 · 双座共享门厅与入口';
+    const useFullLodForRoof = g === 'roof' || isDorm23Lobby || (g === 'wall' && /屋面|屋顶|屋冠/.test(spec.name || ''));
     const useFullLodForWeb = isRedSign || g === 'sign' || g === 'car' || g === 'bus' || isHighHeroTarget;
     const limit = (useFullLodForRailing || useFullLodForRoof || useFullLodForWeb) ? ind.length : this._pickLowLodLimit(spec, ind.length);
     if (!limit || limit < 3) return;
@@ -373,11 +375,12 @@ export class BvhWorldCollider {
         // 可行走楼板与室外/室内铺装、楼梯/坡道面及汽车试验场高环曲面（支持 45°–50° 高环倾角！）
         // 关键修复：屋顶（g==='roof' 或屋面名称且 z>4.5m）有 32 个构件含法线朝下绕序反转的平/斜屋面，用 |nzn| 确保完整收录不漏洞！
         const minFloorNzn = isProvingTrack ? 0.35 : 0.42;
-        const isRoofSurface = g === 'roof' || (g === 'wall' && /屋面|屋顶|屋冠/.test(spec.name || '') && mz > 4.5);
+        const isRoofSurface = g === 'roof' || (useFullLodForRoof && mz > 4.5);
         const effFloorNzn = isRoofSurface ? Math.abs(nzn) : nzn;
         if (floorOut && effFloorNzn >= minFloorNzn && this._floorTriCount + floorOut.length / 9 < this.maxFloorTriangles) {
           const minFloorArea2 = g === 'land' ? 0.04 : 0.004;
-          if (area2 >= minFloorArea2) {
+          // 湖面与莲叶不提供支撑，保留同批网格的石阶、平台和独立护栏碰撞。
+          if (area2 >= minFloorArea2 && !(isLakeSurface && mz <= 0.20)) {
             floorOut.push(ax, ay, az, bx, by, bz, cx, cy, cz);
           }
         }
@@ -388,6 +391,8 @@ export class BvhWorldCollider {
 
         // 竖向结构墙体（覆盖 1F~12F 全部外墙、隔墙与中庭护栏；鸿渐园/生活荟、明远湖细护栏、1951 户外桌椅及全校楼梯栏杆精细收录）
         const maxWallAbsNzn = isProvingTrack ? 0.32 : 0.65;
+        // [209] 上层檐口与女儿墙不阻挡屋面通行，保留楼下玻璃墙及门洞碰撞。
+        if (isDorm23Lobby && mz >= 4.65) continue;
         const inRailingHeight = maxZ >= 0.25 && minZ <= 2.15;
         if ((useFullLodForRailing || useFullLodForRoof || useFullLodForWeb) && !useFullLodForRailing && i >= this._pickLowLodLimit(spec, ind.length)) continue;
         if (useFullLodForRailing && !inRailingHeight && i >= this._pickLowLodLimit(spec, ind.length)) continue;

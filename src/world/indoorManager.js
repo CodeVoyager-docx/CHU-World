@@ -170,6 +170,7 @@ export class IndoorManager {
         halfD: extra.halfD ?? 1.55,
         exitHalfD: extra.exitHalfD ?? 1.75,
         entryLevel: extra.entryLevel ?? 1,
+        seamlessInPlace: extra.seamlessInPlace ?? false,
         returnPos: { x: safeRet.x, y: safeRet.y, z: outZ, yaw: inYaw + Math.PI },
       });
     };
@@ -260,7 +261,7 @@ export class IndoorManager {
         spawnX: 589.2, spawnY: site.id === 'D23A' ? 348.5 : 353.3,
         returnX: 594.6, returnY: 350.9,
         halfD: 1.6, exitHalfD: 1.6,
-        entryLevel: 1,
+        entryLevel: 1, seamlessInPlace: true,
       });
     } else if (site.id === 'HS2') {
       // 1951 商业街 · 2 号楼（泡芙盒子 / 一只酸奶牛 / 轻食窗口 / 悸动烧仙草）：
@@ -500,6 +501,8 @@ export class IndoorManager {
   findEnterableSiteContaining(x, y, z = 0) {
     const pz = z ?? 0;
     if (pz < -1.5) return null;
+    // 共享门厅屋面与雨棚低于两端宿舍楼，不能按两座塔楼的最高层判断。
+    if (pz >= 3.5 && x >= 579.4 && x <= 597.6 && y >= 334.8 && y <= 367.0) return null;
     for (let i = 0; i < this._enterableMeta.length; i++) {
       const m = this._enterableMeta[i];
       const activePoly = (pz >= 3.6 && FLOOR_2F_POLYGONS[m.site.id])
@@ -508,17 +511,25 @@ export class IndoorManager {
       const b = activePoly === m.poly ? m.bounds : polygonBounds(activePoly);
       if (x < b.minX || x > b.maxX || y < b.minY || y > b.maxY) continue;
       if (!pointInPolygon(x, y, activePoly)) continue;
-      const floors = this.getBuildingFloors(m.site.id)?.floors;
-      if (floors?.length) {
-        let maxFloorZ = -Infinity;
-        for (let k = 0; k < floors.length; k++) {
-          if (floors[k].z > maxFloorZ) maxFloorZ = floors[k].z;
-        }
-        if (Number.isFinite(maxFloorZ) && pz > maxFloorZ + 2.6) continue;
+      if (m.maxFloorZ == null) {
+        const floors = this.getBuildingFloors(m.site.id)?.floors ?? [];
+        m.maxFloorZ = floors.reduce((z, f) => Math.max(z, f.z), -Infinity);
       }
+      if (Number.isFinite(m.maxFloorZ) && pz >= m.maxFloorZ + 1.5) continue;
+      // 低翼屋面须同时在实体墙与楼板树上向上查空。25m 足以覆盖图书馆、修远中庭与体育馆挑空。
+      const bvh = this.collision?.bvh;
+      if (pz >= 3.5 && bvh?.ready && bvh.floorReady && bvh.hasHeadroom?.(x, y, pz, 25)) continue;
       return m.site;
     }
     return null;
+  }
+
+  /** 共享门厅内维持当前归属，进入对座独有的 1F 区域才切换，防止在重叠区来回切换。 */
+  getDorm23Transfer(player, siteId, level) {
+    if (level !== 1 || player.z >= 3.4) return null;
+    const other = siteId === 'D23A' ? 'D23B' : siteId === 'D23B' ? 'D23A' : null;
+    if (!other || pointInPolygon(player.x, player.y, FLOOR_1F_POLYGONS[siteId])) return null;
+    return pointInPolygon(player.x, player.y, FLOOR_1F_POLYGONS[other]) ? other : null;
   }
 
   /** 返回点在建筑该层室内轮廓外的距离；位于轮廓内部则返回 0。 */
@@ -679,6 +690,22 @@ export class IndoorManager {
           walkPolygon: (lvl === 1 && d23LobbyPoly) ? d23LobbyPoly : (site.polygon ?? makeCenterBoxPoly(s.eye[0], s.eye[1], 4.5, 4.5)),
           walkInset: 0.38,
           isHall: isGroundHall,
+        });
+      }
+
+      // 23 号两座从 2F 才有寝室，最后写入共享门厅，覆盖 B 座自带的参观站点。
+      if (d23LobbyPoly) {
+        byLevel.set(1, {
+          level: 1,
+          label: '1F',
+          name: `北门 23 号公寓 ${siteId === 'D23A' ? 'A' : 'B'} 座 · 1F 共享门厅`,
+          x: 588.5,
+          y: siteId === 'D23A' ? 348.5 : 353.3,
+          z: 0.31,
+          yaw: -Math.PI / 2,
+          walkPolygon: d23LobbyPoly,
+          walkInset: 0.35,
+          isHall: true,
         });
       }
 

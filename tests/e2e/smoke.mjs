@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * CHU-World 1.0 全面对标 hibuaa.com 真实 Chrome WebGL 端到端全链路验收。
+ * CHU-World 2.0 真实 Chromium WebGL 端到端全链路验收。
  * 覆盖全部新老需求与用户补充的每一项 Bug：
- * 1. 首屏双树 BVH + 零地面绿标 + 16 栋可进建筑 + 200+ 多元/72 骑行/增补单车电动车
+ * 1. 首屏双树 BVH + 零地面绿标 + 50+ 栋可进建筑 + 200+ 多元/120 骑行/增补单车电动车
  * 2. 1951 二层连桥下方零空气墙 + 东门外边界顶墙零弹回 + 天行健北侧绿坡挡墙不穿模
  * 3. 21A 草丛无站人 + 下沉广场走下阶梯稳定保持 -5.188m 不跳回上层
  * 4. 逸夫图书馆平滑坡道大台阶无抖动 + 零绿标走真实双扇玻璃门进出 + 采芹苑多门进出与防回头误退 + 室内人群
@@ -100,6 +100,17 @@ async function holdKeys(keys, ms, sampleBeforeRelease = false) {
   return st;
 }
 
+async function walkCorridorUntil(reached, label) {
+  await focusCanvas();
+  await page.keyboard.down('w');
+  try {
+    await waitState(reached, { timeout: 4500, label });
+  } finally {
+    await page.keyboard.up('w');
+  }
+  return getState();
+}
+
 async function assertCanvasNonBlank(selector, label) {
   const box = await page.locator(selector).boundingBox();
   check(box && box.width > 50 && box.height > 50, `${label} 尺寸异常`);
@@ -129,23 +140,47 @@ async function run() {
   await page.locator('#welcome-start').click();
   await page.locator('#welcome-modal').waitFor({ state: 'hidden' });
 
-  // 1. 首屏校验 + BVH 双树 stats + 200+ NPC + 72 骑行 + 16 栋可进建筑 + 增补单车/电动车
+  // 1. 首屏校验 + BVH 双树 stats + 200+ NPC + 120 骑行 + 50+ 栋可进建筑 + 增补单车/电动车
   const bvh = await page.evaluate(() => window.__CHUWorld.getBvhStats());
   check(s0.bvhReady === true && bvh.floorReady === true, '双树 BVH 未完整就绪', JSON.stringify(bvh));
   check(s0.npcCount >= 200, 'NPC 总量应 >= 200', String(s0.npcCount));
-  check(s0.cyclistCount === 72, '骑行学生数量应为 72', String(s0.cyclistCount));
+  check(s0.cyclistCount === 120, '骑行师生数量应为 120', String(s0.cyclistCount));
   check(s0.enterableBuildingCount >= 50, '可进入建筑数量应 >= 50', String(s0.enterableBuildingCount));
-  check(s0.catCount === 28, '校园猫咪数量应为 28', String(s0.catCount));
-  check(s0.extraVehicleCount >= 40, '增补单车/电动车数量异常', String(s0.extraVehicleCount));
-  check(s0.renderStats?.originalBikes > 1100, '原版+电动单车总数偏低', String(s0.renderStats?.originalBikes));
+  check(s0.catCount === 56, '校园猫咪数量应为 56', String(s0.catCount));
+  check(s0.extraVehicleCount === 102, '增补单车/电动车数量异常', String(s0.extraVehicleCount));
+  check(s0.renderStats?.originalBikes === 931, '跨车型过滤后保留的原版单车数异常', String(s0.renderStats?.originalBikes));
+  check(s0.shuttleCount === 5, '小白车队数量异常', String(s0.shuttleCount));
   await assertCanvasNonBlank('#campus-canvas', 'WebGL 主画布');
   await assertCanvasNonBlank('#minimap-canvas', '左上角小地图');
   await screenshot('v5-01-ready.png');
   // 验证撸猫交互
   const petRes = await page.evaluate(() => window.__CHUWorld.petNearestCat());
   check(petRes && petRes.text.length > 2, '撸猫交互未返回喵叫反馈');
-  pass('1. 首屏双树 BVH + 200+ 多元 NPC + 72 骑行 + 50+ 栋可进建筑 + 28 只校园猫咪就绪',
+  pass('1. 首屏双树 BVH + 200+ 多元 NPC + 120 骑行 + 50+ 栋可进建筑 + 56 只校园猫咪就绪',
     `bvh=${bvh.triangles}/${bvh.floorTriangles} tris (${bvh.buildMs}ms), npcs=${s0.npcCount}, cats=${s0.catCount}, buildings=${s0.enterableBuildingCount}`);
+
+  // Chromium 实际授予锁后，合成相对增量以排除系统鼠标加速度和屏幕宽度干扰。
+  const locked = await waitState(s => s.pointerLocked && !s.cursorVisible, { label: '开始漫游锁定画布' });
+  await waitState(s => s.frameCount >= locked.frameCount + 3);
+  const rotation = await page.evaluate(() => {
+    const before = window.__CHUWorld.getState().yaw;
+    for (let i = 0; i < 120; i++) document.dispatchEvent(new MouseEvent('mousemove', { movementX: 75 }));
+    return window.__CHUWorld.getState().yaw - before;
+  });
+  check(rotation > 6 * Math.PI, '锁定后未能连续环视三圈', String(rotation));
+  await page.keyboard.press('AltLeft');
+  await waitState(s => s.cursorVisible && !s.pointerLocked, { label: 'Alt 释放指针' });
+  await page.keyboard.press('AltLeft');
+  await waitState(s => !s.cursorVisible);
+  await page.keyboard.press('m');
+  await waitState(s => s.fullMapOpen && !s.pointerLocked, { label: '打开地图释放指针' });
+  await page.keyboard.press('Escape');
+  await waitState(s => !s.fullMapOpen && !s.cursorVisible);
+  await page.mouse.click(720, 450);
+  await waitState(s => s.pointerLocked, { label: '单击画布恢复锁定' });
+  await page.evaluate(() => document.exitPointerLock());
+  await waitState(s => !s.pointerLocked && !s.cursorVisible, { label: '浏览器退锁保留隐藏指针' });
+  pass('1a. Pointer Lock 超过三圈、Alt 显隐、弹窗释放和点击重锁通过');
 
   // 2. 1951 二层连桥零空气墙 + 东门外边界顶墙零弹回 + 天行健北侧绿坡挡墙不穿模
   await page.evaluate(() => window.__CHUWorld.setPose({ x: 416.8, y: 332.0, z: 0, yaw: 0, pitch: -0.14, zoom: 6.2 }));
@@ -268,6 +303,41 @@ async function run() {
   await page.keyboard.press('Escape');
   await waitState(s => s.mode === 'roam', { timeout: 3000 });
 
+  await page.evaluate(() => {
+    window.__CHUWorld.setPose({ x: 591.8, y: 350.9, z: 0.31, yaw: -Math.PI / 2 });
+    window.__CHUWorld.clearDoorCooldown();
+  });
+  const lobby = await waitState(s => s.indoorBuilding === 'D23A' && s.indoorFloor === '1F', { label: '23 号楼东门进 1F' });
+  const labels = await page.evaluate(() => window.__CHUWorld.getFloorList().map(f => f.label));
+  check(labels.length === 13 && labels.every((v, i) => v === (i + 1) + 'F'), '23 号楼层列表异常', labels.join(','));
+  check(Math.abs(lobby.position[2] - 0.31) < 0.12, '23 号楼门厅高度异常', String(lobby.position[2]));
+  check(lobby.viewMode === 'first', '门厅应自动进入第一人称');
+  // 两排闸机之间仅约 0.2m 的胶囊中心余量，精确对齐通道后用键盘连续穿过两座。
+  await page.evaluate(() => {
+    window.__CHUWorld.exitIndoor();
+    window.__CHUWorld.setPose({ x: 589.15, y: 350.9, z: 0.31, yaw: 0 });
+    window.__CHUWorld.clearDoorCooldown();
+  });
+  await waitState(s => s.indoorBuilding === 'D23A' && s.indoorFloor === '1F', { label: '门厅闸机通道' });
+  await focusCanvas();
+  for (const [key, tower, goal] of [['w', 'D23B', 366.625], ['s', 'D23A', 335.365]]) {
+    await page.keyboard.down(key);
+    try {
+      await waitState(s => {
+        check(s.mode === 'indoor-roam' && s.indoorFloor === '1F' && s.viewMode === lobby.viewMode,
+          '23 号楼门厅移动时意外退楼、跳层或切换人称', JSON.stringify(s.position));
+        if (s.indoorBuilding !== tower) return false;
+        check(Math.abs(s.position[1] - goal) < 2, '23 号楼跨座时位置跳变', String(s.position[1]));
+        return true;
+      }, { label: '通过共享门厅前往 ' + tower });
+    } finally {
+      await page.keyboard.up(key);
+    }
+  }
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam');
+  pass('4a. 23 号楼东门、1F–13F 楼层列表及门厅双向跨座通过');
+
   const ok21B = await page.evaluate(() => window.__CHUWorld.enterBuilding('D21B'));
   check(ok21B === true, '21B 女生宿舍无法进入');
   await sleep(200);
@@ -278,7 +348,8 @@ async function run() {
   check(okWH1 === true, '鸿远一区无法进入');
   await sleep(200);
   const wh1St = await getState();
-  check(wh1St.indoorFloor === '1F' && String(wh1St.indoorFloorName).includes('大厅'), '鸿远一区进门应落 1F 大厅而非教室', JSON.stringify(wh1St.indoorFloorName));
+  check(wh1St.indoorFloor === '1F' && wh1St.indoorFloorName === '鸿远 · 共享研讨区',
+    '鸿远一区进门应落 1F 共享研讨区', JSON.stringify(wh1St.indoorFloorName));
   await page.keyboard.press('Escape');
   await waitState(s => s.mode === 'roam', { timeout: 3000 });
 
@@ -350,14 +421,12 @@ async function run() {
   // 7. 图三明远湖折廊毫米级实心台阶 + 跨越明远湖折廊零空气墙 + 图四明远创客咖啡
   await page.evaluate(() => window.__CHUWorld.setPose({ x: -138.2, y: -77.9, z: 0.0, yaw: Math.PI / 2, pitch: -0.14, zoom: 5.8 }));
   await sleep(180);
-  await holdKeys(['w'], 780);
-  const corridorSt = await getState();
+  const corridorSt = await walkCorridorUntil(s => s.position[0] > -134.8, '沿台阶走上明远湖折廊');
   check(corridorSt.position[2] > 0.88 && corridorSt.position[0] > -135.4 && corridorSt.position[0] < -131.4, '未能沿图三实心花岗岩台阶走上明远湖折廊', JSON.stringify(corridorSt.position));
   // 沿折廊中心朝南跨过明远湖水面行走（验证彻底清除 2D 水面空气墙与栏杆阻挡）
   await page.evaluate(() => window.__CHUWorld.setPose({ x: -133.5, y: -78.5, z: 0.96, yaw: Math.PI, pitch: -0.12, zoom: 5.8 }));
   await sleep(150);
-  await holdKeys(['w'], 1500);
-  const corridorWalk = await getState();
+  const corridorWalk = await walkCorridorUntil(s => s.position[1] < -85.0, '沿明远湖折廊向南通行');
   check(corridorWalk.position[1] < -85.0 && corridorWalk.position[2] > 0.85, '明远湖水上折廊存在空气墙或掉入湖面', JSON.stringify(corridorWalk.position));
   await screenshot('v5-07-corridor-stairs.png');
 
@@ -409,9 +478,9 @@ async function run() {
 
     await run();
     writeFileSync(path.join(resultsDir, 'v4-report.json'), JSON.stringify({ ok: true, results }, null, 2));
-    console.log(`\nCHU-World 1.0 全部 E2E 验收通过（${results.length} 组）！`);
+    console.log(`\nCHU-World 2.0 全部 E2E 验收通过（${results.length} 组）！`);
   } catch (err) {
-    console.error(`\nCHU-World 1.0 E2E 失败：${err?.stack || err}`);
+    console.error(`\nCHU-World 2.0 E2E 失败：${err?.stack || err}`);
     if (page) {
       try { await screenshot('v4-99-failure.png'); } catch { /* ignore */ }
     }

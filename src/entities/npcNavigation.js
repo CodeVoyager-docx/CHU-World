@@ -177,6 +177,31 @@ export function isOutdoorPointForbidden(px, py, z, collision, {
   return false;
 }
 
+// 以一段时间内的净位移识别原地互推。只在持续停滞时查询邻居，复用已有空间哈希。
+function updateCrowdDetour(npc, dt, { pedestrians, rng = Math.random }) {
+  if (!pedestrians || (npc.behavior !== 'walk' && npc.behavior !== 'follow')) return;
+  if (npc._stillX == null || Math.hypot(npc.x - npc._stillX, npc.y - npc._stillY) > 0.45) {
+    npc._stillX = npc.x;
+    npc._stillY = npc.y;
+    npc._stillTime = 0;
+  }
+  npc._stillTime += dt;
+  if (npc._stillTime <= 2.5) return;
+  npc._stillTime = 0;
+  let sameDirection = 0;
+  for (const other of pedestrians.query(npc.x, npc.y, 2.5)) {
+    if (other === npc || (other.behavior !== 'walk' && other.behavior !== 'follow')
+      || Math.abs((other.z ?? 0) - (npc.z ?? 0)) > 1.2
+      || Math.cos(other.heading - npc.heading) < 0.5) continue;
+    if (++sameDirection < 5) continue;
+    npc._detourSide = rng() < 0.5 ? -1 : 1;
+    npc._detourTimer = 1.2;
+    npc._crowdTurn = 1.05 + rng() * 0.65;
+    npc._blockedTime = 0;
+    break;
+  }
+}
+
 /**
  * 室外统一真实体积防穿墙步进（#5 / U-12 / P2-31）：
  * - 全量检查建筑（>=0.85m 净距防贴外墙立柱）、水域（>=1.0m 净距）、下沉天井、草坪；
@@ -212,13 +237,18 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
   let dirX = dx / dist;
   let dirY = dy / dist;
 
+  updateCrowdDetour(npc, dt, ctx);
+  const crowdTurn = npc._crowdTurn;
   if ((npc._detourTimer ?? 0) > 0) {
     npc._detourTimer = Math.max(0, npc._detourTimer - dt);
+    if (npc._detourTimer === 0) npc._crowdTurn = 0;
     const side = npc._detourSide ?? 1;
     const tx = -dirY * side;
     const ty = dirX * side;
-    const bx = dirX * 0.45 + tx * 0.89;
-    const by = dirY * 0.45 + ty * 0.89;
+    const cos = crowdTurn ? Math.cos(crowdTurn) : 0.45;
+    const sin = crowdTurn ? Math.sin(crowdTurn) : 0.89;
+    const bx = dirX * cos + tx * sin;
+    const by = dirY * cos + ty * sin;
     const bl = Math.hypot(bx, by) || 1;
     dirX = bx / bl;
     dirY = by / bl;
@@ -230,7 +260,7 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
 
   // #8 性能关键路径：视距外隐藏/远景代理态（fastOffscreen）行走在启动期预净化的安全路网上，
   // 仅需 O(1) 建筑/水面/天井快检，彻底避免 700+ 不可见 NPC 空耗多轮 resolvePoint 与多边形距离扫描！
-  if (fastOffscreen) {
+  if (fastOffscreen && !crowdTurn) {
     const blockedFast = (!allowSunken && npcZ >= -1.0 && isInSunkenPit?.(candX, candY))
       || Boolean(collision && (collision.containsWater?.(candX, candY) || collision.containsBuilding?.(candX, candY)));
     if (!blockedFast) {
@@ -281,7 +311,7 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
       }
     }
     // 近中景叠加单次 3D BVH 胶囊推离：精准沿明远湖 3 道棕色护栏、折廊栏杆、1951 外摆桌椅与外墙凸柱滑步！
-    if (!fastOffscreen && collision?.bvh?.ready && npcZ > -6 && npcZ < 100) {
+    if (collision?.bvh?.ready && npcZ > -6 && npcZ < 100) {
       const bvhRes = collision.bvh.resolveCapsule(rx, ry, npcZ, Math.max(0.38, radius), 1.65, {
         indoor: false,
         prevX: npc.x,

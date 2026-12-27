@@ -1,13 +1,11 @@
 /**
  * CHU-World Round 7/8 Bugfix (#6 / #10 / #5)：真实校园步行路网图与 60m×60m 网格均匀配额引擎。
- * - 从 OSM features 提取 footway/pedestrian/residential/service/path 真实路网并按 2.5m 容差合并路口节点；
+ * - 从 OSM 分别提取步道与车行道，按 2.5m 容差合并路口节点；
  * - 启动期用 building(margin=0.95m)、water(margin=1.2m)、下沉天井、bush 与 bvh.resolveCapsule 预净化脏边，
  *   确保即便在远景 fastOffscreen 状态下推进，NPC 也不钻墙、不穿栏、不入水；
  * - 空路网输入（如单测 { features: [] }）自动回退内置安全校验主干交叉图；
  * - nextEdgeFrom() 按平滑前向/转弯夹角选边，严禁非尽头路口无故 180° 往复折返。
  */
-
-const WALK_HIGHWAYS = new Set(['footway', 'pedestrian', 'residential', 'service', 'path']);
 
 function isInSunkenPitWorld(x, y) {
   const u = (x - (-1151.1)) * Math.cos(-0.27) - (y - 107.6) * Math.sin(-0.27);
@@ -17,12 +15,23 @@ function isInSunkenPitWorld(x, y) {
   return false;
 }
 
-function pointSafeForWalkEdge(x, y, collision, elevation = null) {
+const SIDEWALKS = new Set(['footway', 'pedestrian', 'path', 'steps']);
+const ROADS = new Set(['residential', 'service', 'unclassified']);
+
+export function walkRoadKind(highway) {
+  if (SIDEWALKS.has(highway)) return 'sidewalk';
+  return ROADS.has(highway) ? 'road' : null;
+}
+
+export function pointSafeForWalkEdge(x, y, collision, elevation = null) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   if (x < -1260 || x > 840 || y < -265 || y > 430) return false;
   if (isInSunkenPitWorld(x, y)) return false;
   if (!collision) return true;
-  if (!collision.isSafe(x, y, 0.92, { ignoreObstacles: true, allowOutsideBoundary: true })) return false;
+  // CollisionWorld.isSafe 包含建筑/水域及其边界余量；轻量碰撞桩可只提供两个查询函数。
+  if (collision.isSafe) {
+    if (!collision.isSafe(x, y, 0.92, { ignoreObstacles: true, allowOutsideBoundary: true })) return false;
+  } else if (collision.containsBuilding?.(x, y) || collision.containsWater?.(x, y)) return false;
   if (collision.isInGrass?.(x, y, 0.35)) return false;
   if (collision.bvh?.ready) {
     const z = elevation?.sample?.(x, y, 0) ?? 0;
@@ -62,7 +71,10 @@ export class CampusWalkGraph {
     this.mergeRadius = options.mergeRadius ?? 2.5;
     this.cellSize = options.cellSize ?? 60;
     this.nodes = [];      // [{ id, x, y, edges: edgeId[] }]
-    this.edges = [];      // [{ id, a, b, ax, ay, bx, by, len, mx, my, dx, dy, cellKey }]
+    this.edges = [];
+    this.sidewalkEdges = [];
+    this.collision = collision;
+    this.elevation = elevation;
     this.edgesByCell = new Map(); // cellKey -> edge[]
     this._nodeBucket = new Map();
     this._build(data, collision, elevation);
@@ -91,7 +103,7 @@ export class CampusWalkGraph {
     return node;
   }
 
-  _addSegment(ax, ay, bx, by, collision, elevation, skipValidation = false) {
+  _addSegment(ax, ay, bx, by, collision, elevation, skipValidation = false, roadKind = 'sidewalk') {
     const segLen = Math.hypot(bx - ax, by - ay);
     if (segLen < 2.0) return;
     // 长线段切分为 <= 26m 子段，保证 60m×60m 网格覆盖均匀且路口颗粒度自然
@@ -128,9 +140,10 @@ export class CampusWalkGraph {
                 my,
                 dx: (nb.x - na.x) / len,
                 dy: (nb.y - na.y) / len,
-                cellKey,
+                cellKey, roadKind,
               };
               this.edges.push(edge);
+              if (roadKind === 'sidewalk') this.sidewalkEdges.push(edge);
               na.edges.push(edge.id);
               nb.edges.push(edge.id);
               let cArr = this.edgesByCell.get(cellKey);
@@ -150,7 +163,8 @@ export class CampusWalkGraph {
     for (let i = 0; i < features.length; i++) {
       const f = features[i];
       if (f?.geometry?.type !== 'LineString') continue;
-      if (!WALK_HIGHWAYS.has(f.properties?.highway)) continue;
+      const kind = walkRoadKind(f.properties?.highway);
+      if (!kind) continue;
       const coords = f.geometry.coordinates;
       if (!Array.isArray(coords) || coords.length < 2) continue;
       for (let k = 1; k < coords.length; k++) {
@@ -159,7 +173,7 @@ export class CampusWalkGraph {
         if (!p0 || !p1) continue;
         if (p0[0] < -1260 || p0[0] > 840 || p0[1] < -265 || p0[1] > 430) continue;
         if (p1[0] < -1260 || p1[0] > 840 || p1[1] < -265 || p1[1] > 430) continue;
-        this._addSegment(p0[0], p0[1], p1[0], p1[1], collision, elevation, false);
+        this._addSegment(p0[0], p0[1], p1[0], p1[1], collision, elevation, false, kind);
       }
     }
     // 空路网兜底（确保如 tests/unit/npcSchedule.test.js 传入 { features: [] } 时依然畅行无阻）
@@ -185,7 +199,7 @@ export class CampusWalkGraph {
    * - 在非尽头路口严禁直接选回 prevEdgeId（彻底消除原地 180° 来回徘徊！）；
    * - 按余弦夹角加权偏向直行与缓转弯，呈现自然漫步轨迹。
    */
-  nextEdgeFrom(nodeId, prevEdgeId, prevDirX, prevDirY, rng = Math.random) {
+  nextEdgeFrom(nodeId, prevEdgeId, prevDirX, prevDirY, rng = Math.random, { preferSidewalk = true } = {}) {
     const node = this.nodes[nodeId];
     if (!node || !node.edges.length) return null;
     if (node.edges.length === 1) {
@@ -205,7 +219,8 @@ export class CampusWalkGraph {
       const oy = e.dy * sign;
       const dot = prevDirX * ox + prevDirY * oy; // [-1, 1]
       // 偏向直行与缓弯，降低急回头权重
-      const w = Math.max(0.08, Math.pow((dot + 1.15) * 0.5, 2.2));
+      const w = Math.max(0.08, Math.pow((dot + 1.15) * 0.5, 2.2))
+        * (preferSidewalk && e.roadKind === 'sidewalk' ? 9 : 1);
       candidates.push({ edge: e, fromNode: nodeId, toNode: e.a === nodeId ? e.b : e.a, w });
       totalW += w;
     }
@@ -236,6 +251,23 @@ export class CampusWalkGraph {
     return best;
   }
 
+  // 每次进入新边时一起校验出生点、路肩及目标路口，整段保持同一横向偏移。
+  // 优先靠右行走；一侧被墙、湖或草丛占据时先试另一侧，再逐级向内收。
+  walkOffset(edge, toNode, sidewalkOffset, sampleT = 0.5) {
+    const sign = toNode === edge.b ? 1 : -1;
+    const offsets = edge.roadKind === 'road' ? [-3, 3, -2.6, 2.6, -1.6, 1.6, -0.8, 0.8] : [sidewalkOffset];
+    for (const offset of offsets) {
+      const ox = -edge.dy * sign * offset;
+      const oy = edge.dx * sign * offset;
+      if (pointSafeForWalkEdge(edge.ax + ox + edge.dx * edge.len * sampleT,
+        edge.ay + oy + edge.dy * edge.len * sampleT, this.collision, this.elevation)
+        && edgeSafeForWalk(edge.ax + ox, edge.ay + oy, edge.bx + ox, edge.by + oy, this.collision, this.elevation)) {
+        return offset;
+      }
+    }
+    return 0;
+  }
+
   /** 为给定边随机生成起点坐标与目标路口节点。 */
   samplePointOnEdge(edge, rng = Math.random) {
     const t = 0.15 + rng() * 0.7;
@@ -246,6 +278,8 @@ export class CampusWalkGraph {
     const toNode = forward ? edge.b : edge.a;
     const dx = forward ? edge.dx : -edge.dx;
     const dy = forward ? edge.dy : -edge.dy;
-    return { x, y, heading: Math.atan2(dx, dy), edge, fromNode, toNode, dirX: dx, dirY: dy };
+    const latOff = this.walkOffset(edge, toNode, forward ? 0.4 : -0.4, t);
+    return { x: x - dy * latOff, y: y + dx * latOff, latOff,
+      heading: Math.atan2(dx, dy), edge, fromNode, toNode, dirX: dx, dirY: dy };
   }
 }

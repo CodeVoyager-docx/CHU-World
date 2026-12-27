@@ -8,14 +8,13 @@
 
 const CN_SURNAMES = ['张', '李', '王', '刘', '陈', '杨', '赵', '黄', '周', '吴', '徐', '孙', '马', '朱', '胡', '郭', '何', '高', '林', '罗'];
 const CN_GIVEN = ['宇轩', '子墨', '思远', '雨桐', '嘉欣', '浩然', '诗涵', '明哲', '梓萱', '俊杰', '若琳', '晨曦', '博文', '晓彤', '天宇', '欣怡', '锐', '航', '悦', '晴'];
-// 长安大学渭水校区官网核实全部 21 个真实学院名单
+// NPC 使用的 20 个学院，全程按同一索引生成档案与对话。
 const COLLEGES = [
   '信息工程学院',
   '机器人与具身智能学院',
   '机械工程与智能装备学院',
   '公路学院',
   '汽车学院',
-  '电子与控制工程学院',
   '运输工程学院',
   '建筑工程学院',
   '地质工程与测绘学院',
@@ -40,7 +39,7 @@ const INTL_PROFILES = [
   { name: 'Sofia', country: '西班牙交换生' },
   { name: 'Bekzod', country: '乌兹别克斯坦留学生' },
   { name: 'Mia', country: '德国交换生' },
-  { name: 'Hassan', country: '巴基斯坦博士生' },
+  { name: 'Hassan', country: '巴基斯坦留学生' },
   { name: 'Yuki', country: '日本交换生' },
   { name: 'Amina', country: '哈萨克斯坦留学生' },
   { name: 'Liam', country: '爱尔兰交换生' },
@@ -55,18 +54,18 @@ const TOPIC_DIALOGUES = {
     '听说今晚报告厅有自动驾驶与智能交通前沿讲座！',
     '图书馆闭馆曲《回家》一响，感觉一整天都很踏实。',
     '期中周大家都在静音区疯狂敲键盘，氛围拉满。',
-    '借了三本结构力学和一本《长安的荔枝》，劳逸结合嘛。',
+    '借了三本专业书和一本《长安的荔枝》，劳逸结合嘛。',
     '你有没有发现二楼大厅的检索机查馆藏超快？',
     '复习累了就站在二层平台望望南广场，眼睛瞬间舒服了。',
     '书架区三楼北侧特别安静，很适合背考研政治。',
     '带个保温杯来接温水，一下午能刷完一整套真题。',
-    '大四的学长学姐最近都在忙毕业设计查重呢。',
+    '图书馆的电子资源在宿舍也能查，翻资料方便多了。',
     '这里空调温度刚刚好，比宿舍凉快多啦！',
     '刚在西翼报告厅听完比赛宣讲，好想组队打一次国创。',
     '每次从图书馆两扇玻璃大门出来，阳光都洒在台阶上。',
     '记得离馆前把椅子推回桌底，给下一位同学留个整洁位置。',
     '馆里这批木桌和台灯的暖光，拍照特别有氛围感！',
-    '高数下册的曲面积分好难，我决定再啃两道例题。',
+    '读到这一章终于有点思路了，我决定再看两页。',
     '等会儿去采芹苑买杯喝的，顺便帮室友带个饭。',
   ],
   teaching: [
@@ -75,19 +74,19 @@ const TOPIC_DIALOGUES = {
     '鸿远这边机房配置挺不错，MATLAB 和仿真跑得飞快。',
     '这学期排课跨东西区，全靠小白和共享单车续命。',
     '修远二区的天光中庭太出片了，阴天也有柔光。',
-    '刚交完交通工程课设图纸，终于可以长舒一口气！',
+    '刚交完小组报告，终于可以长舒一口气！',
     '教授刚刚讲的桥梁预应力案例太生动了，原来虹桥就是这样算的。',
     '明远阶梯教室最后一排视角居然也挺清晰。',
     '下课铃一响，走廊里瞬间变成了春运现场哈哈哈。',
     '刚才路过东侧小门进来，比绕正大门近了至少一分钟。',
     '我们组今天下午在研讨室对 PPT，欢迎来旁听提意见。',
-    '高数老师板书写得像印刷体一样，抄笔记是一种享受。',
-    '这周实验课要去汽车试验场实地采集数据，好期待！',
-    '别忘啦，周五前要把大物实验报告交到教学楼一楼信箱。',
+    '老师板书写得像印刷体一样，抄笔记是一种享受。',
+    '今天课间在窗边看见汽车试验场有车在跑圈。',
+    '别忘啦，周五前要把小组作业交到教学楼一楼信箱。',
     '修远四区和明远之间这条中轴路，银杏黄的时候绝美。',
     '刚发现从侧门进楼不用挤电梯，爬一层楼梯还能醒醒神。',
     '这节课居然提前十分钟下课，冲食堂能排到第一波！',
-    '你在哪个学院？我公路的，经常在明远和修远之间折返跑。',
+    '你在哪个学院？我是{college}的，经常在明远和修远之间折返跑。',
   ],
   dining_shuhui: [
     '树蕙园二楼中炒部的番茄炒蛋配米饭永远的神。',
@@ -137,7 +136,7 @@ const TOPIC_DIALOGUES = {
     '生活荟的简餐和小炒性价比超高，下雪不想走远就来这。',
     '西侧还有条折返坡道，推小推车拿大箱子特别顺滑。',
     '这片草坪花坛修剪得真整齐，路边长凳晒太阳最舒服。',
-    '毕业前必须穿学士服在 21 号楼下沉广场拍张大合照！',
+    '下次和室友一起在 21 号楼下沉广场拍张大合照吧！',
     '刚才快递站帮我找了个压在最底下的大箱子，师傅人超好。',
     '晚上九点多下面还飘着吉他弹唱声，青春感满满。',
   ],
@@ -210,7 +209,7 @@ const TOPIC_DIALOGUES = {
     '长大「弘毅明德，笃学创新」，祝你在渭水每一天都开心！',
     '前面有个 1951 商业街，还有明远湖畔的创客咖啡都值得一逛。',
     '你知道吗？现在所有教学楼和食堂的大门、小门都能直接走进去！',
-    '大四的学长学姐们前程似锦，记得常回来看看彩虹桥和图书馆。',
+    '祝这届毕业生前程似锦，记得常回来看看彩虹桥和图书馆。',
     '听说最近校园里来了好多新同学和留学生，特别热闹。',
   ],
 };
@@ -218,7 +217,7 @@ const TOPIC_DIALOGUES = {
 const ROLE_DIALOGUES = {
   teacher: [
     '同学你好，今天课程还跟得上吗？有疑问随时来办公室交流。',
-    '刚在明远上完两节结构力学，现在的同学提问越来越有深度了。',
+    '刚在明远上完两节课，现在的同学提问越来越有深度了。',
     '做研究别只埋头读文献，多去操场走走、去明远湖边放松思考。',
     '这届本科生的智能交通课程设计做得相当扎实，很有创新意识！',
     '记得保持学术诚信，论文引用每一处都要标注规范。',
@@ -240,7 +239,7 @@ const ROLE_DIALOGUES = {
     'Let us grab bubble tea at Mixue on the 3rd floor later! 去三楼买蜜雪冰城吗？',
     'Xi\'an food is incredible — Biangbiang noodles are my favorite now.',
     'Everyone at Chang\'an University is super friendly and helpful!',
-    'I am studying Highway & Bridge Engineering here. 路桥专业超酷！',
+    'I love studying here. 我在{college}认识了好多新朋友！',
     'Watching the sunset at Mingyuan Lake makes me feel peaceful.',
     'Do you want to practice English and Chinese together this weekend? 语伴走起！',
     'Taking the Xiaobai shuttle bus saves so much energy on rainy days!',
@@ -250,8 +249,8 @@ const ROLE_DIALOGUES = {
     '晚饭后去彩虹桥看灯光吧，顺便拍两张合照～',
     '慢点走呀，你今天步数已经两万啦，去湖边长凳歇会儿。',
     '这家甜品店的芋泥奶绿三分糖正好，给你留了一半！',
-    '从大一认识到现在，明远湖的银杏都黄了三次啦。',
-    '等会儿去图书馆占俩挨着的位子，你刷高数我背单词。',
+    '还记得我们刚认识时，在明远湖的银杏树下拍的照片吗？',
+    '等会儿去图书馆找俩挨着的位子，你看书我背单词。',
     '你围巾系好没？晚上起风了，别感冒啦。',
     '拍毕业照的时候一定要在逸夫图书馆台阶上拍一张！',
     '今天天色真温柔，就像刚认识你那个秋天的傍晚。',
@@ -270,7 +269,7 @@ const ROLE_DIALOGUES = {
   ],
   cyclist: [
     '叮铃铃～借过一下下，早八要迟到啦！',
-    '这辆电动单车电量满格，骑起来真丝滑！',
+    '这辆车刚调好座椅，骑起来真轻松！',
     '按住 Shift 骑车冲刺太爽了，转眼就从东门到西区！',
     '小心点儿呀，前方路口弯道慢行～',
     '渭水这么大，没有小蓝车和电驴真走不动哈哈。',
@@ -302,13 +301,13 @@ const ROLE_DIALOGUES = {
     '同学回来啦，进门记得刷校园卡哦！',
     '今天有几个大包裹在门口取件架，早点去拿别压底啦。',
     '晚上十一点半门禁，出去吃夜宵或者在实验室赶稿注意时间呀。',
-    '电梯直达 2 到 12 楼，下到 B1 就是地下书廊和生活荟！',
+    '从一楼门厅出来就是下沉广场，沿台阶走就到生活荟啦！',
     '天气转凉啦，宿舍阳台门窗随手关好，注意用电安全。',
   ],
   lecture_prof: [
     '同学们注意看大屏幕上的路径比选方案，A 到 B 的加权代价最小化是核心。',
     '信息工程学院和机器人与具身智能学院的同学可以结合强化学习来建模。',
-    '工程机械与智能装备学院的课设里，这一段控制律也完全通用。',
+    `${COLLEGES[2]}的课设里，这一段控制律也完全通用。`,
     '有空多去图书馆二楼和明远创客咖啡讨论，别一个人闷头写代码。',
   ],
 };
@@ -384,23 +383,23 @@ export const PERSONA_CHAINS = Object.freeze({
   senior_grad: [
     ['最近改毕业论文改得眼睛都花了，查重和格式规范真是两座大山。', '参考文献缩进和页眉奇偶页不同最磨人，多备份几个版本！', '谢啦，等答辩通过一定要穿学士服在图书馆大台阶拍张合影。', '必须的，四年渭水青春怎么也得留张最帅的定格！'],
     ['回头想想，大一第一次在树蕙园排队打饭好像还是昨天的事。', '是啊，转眼间连 1951 商业街和明远湖折廊都越修越漂亮了。', '趁离校前，我想把四大食堂每层招牌菜再打卡一遍。'],
-    ['昨天刚参加完秋招面试，面试官居然也问了我在长大的路桥课程设计。', '扎实的课设项目最加分！你准备得那么细，肯定稳拿 offer。', '借你吉言！收到录用通知请你去明远创客咖啡喝桂花拿铁。'],
+    ['昨天刚参加完秋招面试，面试官居然也问了我在长大的课程项目。', '扎实的课设项目最加分！你准备得那么细，肯定稳拿 offer。', '借你吉言！收到录用通知请你去明远创客咖啡喝桂花拿铁。'],
     ['保研和考研的同学这段时间都在图书馆泡着，走廊里全是背书声。', '看到大家一起拼搏的样子，自己瞬间也不觉得孤单了。', '加油，咱们顶峰相见，毕业前约好绕校骑一圈 7MA！'],
     ['宿舍阳台晒着的被子带着西安秋天的阳光味，真舍不得离开渭水。', '以后常回来看看嘛，坐小白环校一圈，感觉一切都没变。', '对，等工作休年假一定再回来走走彩虹桥。'],
   ],
   postgrad_lab: [
-    ['刚在机房跑完一组交通流仿真实验，收敛曲线终于平滑下来了！', '恭喜！跑了几个小时？上次我参数没设好整晚白算。', '这次提前剪枝了，两小时出结果，待会整理成图表发给导师看。', '效率拉满，记得去食堂吃口热饭别老靠咖啡续命。'],
+    ['刚在机房跑完一组仿真实验，收敛曲线终于平滑下来了！', '恭喜！跑了几个小时？上次我参数没设好整晚白算。', '这次提前剪枝了，两小时出结果，待会整理成图表发给导师看。', '效率拉满，记得去食堂吃口热饭别老靠咖啡续命。'],
     ['我们课题组每周四下午都在明远创客咖啡开小型讨论会。', '窗外对着明远湖，头脑风暴确实比在封闭会议室舒服太多。', '没错，而且店里白板够大，画算法流程图一目了然。'],
     ['最近在读一篇顶会论文，里面的图神经网络时空编码挺适合做校园路网预测。', '听起来很有意思，跟咱们长安大学的智能交通方向特别契合。', '是啊，准备下周把基线代码复现出来对比一下指标。'],
     ['昨晚在实验室调试传感器到九点，出门刚好赶上小白九点末班车！', '运气真好，九点发完末班跑完这圈才回库，以后别太晚啦。', '记住了，下次超过九点我就直接扫辆 7MA 骑回公寓。'],
-    ['研二开题答辩下个月开始，文献综述我还差最后两节收尾。', '先把创新点和技术路线图画清楚，评委老师最看重逻辑闭环。', '太有启发了，回工位就把实验对比表补齐！'],
+    ['我读{grade}，最近在准备课题组汇报，文献综述我还差最后两节收尾。', '先把创新点和技术路线图画清楚，评委老师最看重逻辑闭环。', '太有启发了，回工位就把实验对比表补齐！'],
   ],
   professor: [
-    ['同学你好，这学期的专业基础课听着还顺畅吗？', '老师好！刚学到核心推导那块有点吃力，准备课后再刷一遍例题。', '很好，发现卡点及时来明远楼答疑室找我，一步步理顺就通透了。', '谢谢老师指点，我整理好问题周三过去请教！'],
-    ['我在渭水校区教书十几年，最欣慰的就是看到同学们课后还在热烈讨论。', '老师您讲的工程案例特别贴近真实项目，大家听得都很投入。', '纸上得来终觉浅，有机会多去试验场和实践基地亲眼看看。'],
-    ['图书馆二楼新上架了几本交通规划与智能装备领域的英文原著，值得翻翻。', '太好了，我正愁课程设计缺少权威参考资料呢。', '记住学术规范，引用数据和公式都要注明出处。'],
+    ['同学你好，这学期的专业基础课听着还顺畅吗？', '核心推导要先把假设条件列清楚，再逐步算下去。', '有卡住的地方，可以来明远楼答疑室找我。', '我周三下午在，带上你的草稿就好。'],
+    ['我在渭水校区教书十几年，最欣慰的就是看到同学们课后还在热烈讨论。', '上周有个小组把课堂案例做成了实物模型。', '有机会你也多去实践基地亲眼看看。'],
+    ['图书馆二楼新上架了几本英文原著，值得翻翻。', '找参考资料时，别忘了顺着文末的书目继续查。', '记住学术规范，引用数据和公式都要注明出处。'],
     ['下午的教研会刚散，顺路绕明远湖走一圈活动活动筋骨。', '湖边微风正好，折廊修整完走起来顺畅多了。', '做学问也讲究张弛有度，你也别一直闷在电脑前。'],
-    ['校园里骑车人越来越多，路口拐弯一定要减速礼让行人。', '明白老师，每次过斑马线我都会提前捏刹慢行。', '安全第一，祝你这学期学业和竞赛都能收获满满！'],
+    ['校园里骑车人越来越多，路口拐弯一定要减速礼让行人。', '我上课稍微迟几分钟也能等，骑车可不能着急。', '安全第一，祝你这学期学业和竞赛都能收获满满！'],
   ],
   intl_student: [
     ['Hi there! Weishui campus looks stunning today! 渭水校园今天太美了！', 'Welcome! Have you walked across the Mingyuan Lake corridor yet?', 'Yes! The reflection on the lake at sunset feels like a painting. 太治愈啦！', 'Catch you later, enjoy your stroll around Chang\'an University!'],
@@ -417,7 +416,7 @@ export const PERSONA_CHAINS = Object.freeze({
     ['你猜我今天在修远楼花坛边遇见了哪只校园小猫？', '肯定是那只圆滚滚的大橘！它最喜欢蹭人裤脚要摸下巴。', '答对啦！下次带一小包猫条咱们一起去投喂它。'],
   ],
   foodie_squad: [
-    ['快快快，刚打下课铃，冲树蕙园二楼还能抢到刚出锅的辣子鸡！', '收到！我负责冲去占四人桌，你们俩先去窗口排自选餐！', '分工明确，记得多打两份米饭，今天高数课耗脑过度了！', '妥妥的，吃完再去楼下买瓶冰峰解解腻！'],
+    ['快快快，刚打下课铃，冲树蕙园二楼还能抢到刚出锅的辣子鸡！', '收到！我负责冲去占四人桌，你们俩先去窗口排自选餐！', '分工明确，记得多打两份米饭，今天连上四节课可太饿了！', '妥妥的，吃完再去楼下买瓶冰峰解解腻！'],
     ['昨晚采芹苑一楼长安夜市的铁板鱿鱼香得我回宿舍还在回味。', '今晚继续组队二刷呗，我还想尝尝旁边的肉夹馍和凉皮。', '算我一个！顺路还能去三楼蜜雪冰城一人拎一杯柠檬水。'],
     ['天行健二楼新开的冒菜和锡纸米线你们吃过没？', '吃过！微辣锅底配宽粉和豆皮，冬天嗦一口直接复活。', '那别纠结了，今天全队转战天行健，逛完 1951 顺路开炫！'],
     ['滋兰苑一楼西侧的油泼面加勺蒜泥，简直是早八后的救命稻草。', '再配一杯楼下库迪生椰拿铁，下午三节满课都不带困的。', '你这搭配太会享受了，明儿早饭我也这么点！'],
@@ -438,25 +437,25 @@ export const PERSONA_CHAINS = Object.freeze({
     ['刚刚去东门取了个大快递，幸好车篮够宽稳稳塞进去了。', '太机智了，要是靠手抱回西区宿舍估计胳膊都酸掉。', '哈哈，校园通勤还得靠咱两个轮子的好搭档！'],
   ],
   cafe_barista: [
-    ['欢迎光临 Maker Coffee 明远创客咖啡！今天想来一杯桂花拿铁还是冷萃？', '招牌渭水桂花拿铁吧，少冰，闻着这咖啡香整个人都精神了！', '好嘞，现萃双份浓缩配上陕南桂花蜜，窗边带插座的位置刚好空着哦。', '太棒了，坐这儿看着明远湖写代码效率直接翻倍！'],
-    ['今天新到了一批埃塞俄比亚水洗豆，手冲带着淡淡的柑橘和茉莉花香。', '听着就好喝！平时好多做科研和写论文的同学在这儿一坐一下午。', '是呀，我们吧台随时续温水，欢迎大家常来头脑风暴。'],
-    ['傍晚灯光亮起来以后，透过落地玻璃看折廊和湖面倒影特别出片。', '确实，你们店门口的新招牌和今日特调立牌晚上也超有质感！', '谢谢夸奖，点完饮品可以顺便领一张明远湖限定书签哦。'],
-    ['早上八点到十点凭校园卡点美式配可颂有早八能量套餐优惠。', '那明天去明远 A 栋上课前我一定先绕过来带一杯！', '随时恭候，祝你明天早八元气满满～'],
-    ['创客区的讨论白板和充电排插都是免费给同学们开放的。', '上次我们国创团队就是在这儿敲定了答辩框架，拿了校一等奖呢！', '真替你们开心，以后获奖了记得再来喝一杯庆祝！'],
+    ['欢迎光临 Maker Coffee 明远创客咖啡！今天想来一杯桂花拿铁还是冷萃？', '招牌拿铁用的是陕南桂花蜜，可以给你做少冰。', '好嘞，马上给你现萃双份浓缩。', '窗边带插座的位置刚好空着，做好了我叫你。'],
+    ['今天新到了一批埃塞俄比亚水洗豆，手冲带着淡淡的柑橘和茉莉花香。', '先闻闻磨好的豆子，冲开了味道还会变。', '我们吧台随时续温水，欢迎大家常来头脑风暴。'],
+    ['傍晚灯光亮起来以后，透过落地玻璃看折廊和湖面倒影特别出片。', '门口的新招牌和今日特调立牌也很适合合影。', '点完饮品可以顺便领一张明远湖限定书签哦。'],
+    ['早上八点到十点凭校园卡点美式配可颂有早八能量套餐优惠。', '明天去明远上课前可以顺路过来带一份。', '随时恭候，祝你明天早八元气满满～'],
+    ['创客区的讨论白板和充电排插都是免费给同学们开放的。', '上次有个国创团队就是在这儿敲定了答辩框架，拿了校一等奖呢！', '以后获奖了记得再来喝一杯庆祝！'],
   ],
   dorm_warden: [
-    ['同学回来啦？外面起风了，进楼记得刷校园卡顺手带好门。', '谢谢阿姨！今天刚从图书馆回来，门厅暖和多了。', '快递架上有几个刚送来的大件，要是有你的早点拎上去别压着了。', '好嘞，我这就顺手看一眼，阿姨您辛苦啦！'],
-    ['电梯直达 1F 到 12F，高峰期上下楼大家排好队别挤电梯门哦。', '明白阿姨，低楼层我平时都直接走楼梯还能锻炼身体。', '真懂事！宿舍阳台窗户出门前记得随手关好，防突然下雨。'],
-    ['晚上十一点半准时门禁，去自习室或者吃夜宵可别看漏时间啦。', '记着呢，我一般十点半前就骑车回 21 号楼了。', '早点休息对身体好，别老熬夜打游戏呀。'],
-    ['今天一楼直饮水机刚换完滤芯，接温水泡茶泡面都特别放心。', '太贴心了阿姨，怪不得今天接水觉得特别甜！', '照顾好自己，有报修或者生活小事随时来值班台找我。'],
-    ['下沉广场的生活荟晚上挺热闹，买完夜宵回来垃圾记得扔分类垃圾桶哦。', '没问题阿姨，环保习惯大家都保持得挺好的。', '好孩子，快回宿舍歇着吧！'],
+    ['同学回来啦？外面起风了，进楼记得刷校园卡顺手带好门。', '刚从图书馆回来吧？先在门厅暖暖手。', '快递架上有几个刚送来的大件，要是有你的早点拎上去别压着了。', '需要小推车的话来值班台找我借。'],
+    ['高峰期上下楼大家排好队别挤电梯门哦。', '低楼层可以走楼梯，还能锻炼身体。', '宿舍阳台窗户出门前记得随手关好，防突然下雨。'],
+    ['晚上十一点半准时门禁，去自习室或者吃夜宵可别看漏时间啦。', '晚课结束回来骑车慢一点，别着急。', '早点休息对身体好，别老熬夜打游戏呀。'],
+    ['今天一楼直饮水机刚换完滤芯，接温水泡茶泡面都特别放心。', '水壶别落在旁边啦，有人捡到会送我这儿来。', '照顾好自己，有报修或者生活小事随时来值班台找我。'],
+    ['下沉广场的生活荟晚上挺热闹，买完夜宵回来垃圾记得扔分类垃圾桶哦。', '打包的汤面拿稳点，小心别烫着手。', '好孩子，快回宿舍歇着吧！'],
   ],
   shuttle_driver: [
-    ['同学你好呀，小白车早上七点半准时发车，晚上九点发末班车哦。', '师傅辛苦了！九点发出的末班车会跑完这一整圈再回库对吧？', '对头！绝不半路把同学赶下去，稳稳送到站点再收车。', '太暖心了，渭水这么大幸亏有小白环校接送！'],
-    ['我们现在沿官方蓝色虚线逆时针跑八大站点，大地图上点一下就能看实时位置。', '我看地图上每辆小白都在实时动，掐点出门等车超方便！', '哈哈科技越来越好了，候车时往站牌内侧站一点更安全。'],
-    ['早八七点五十到八点二十是最忙的时候，每站都坐得满满当当。', '师傅您开得特别稳，拐弯减速一点都不晕车。', '开校园公车嘛，稳当礼让行人永远是第一条规矩！'],
-    ['雨雪天气路面滑，大家尽量坐小白少骑快车，平平安安去上课。', '收到师傅！下雨天钻进小白车厢真是满满的幸福感。', '欢迎随时按 F 刷卡上车，祝你今天一切顺利！'],
-    ['从南门出发经树蕙园、朝晖园、1951 到图书馆北，一路风景可好看了。', '是啊，周末带朋友来校参观我也专门坐一圈小白当观光车！', '哈哈那欢迎常来坐咱的长大环校观光专线！'],
+    ['同学你好呀，小白车早上七点半准时发车，晚上九点发末班车哦。', '赶末班车记得提前到站候车。', '我们会跑完这一整圈，稳稳送到站点再收车。', '渭水这么大，常坐小白省点脚力！'],
+    ['我们现在沿官方蓝色虚线逆时针跑八大站点，大地图上点一下就能看实时位置。', '看见我的车快到了，就在站台上等一下。', '候车时往站牌内侧站一点更安全。'],
+    ['早八七点五十到八点二十是最忙的时候，每站都坐得满满当当。', '开过教学区我都会放慢速度，路上同学多。', '开校园公车嘛，稳当礼让行人永远是第一条规矩！'],
+    ['雨雪天气路面滑，大家尽量坐小白少骑快车，平平安安去上课。', '车停稳后再上来，留心脚下台阶。', '欢迎随时按 F 刷卡上车，祝你今天一切顺利！'],
+    ['从南门出发经树蕙园、朝晖园、1951 到图书馆北，一路风景可好看了。', '周末有同学专门带朋友来坐一圈，沿路介绍校园。', '欢迎常来坐咱的长大环校观光专线！'],
   ],
 });
 
@@ -485,6 +484,22 @@ export function resolveSchedulePhase(clockMinutes = 540) {
 }
 
 function buildScheduleForPersona(personaType, canteenTag, dormTag) {
+  if (personaType === 'professor') {
+    return {
+      morning_commute: { zone: 'teaching', action: 'walk', label: '带教案去教学楼' },
+      morning_class:   { zone: 'teaching', action: 'class', label: '授课与答疑' },
+      lunch_break:     { zone: 'canteen', action: 'eat', label: `去${canteenTag}午餐` },
+      afternoon_study: { zone: 'teaching', action: 'discuss', label: '教研与指导学生' },
+      evening_life:    { zone: 'lake', action: 'walk', label: '湖边散步' },
+      night_class:     { zone: 'teaching', action: 'class', label: '晚课答疑' },
+      night_rest:      { zone: 'teaching', action: 'walk', label: '结束教研工作' },
+    };
+  }
+  if (personaType === 'shuttle_driver') {
+    return Object.fromEntries(['morning_commute', 'morning_class', 'lunch_break', 'afternoon_study',
+      'evening_life', 'night_class', 'night_rest'].map(phase =>
+      [phase, { zone: 'shuttle', action: 'drive', label: '校园通勤车值班' }]));
+  }
   if (personaType === 'cafe_barista') {
     return {
       morning_commute: { zone: 'cafe', action: 'coffee', label: '准备开店磨豆' },
@@ -531,20 +546,11 @@ function buildScheduleForPersona(personaType, canteenTag, dormTag) {
 
 export function createNpcPersistentProfile(role, rng, index = 0, homeAnchor = null) {
   const base = getNpcProfile(role, rng, index);
-  let personaType = ROLE_TO_PERSONA[role];
-  if (!personaType) {
-    // 普通 student 按确定性哈希细分为大一理工/大四毕业/研究生实验室三类鲜明人设
-    const studentPersonas = ['freshman_stem', 'senior_grad', 'postgrad_lab'];
-    personaType = studentPersonas[index % studentPersonas.length];
-  }
-  const college = COLLEGES[index % COLLEGES.length];
   const dormTag = DORM_TAGS[(index * 3) % DORM_TAGS.length];
   const canteenTag = CANTEEN_TAGS[(index * 5) % CANTEEN_TAGS.length];
-  const schedule = buildScheduleForPersona(personaType, canteenTag, dormTag);
+  const schedule = buildScheduleForPersona(base.personaType, canteenTag, dormTag);
   return {
     ...base,
-    personaType,
-    college,
     dormTag,
     canteenTag,
     homeAnchor: homeAnchor ? { x: homeAnchor.x, y: homeAnchor.y } : null,
@@ -566,58 +572,56 @@ function pick(list, rng, offset = 0) {
   return list[(Math.floor(rng() * list.length) + Math.abs(offset)) % list.length];
 }
 
-const GRADES = ['大一', '大二', '大三', '大四'];
-const ACTIVITIES_BY_GRADE = {
-  '大一': ['赶早八高数课', '参加社团活动', '背四级单词', '去食堂干饭', '操场刷跑'],
-  '大二': ['复习大物实验', '图书馆听网课', '社团招新筹备', '湖边晒太阳发呆', '结伴去食堂'],
-  '大三': ['准备专业课考试', '机房做课程项目', '图书馆复习备考', '去明远上专业课', '宿舍午休'],
-  '大四': ['电脑赶毕业设计', '改毕业论文', '实验室跑仿真', '操场散步放空', '拍校园毕业照'],
+const STUDENT_PERSONAS = ['freshman_stem', 'senior_grad', 'postgrad_lab'];
+const UNDERGRAD_GRADES = ['大一', '大二', '大三', '大四'];
+const PERSONA_GRADES = {
+  freshman_stem: ['大一', '大二'],
+  senior_grad: ['大四'],
+  postgrad_lab: ['研一', '研二'],
+  professor: ['教师'],
+  cafe_barista: ['店员'],
+  dorm_warden: ['宿管'],
+  shuttle_driver: ['司机'],
+};
+const STUDENT_ACTIVITIES = {
+  '大一': ['赶早八高数课', '参加社团活动', '背四级单词'],
+  '大二': ['复习大物实验', '图书馆听网课', '社团招新筹备'],
+  '大四': ['修改毕业设计', '改毕业论文', '准备毕业答辩', '拍校园毕业照'],
+  '研一': ['参加课题组讨论', '查阅研究文献', '整理实验记录'],
+  '研二': ['准备开题答辩', '撰写论文', '分析实验数据'],
 };
 
+function personaGrade(personaType, index = 0) {
+  const grades = PERSONA_GRADES[personaType] ?? UNDERGRAD_GRADES;
+  return grades[index % grades.length];
+}
+
+// 短档案和持久档案共用同一套身份，不能再按序号独立轮换人设、年级和学院。
 export function getNpcProfile(role, rng, index = 0) {
-  if (role === 'teacher') {
-    const sur = CN_SURNAMES[index % CN_SURNAMES.length];
-    const col = COLLEGES[(index * 3 + 1) % COLLEGES.length];
-    return { name: `${sur}老师`, roleBadge: `${col} · 教师`, grade: '教师', activity: '授课与教研' };
-  }
-  if (role === 'international') {
-    const p = INTL_PROFILES[index % INTL_PROFILES.length];
-    const grade = GRADES[index % GRADES.length];
-    return { name: p.name, roleBadge: `${grade} · ${p.country}`, grade, activity: '校园交流与学习' };
-  }
-  if (role === 'barista') {
-    return { name: '咖啡师 · 林安', roleBadge: '明远创客咖啡', grade: '店员', activity: '手冲咖啡' };
-  }
-  if (role === 'warden') {
-    return { name: '宿管阿姨', roleBadge: '鸿渐园 21 号公寓', grade: '宿管', activity: '门厅值班' };
-  }
-  const grade = GRADES[index % GRADES.length];
-  const actPool = ACTIVITIES_BY_GRADE[grade];
-  const activity = actPool[(index * 3) % actPool.length];
-  if (role === 'couple') {
-    const sur = CN_SURNAMES[(index * 3) % CN_SURNAMES.length];
-    const g = CN_GIVEN[(index * 5) % CN_GIVEN.length];
-    return { name: `${sur}${g}`, roleBadge: `${grade} · 校园情侣`, grade, activity: '并肩散步' };
-  }
-  if (role === 'athlete') {
-    const sur = CN_SURNAMES[(index * 7) % CN_SURNAMES.length];
-    const g = CN_GIVEN[(index * 2) % CN_GIVEN.length];
-    return { name: `${sur}${g}`, roleBadge: `${grade} · 运动健将`, grade, activity: '操场慢跑锻炼' };
-  }
-  if (role === 'cyclist') {
-    const sur = CN_SURNAMES[(index * 4) % CN_SURNAMES.length];
-    const g = CN_GIVEN[(index * 3 + 1) % CN_GIVEN.length];
-    return { name: `${sur}${g}`, roleBadge: `${grade} · 骑行通勤`, grade, activity: '骑车赶课' };
-  }
-  if (role === 'squad') {
-    const sur = CN_SURNAMES[(index * 5) % CN_SURNAMES.length];
-    const g = CN_GIVEN[(index * 4 + 2) % CN_GIVEN.length];
-    return { name: `${sur}${g}`, roleBadge: `${grade} · ${activity}`, grade, activity };
-  }
+  const college = COLLEGES[index % COLLEGES.length];
+  const personaType = ROLE_TO_PERSONA[role] ?? STUDENT_PERSONAS[index % STUDENT_PERSONAS.length];
+  const grade = personaGrade(personaType, index);
   const sur = CN_SURNAMES[index % CN_SURNAMES.length];
-  const g = CN_GIVEN[(index * 3) % CN_GIVEN.length];
-  const col = COLLEGES[index % COLLEGES.length];
-  return { name: `${sur}${g}`, roleBadge: `${grade} · ${col}`, grade, activity };
+  const given = CN_GIVEN[(index * 3) % CN_GIVEN.length];
+  const profile = (name, roleBadge, activity) => ({ personaType, college, grade, name, roleBadge, activity });
+  switch (personaType) {
+    case 'professor': return profile(`${sur}老师`, `${college} · 教师`, '授课与教研');
+    case 'intl_student': {
+      const p = INTL_PROFILES[index % INTL_PROFILES.length];
+      return profile(p.name, `${grade} · ${p.country}`, '校园交流与学习');
+    }
+    case 'cafe_barista': return profile('咖啡师 · 林安', '明远创客咖啡', '手冲咖啡');
+    case 'dorm_warden': return profile('宿管阿姨', '鸿渐园 21 号公寓', '门厅值班');
+    case 'shuttle_driver': return profile(`${sur}师傅`, '校园通勤车司机', '驾驶校园通勤车');
+    case 'couple_student': return profile(`${sur}${given}`, `${grade} · 校园情侣`, '并肩散步');
+    case 'athlete_runner': return profile(`${sur}${given}`, `${grade} · 运动健将`, '操场慢跑锻炼');
+    case 'commuter_cyclist': return profile(`${sur}${given}`, `${grade} · 骑行通勤`, '骑车赶课');
+    case 'foodie_squad': return profile(`${sur}${given}`, `${grade} · 干饭小队`, '结伴去食堂');
+    default: {
+      const activities = STUDENT_ACTIVITIES[grade];
+      return profile(`${sur}${given}`, `${grade} · ${college}`, activities[Math.floor(index / 3) % activities.length]);
+    }
+  }
 }
 
 export function getNpcDialogue(npc, context = {}) {
@@ -627,12 +631,15 @@ export function getNpcDialogue(npc, context = {}) {
   // 维护每名 NPC 的已说台词去重集，保证多轮对话连贯且不逐字重复
   if (!npc.usedLineIds) npc.usedLineIds = new Set();
   const personaType = npc.profile?.personaType ?? ROLE_TO_PERSONA[npc.role] ?? 'freshman_stem';
+  const grade = npc.profile?.grade ?? personaGrade(personaType);
+  const format = line => line.replace(/\{college\}/g, npc.profile?.college || COLLEGES[0])
+    .replace(/\{grade\}/g, grade);
 
   // 1) 专属场景身份（咖啡师/宿管/授课教授）及全部 12 类人设优先走多轮连贯对话链
   if (npc.isLecturer) {
     const line = pick(ROLE_DIALOGUES.lecture_prof, rng, npc.lineOffset ?? 0);
     npc.usedLineIds.add(`lec|${line}`);
-    return line;
+    return format(line);
   }
 
   const chains = PERSONA_CHAINS[personaType];
@@ -649,7 +656,7 @@ export function getNpcDialogue(npc, context = {}) {
           npc.activeChainIdx = null;
           npc.activeChainStep = 0;
         }
-        return line;
+        return format(line);
       }
     }
 
@@ -662,7 +669,7 @@ export function getNpcDialogue(npc, context = {}) {
         npc.activeChainIdx = ci;
         npc.activeChainStep = 1;
         npc.usedLineIds.add(lid0);
-        return chains[ci][0];
+        return format(chains[ci][0]);
       }
     }
   }
@@ -690,8 +697,8 @@ export function getNpcDialogue(npc, context = {}) {
     }
   }
   const topicPool = TOPIC_DIALOGUES[npc.topic] ?? TOPIC_DIALOGUES.general;
-  // 非留学生绝不混入含英文的台词；咖啡师/宿管保持强角色一致
-  if (npc.role !== 'barista' && npc.role !== 'warden') {
+  // 地点话题以学生视角写成，教职工只说本职和通用时间、天气台词。
+  if (UNDERGRAD_GRADES.includes(grade) || grade === '研一' || grade === '研二') {
     for (const t of topicPool) candidates.push({ id: `p|${npc.topic}|${t}`, text: t });
   }
 
@@ -701,10 +708,10 @@ export function getNpcDialogue(npc, context = {}) {
     if (!fresh.length) npc.usedLineIds.clear();
     const chosen = pool[(Math.floor(rng() * pool.length) + Math.abs(npc.lineOffset ?? 0)) % pool.length];
     npc.usedLineIds.add(chosen.id);
-    return chosen.text;
+    return format(chosen.text);
   }
 
-  return pick(topicPool, rng, npc.lineOffset ?? 0);
+  return format(pick(topicPool, rng, npc.lineOffset ?? 0));
 }
 
 export function getSquadChain(rng) {
@@ -725,7 +732,7 @@ export const HIJACK_DIALOGUES = Object.freeze({
   bicycle: {
     yell: [
       '哎！我刚扫码扣完一块五的{name}！你干嘛拽我！',
-      '喂！别骑我单车走啊，前面车篮里还躺着我高数作业本呢！',
+      '喂！别骑我单车走啊，前面车篮里还躺着我的笔记本呢！',
       '同学你怎么直接抢车啊！我马上迟到早八点名了！',
       '卧槽！我刚把车座调到最舒服的高度，你别抢啊！',
       '哎呦摔死我了！光天化日在渭水抢 7MA 啊？！',
@@ -867,7 +874,7 @@ export const HIJACK_DIALOGUES = Object.freeze({
       '呼…呼…两条腿哪追得上四个轮子…求你慢点开别蹭了{name}的车漆啊…',
       '喘死了…呼…行车记录仪已经全录下来了，你记得停回停车位啊…',
       '呼…呼…跑不动了…这可是{name}啊，千万别往花坛里开！',
-      '呼…肺要炸了…车里中控台还放着我毕业论文 U 盘呢！',
+      '呼…肺要炸了…车里中控台还放着我的工作资料呢！',
       '呼…跑得嗓子冒烟了…大哥开一圈过过瘾赶紧还回来吧…',
     ],
     giveup: [

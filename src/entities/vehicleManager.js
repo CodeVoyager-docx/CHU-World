@@ -1,8 +1,8 @@
 /**
  * 统一载具管理器（100% 复用原版高精度单车/助力车/SUV/两厢车/轿车网格）：
- * - 全校路面 1,105 辆单车靠近按 F 即可骑走（18/25 km/h）；B 键可随时召唤 7MA 小蓝车
+ * - 靠近停放区单车按 F 即可骑走（18/25 km/h）；B 键可随时召唤 7MA 小蓝车
  * - 路边 69 辆 SUV/轿车靠近按 F 即可亲自驾驶（<=45 km/h，带夜间大灯/尾灯与车宽碰撞）
- * - 自动归位：下车离开 >18m（单车）/ >22m（汽车）或超时 25s / 30s 后自动归位回原车位
+ * - 停稳后按距离或时间自动归位：单车 15m / 15s，汽车 22m / 30s
  * - WebAudio 扫码解锁音、自行车清脆车铃、汽车轻鸣喇叭
  */
 import * as THREE from 'three';
@@ -440,7 +440,7 @@ export class VehicleManager {
 
   /** Round 6 (R6-EX1 / R6-EX2 / Bugfix)：原 NPC 夺回车辆时彻底销毁玩家活态副本与车灯光晕（绝不抛错、绝不留僵尸车）。 */
   reclaimHijackedRecord(rec) {
-    if (!rec) return false;
+    if (!rec || rec.returned) return false;
     rec.returned = true;
     rec.coasting = false;
     rec.coastSpeed = 0;
@@ -665,6 +665,7 @@ export class VehicleManager {
     let rec = null;
     if (candidate.source === 'live') {
       rec = candidate.record;
+      if (!rec || rec.returned) return null;
       this.parkedLive = this.parkedLive.filter(r => r !== rec);
       this.coastingLive = this.coastingLive.filter(r => r !== rec);
       this._syncParkedObstacle(rec, false);
@@ -909,6 +910,7 @@ export class VehicleManager {
   }
 
   _returnRecord(rec, notify = true) {
+    if (rec.returned) return;
     rec.returned = true;
     rec.coasting = false;
     this._syncParkedObstacle(rec, false);
@@ -929,15 +931,17 @@ export class VehicleManager {
       try { rec.onReturn(rec); } catch { /* ignore */ }
     }
     if (notify && this.onReturnNotice) {
-      this.onReturnNotice(rec.kind === 'car' ? `${rec.name}已自动归位至原车位` : `${rec.name}已自动归位至原停放点`);
+      if (rec.isSummoned) this.onReturnNotice('7MA 共享单车已自动回收');
+      else if (rec.isHijacked) this.onReturnNotice(`${rec.name}已归还原车主`);
+      else this.onReturnNotice(rec.kind === 'car' ? `${rec.name}已自动归位至原车位` : `${rec.name}已自动归位至原停放点`);
     }
   }
 
   /**
    * 更新惯性滑行、选中光环、品牌停放车视距裁剪与自动归位计时器：
    * - 滑行停稳（<0.15 m/s）后才入 parkedLive 起算自动归位计时
-   * - 单车：玩家远离 >18m 或停放满 25s 自动归位
-   * - 汽车：玩家远离 >22m 或停放满 30s 自动归位
+   * - 单车：玩家远离 15m 或停放满 15s 自动归位
+   * - 汽车：玩家远离 22m 或停放满 30s 自动归位
    */
   update(dt, playerPos, candidate = null) {
     this._clock += dt;
@@ -962,9 +966,9 @@ export class VehicleManager {
       const keep = [];
       for (const rec of this.parkedLive) {
         const age = this._clock - rec.parkedAt;
-        const dist = playerPos ? Math.hypot(playerPos.x - rec.x, playerPos.y - rec.y) : 999;
-        const maxAge = rec.kind === 'car' ? 30 : 25;
-        const maxDist = rec.kind === 'car' ? 22 : 18;
+        const dist = playerPos ? Math.hypot(playerPos.x - rec.x, playerPos.y - rec.y) : 0;
+        const maxAge = rec.kind === 'car' ? 30 : 15;
+        const maxDist = rec.kind === 'car' ? 22 : 15;
         if (age >= maxAge || dist >= maxDist) {
           this._returnRecord(rec, true);
         } else {
@@ -974,7 +978,7 @@ export class VehicleManager {
       this.parkedLive = keep;
     }
 
-    if (candidate && !this.activeVehicle) {
+    if (candidate && !candidate.record?.returned && !this.activeVehicle) {
       this.selectionRing.visible = true;
       const pulse = 1 + Math.sin(this._clock * 4.5) * 0.06;
       const baseScale = candidate.kind === 'shuttle' ? 3.2 : (candidate.kind === 'car' ? 2.4 : 1.0);
@@ -1025,7 +1029,7 @@ export class VehicleManager {
 
   getStats() {
     return {
-      staticBikes: this.registry.originalBikeCount,
+      staticBikes: this.registry.bikes.length,
       staticCars: this.registry.originalCarCount,
       coastingLiveCount: this.coastingLive.length,
       parkedLiveCount: this.parkedLive.length,

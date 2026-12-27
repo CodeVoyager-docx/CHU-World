@@ -300,6 +300,13 @@ export class Hud {
       el.classList.add('is-leaving');
       setTimeout(() => el.remove(), 240);
     }, duration);
+    return el;
+  }
+
+  setPointerLockHint(message) {
+    if (message && this.lockHint?.isConnected && this.lockHint.textContent === message) return;
+    this.lockHint?.remove();
+    this.lockHint = message ? this.toast(message, { duration: 2400, tone: 'pointer' }) : null;
   }
 
   updateStatus({ clockText, zone }) {
@@ -366,7 +373,9 @@ export class Hud {
   }
 
   hideElevatorModal() {
-    if (this.elevatorModal) this.elevatorModal.hidden = true;
+    if (!this.isElevatorOpen()) return;
+    this.elevatorModal.hidden = true;
+    this.callbacks.onElevatorClose?.();
   }
 
   isElevatorOpen() {
