@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
-import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { gzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
@@ -48,7 +50,13 @@ describe('P0-01 & P2-11 构建与静态服务脚本加固', () => {
   });
 
   it('serve-dist 实测路径穿越返回 403 且 .gz 返回 application/octet-stream 无 Content-Encoding', async () => {
-    const server = createStaticServer(path.join(repoRoot, 'dist'));
+    // 自造临时目录作为静态根，保证未构建 dist/ 的全新 checkout（如 CI 先跑 npm test）也能通过
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'chu-serve-test-'));
+    mkdirSync(path.join(tmpDir, 'assets'), { recursive: true });
+    writeFileSync(path.join(tmpDir, 'index.html'), '<!doctype html><html><body>ok</body></html>');
+    writeFileSync(path.join(tmpDir, 'assets', 'meta.json.gz'), gzipSync(Buffer.from('{"ok":true}')));
+
+    const server = createStaticServer(tmpDir);
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const { port } = server.address();
     try {
@@ -67,6 +75,7 @@ describe('P0-01 & P2-11 构建与静态服务脚本加固', () => {
       expect(gz.headers.get('content-encoding')).toBeNull();
     } finally {
       await new Promise(resolve => server.close(resolve));
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
