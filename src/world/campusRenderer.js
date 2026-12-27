@@ -179,6 +179,21 @@ function extractWindowIndices(ind, colors, cuts) {
   };
 }
 
+function wateringPlant(spec) {
+  // 只认有独立位置的陆生植株。大片合并绿篱、水生植物和树冠不能作为浇水目标。
+  if ((spec.r ?? 0) > 12) return null;
+  const name = spec.name ?? '';
+  if (spec.g === 'flower') return { name: '校园花坛', priority: 3 };
+  if (spec.g === 'yard') {
+    if (name.includes('郁金香')) return { name: '郁金香', priority: 3 };
+    const species = name.match(/黄杨球|金叶女贞|红叶小檗|小叶绿篱|麦冬|彩叶花边|沿阶草|疏剪绿篱/);
+    if (species) return { name: species[0], priority: 2 };
+  }
+  if (spec.g === 'leaves' && name.includes('修剪灌丛')) return { name: '灌木丛', priority: 1 };
+  if (spec.g === 'park' && name.includes('绿篱叶簇')) return { name: '绿篱', priority: 1 };
+  return null;
+}
+
 function buildGateBed(spec, xyz, colors, ind) {
   const red = spec.name.endsWith('red');
   const pos = Array.from(xyz);
@@ -1598,6 +1613,7 @@ export class CampusRenderer {
     const identity = [0, 0, 0, 0, 1, 1, 1, 0, 0, 0];
     const c = spec.c ?? [0, 0, 0];
     const transforms = spec.t ?? [];
+    const plant = wateringPlant(spec);
     const crownIndex = corona && spec.g === 'leaves' ? corona.names.indexOf(spec.name) : -1;
     const allMatricesForBvh = [];
 
@@ -1720,8 +1736,9 @@ export class CampusRenderer {
         }
       }
 
-      if (spec.g === 'flower' || /花坛简形/.test(spec.name || '')) {
-        this.flowerAnchors.push({ x: px, y: py, z: pz, name: spec.name || '校园花坛' });
+      if (plant && !flag && transforms[ti].length >= 3 && pz <= 2 &&
+          Number.isFinite(arr[0]) && Number.isFinite(arr[1]) && Number.isFinite(arr[2])) {
+        this.flowerAnchors.push({ x: px, y: py, z: pz, ...plant });
       }
       const key = `${Math.floor(x / tileSize)}|${Math.floor(y / tileSize)}|${flag}`;
       let bucket = buckets.get(key);
