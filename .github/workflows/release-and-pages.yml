@@ -1,0 +1,85 @@
+name: Release Offline HTML and Deploy Pages
+
+'on':
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - '微调修复与优化/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: chu-release-pages-latest
+  cancel-in-progress: true
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OFFLINE_TAG: latest
+      ASSET_NAME: CHU-World.html
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build dist and single-file offline HTML
+        run: npm run build:single
+
+      - name: Deploy dist/ to gh-pages (single orphan commit)
+        run: node scripts/publish-pages.mjs --ci
+
+      - name: Sync fixed latest tag Release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          BUILD_TIME=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S %Z')
+          TITLE="CHU-World 离线单文件版（最新）"
+          NOTES=$(cat <<EOF
+          本 Release 为**随 main 分支自动更新**的离线单文件版本，下载链接永久不变。
+
+          - 对应源码提交：[${SHORT_SHA}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA})
+          - 构建时间：${BUILD_TIME}
+          - 直接点击 Assets 中的 **${ASSET_NAME}** 下载，下载后双击用 Chrome / Edge / Safari 打开即可离线畅玩。
+          EOF
+          )
+
+          # 1. 强制将 latest tag 指向当前 main commit 并推送（不触发 main 分支 workflow）
+          git tag -f "$OFFLINE_TAG" "$GITHUB_SHA"
+          git push --force origin "refs/tags/$OFFLINE_TAG"
+
+          # 2. 首次创建 Release 时原子地上传资产后再发布；后续更新覆盖同名资产保持 URL 不变
+          if gh release view "$OFFLINE_TAG" >/dev/null 2>&1; then
+            gh release upload "$OFFLINE_TAG" "$ASSET_NAME" --clobber
+            gh release edit "$OFFLINE_TAG" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest \
+              --prerelease=false \
+              --draft=false
+          else
+            gh release create "$OFFLINE_TAG" "$ASSET_NAME" \
+              --verify-tag \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --latest
+          fi

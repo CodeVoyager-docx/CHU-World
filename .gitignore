@@ -1,5 +1,7 @@
 node_modules
 dist/
+# 离线单文件为 CI 构建产物，统一发布到 latest Release，不再提交进 main 仓库
+/CHU-World.html
 .DS_Store
 自由漫游分享版.html
 3D资产：CHD渭水校区自由漫游.html
