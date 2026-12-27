@@ -193,6 +193,16 @@ export class DirectoryModal {
         </div>`;
       return;
     }
+    if (item.type === 'landmark') {
+      this.detailEl.innerHTML = `<div class="detail-card">
+        <span class="side-eyebrow">校庆地标</span><h3>${escapeHtml(item.name)}</h3>
+        <div class="detail-actions">
+          <button class="primary-button${disCls}" data-dir-action="teleport-site" type="button"${disAttr}>
+            ${this.canTeleport ? '传送到雕塑正面' : '下车后可传送'}
+          </button>
+        </div></div>`;
+      return;
+    }
     if (item.type === 'site') {
       const site = item.site;
       const access = this.index.getIndoorAccess(site.id);
@@ -248,7 +258,10 @@ export class DirectoryModal {
       return;
     }
     const site = item.site;
-    if (action === 'teleport-site' && site) {
+    if (action === 'teleport-site' && item.type === 'landmark') {
+      if (this.canTeleport) this.close();
+      this.callbacks.onTeleport?.({ x: item.x, y: item.y, yaw: item.yaw, label: item.name });
+    } else if (action === 'teleport-site' && site) {
       if (this.canTeleport) this.close();
       this.callbacks.onTeleport?.({ x: site.x, y: site.y, label: site.name, siteId: site.id });
     } else if (action === 'indoor' && site) {

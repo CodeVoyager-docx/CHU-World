@@ -911,11 +911,11 @@ export function createStylizedCharacter(initialConfig = {}, options = {}) {
   scarfGroup.add(scarfMerged);
   upperBody.add(scarfGroup);
 
-  // 咖啡师围裙（明远创客咖啡专属，复用共享静态道具材质）
+  // 咖啡师围裙，按店铺复用服装或道具材质
   const apronGroup = new THREE.Group();
-  const apronFront = makeBox(0.32, 0.03, 0.42, SHARED_PROP_MATS.apronFront);
+  const apronFront = makeBox(0.32, 0.03, 0.42, cfg.hasBaseballCap ? mats.accent : SHARED_PROP_MATS.apronFront);
   apronFront.position.set(0, 0.122, 0.18);
-  const apronPocket = makeBox(0.18, 0.02, 0.12, SHARED_PROP_MATS.apronPocket);
+  const apronPocket = makeBox(0.18, 0.02, 0.12, cfg.hasBaseballCap ? mats.cap : SHARED_PROP_MATS.apronPocket);
   apronPocket.position.set(0, 0.138, 0.14);
   apronGroup.add(apronFront, apronPocket);
   upperBody.add(apronGroup);
@@ -1285,7 +1285,7 @@ function getSharedSleepZTexture() {
 
   // 校车司机大檐帽（Round 4 统一像素风司机装束专属）
   const driverCapGroup = new THREE.Group();
-  driverCapGroup.name = '司机大檐帽';
+  driverCapGroup.name = cfg.hasBaseballCap ? '店员棒球帽' : '司机大檐帽';
   driverCapGroup.position.set(0, 0, 0.45);
   const dCapTop = makeBox(0.48, 0.48, 0.09, mats.cap);
   dCapTop.position.set(0, -0.01, 0.045);
@@ -1294,6 +1294,11 @@ function getSharedSleepZTexture() {
   const dCapVisor = makeBox(0.44, 0.18, 0.024, mats.shoes);
   dCapVisor.position.set(0, 0.28, -0.006);
   dCapVisor.rotation.x = 0.14;
+  if (cfg.hasBaseballCap) {
+    dCapTop.scale.set(0.44, 0.45, 0.115);
+    dCapBand.visible = false;
+    dCapVisor.material = mats.cap;
+  }
   driverCapGroup.add(dCapTop, dCapBand, dCapVisor);
   driverCapGroup.visible = false;
   head.add(driverCapGroup);
@@ -1391,7 +1396,7 @@ function getSharedSleepZTexture() {
     backpackGroup.visible = Boolean(p.hasBackpack);
     gownGroup.visible = Boolean(p.hasGown);
     gradGroup.visible = Boolean(p.hasCap);
-    driverCapGroup.visible = Boolean(p.hasDriverCap);
+    driverCapGroup.visible = Boolean(p.hasDriverCap || p.hasBaseballCap);
     handPropBook.visible = p.propHand === 'book';
     handPropCup.visible = p.propHand === 'cup';
     handPropPhone.visible = p.propHand === 'phone';

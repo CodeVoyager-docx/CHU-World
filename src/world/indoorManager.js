@@ -4,7 +4,7 @@
  * 2) 维护关键建筑门洞豁免盒与安全出口（传送 / Esc 回退）
  * 3) findEnterableSiteContaining / distanceOutsideSite 驱动全校任意敞开 3D 门与连廊原地无缝进出
  */
-import { ENTERABLE_ID_SET } from '../world/constants.js';
+import { ENTERABLE_ID_SET, LUCKIN, luckinPoint } from '../world/constants.js';
 import { closestPointOnPolygon, pointInPolygon, polygonBounds, toPolygon } from '../physics/collision.js';
 
 // Round 7/8 Bugfix (#9)：1951 商业街 1/2 号楼 2F 真实封闭室内轮廓（局部基准 (444.1, 279.92), rot=0.44，精确对齐玻璃大门门槛线，彻底排除门外 15–19m 露天 2F 露台）
@@ -431,6 +431,14 @@ export class IndoorManager {
         if (fallback) addDoor('main', '主入口', true, fallback.x, fallback.y, 0, fallback.facingYaw ?? 0, 3.5);
       }
     }
+    if (site.id === LUCKIN.key) {
+      const [ox, oy] = luckinPoint(0, -0.7);
+      const [sx, sy] = luckinPoint(0, 1.55);
+      addDoor('luckin', '瑞幸咖啡正门', false, ox, oy, 0.31, -LUCKIN.angle, 0.80, {
+        lineX: LUCKIN.x, lineY: LUCKIN.y, enterHalfW: 0.78, outsideTol: 0.06, insideTol: 0.85,
+        spawnX: sx, spawnY: sy, entryLevel: 1,
+      });
+    }
     return doors;
   }
 
@@ -453,6 +461,7 @@ export class IndoorManager {
   /** 判断某个门洞是否经过真实 3D 坐标核实（仅核实过的门允许 BVH 豁免盒与显式触发，杜绝假侧门贴墙瞬间穿进宿舍/教学楼！）。 */
   _isVerifiedDoor(d) {
     if (!d) return false;
+    if (d.doorId === LUCKIN.key + '-luckin') return true;
     if ([
       'LIB', 'MAKER_CAFE', 'D21A', 'D21B', 'D23A', 'D23B', 'WH1', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'GYM', 'SWIM',
       'ROAD', 'HS2',

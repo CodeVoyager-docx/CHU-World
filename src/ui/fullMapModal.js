@@ -513,6 +513,17 @@ export class FullMapModal {
       this._selectStation(row.station);
       return;
     }
+    const item = row.item;
+    if (item?.type === 'landmark') {
+      if (this.canTeleport) this.close();
+      this.callbacks.onTeleport?.({ x: item.x, y: item.y, yaw: item.yaw, label: item.name });
+      return;
+    }
+    if (item?.stop?.id === 'LUCKIN') {
+      const ok = this.callbacks.onEnterIndoor?.(item.buildingKey, { ...item.stop, stopName: item.stop.name });
+      if (ok !== false) this.close();
+      return;
+    }
     if (row.item?.type === 'site' && row.item.site) {
       this._centerOn(row.item.site.x, row.item.site.y, 2.0);
       this._selectSite(row.item.site);

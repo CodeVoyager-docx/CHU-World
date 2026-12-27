@@ -1,7 +1,9 @@
 /**
  * 校园索引：129 处信息点、489 组 GeoJSON、建筑/室内视点、搜索别名与大地图绘制数据。
  */
-import { BIKE_STATIONS, ENTERABLE_ID_SET, MAP_FILTERS, SITE_BOUNDARY_ID } from './constants.js';
+import {
+  ANNIVERSARIES, BIKE_STATIONS, ENTERABLE_ID_SET, LUCKIN, luckinPoint, MAP_FILTERS, SITE_BOUNDARY_ID,
+} from './constants.js';
 import { MAKER_CAFE_META } from './campusAdditions.js';
 import {
   normalizeRing,
@@ -139,6 +141,10 @@ export function buildCampusIndex(meta) {
   const stops = data.stops ?? [];
   const stalls = Object.values(data.stalls ?? {});
   const shops = Object.values(data.shops ?? {});
+  shops.push({
+    id: 'LUCKIN', key: LUCKIN.key, name: '瑞幸咖啡 luckin coffee', level: 1, inside: true,
+    eye: luckinPoint(0, 1.76, 1.84), target: luckinPoint(0, 5.5, 1.7), side: '1 号楼南侧',
+  });
   const styles = data.styles ?? {};
 
   const roomsBySite = new Map();
@@ -277,7 +283,12 @@ export function buildCampusIndex(meta) {
     }
   }
 
-  const searchItems = [];
+  const searchItems = ANNIVERSARIES.map(({ name, x, y, angle }, i) => ({
+    id: 'anniversary-' + i, type: 'landmark', typeLabel: '校庆地标',
+    name: '75周年校庆 · ' + name, subtitle: '传送到雕塑正面拍照',
+    searchText: norm('长安大学 75 周年 校庆 地标 1951–2026 ' + name),
+    x: x + 4.5 * Math.sin(angle), y: y - 4.5 * Math.cos(angle), yaw: -angle,
+  }));
   for (const site of sites) {
     const access = indoorAccess.get(site.id);
     searchItems.push({

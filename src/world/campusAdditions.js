@@ -5,6 +5,8 @@
  * 3) 在 10 处硬化广场边缘增补高精度共享单车与电动单车（复用原版模板）
  */
 import * as THREE from 'three';
+import { buildCampusDisplays } from './campusDisplays.js';
+import { COMMUNITY_PLAZA } from './constants.js';
 import {
   CORRIDOR_DECK_Z,
   CORRIDOR_STAIR_OPENING_MAX_Y,
@@ -569,12 +571,35 @@ function addMetalRailRun(parent, x0, y0, z0, x1, y1, z1, railMat, height = 1.08)
   parent.add(holder);
 }
 
+// 校园着色器用 instanceMatrix 读取世界坐标。将同材质方块合批，保留昼夜与天气的共享 uniforms。
+function batchSurfaceBoxes(parent, renderer, boxes, paint, name) {
+  if (!renderer?._surfaceMaterial || !boxes.length) return;
+  const geo = new THREE.BoxGeometry();
+  const colors = new Uint8Array(geo.attributes.position.count * 4);
+  for (let i = 0; i < colors.length; i += 4) colors.set(paint, i);
+  geo.setAttribute('paint', new THREE.BufferAttribute(colors, 4));
+  const { uniforms, defines, vertexShader, fragmentShader, side } = renderer._surfaceMaterial(colors, 'floor');
+  const material = new THREE.ShaderMaterial({
+    uniforms, defines, vertexShader, fragmentShader, side,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  const batch = new THREE.InstancedMesh(geo, material, boxes.length);
+  batch.name = name;
+  parent.updateMatrixWorld(true);
+  boxes.forEach((box, i) => {
+    const { width, height, depth } = box.geometry.parameters;
+    batch.setMatrixAt(i, box.matrixWorld.clone().scale(new THREE.Vector3(width, height, depth)));
+    box.removeFromParent();
+  });
+  parent.add(batch);
+}
+
 /**
  * Round 7/8 Bugfix (#11.1 & #11.2)：
  * 1) 天行健（FOOD4）室内西侧 U 型双跑楼梯（参考采芹/滋兰风格）+ 原外梯位 2F 玻璃幕墙封口；
  * 2) 树蕙园（FOOD1）西南侧 1F -> 2F 入口 -> 2.5F 休息平台 -> 3F 入口外部折跑楼梯（彻底删除原 x=508 诡异入口）。
  */
-function buildCanteen2FEntrances(group) {
+function buildCanteen2FEntrances(group, renderer) {
   const g = new THREE.Group();
   g.name = '食堂楼梯与多楼层入口系统';
 
@@ -721,6 +746,15 @@ function buildCanteen2FEntrances(group) {
   f1UpperSlot2.name = '树蕙园 · 上半部上槽封实墙';
   f1UpperSlot2.position.set(477.62, 46.99, 11.335);
   f1Grp.add(f1UpperSlot1, f1UpperSlot2);
+
+  const stone = [207, 201, 189, 15];
+  const stairs = [];
+  f1Grp.traverse(obj => {
+    if ([stoneMat, concreteMat, treadTrimMat, silverRailMat].includes(obj.material)) stairs.push(obj);
+  });
+  batchSurfaceBoxes(f1Grp, renderer, stairs, stone, '树蕙园 · 西侧楼梯');
+  batchSurfaceBoxes(f1Grp, renderer, [f1Patch2F, f1Patch3F], [209, 204, 192, 18], '树蕙园 · 西侧楼板');
+  for (const slot of [f1UpperSlot1, f1UpperSlot2]) batchSurfaceBoxes(f1Grp, renderer, [slot], stone, slot.name);
 
   // 2F & 3F 敞开玻璃大门框（紧贴彻底切穿无墙柱无围墙的宽敞大门洞）
   addOpenCanteenDoorFrame(f1Grp, 477.6, 50.85, 4.63, 4.5, '树蕙园 2F 入口', '二层中炒部 · 陕西小吃 / 特色面食', '#f59e0b', { frameMat, glassMat, handleMat });
@@ -1278,12 +1312,6 @@ function buildWX3SharedLobby(group) {
   const g = new THREE.Group();
   g.name = '修远三区·1F共享大厅';
 
-  // 明亮浅暖水磨石地坪（覆盖 x∈[-212.9, -203.2], y∈[25.6, 39.2]）
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0xebe6dc, roughness: 0.62 });
-  const floor = new THREE.Mesh(new THREE.BoxGeometry(9.6, 13.4, 0.05), floorMat);
-  floor.position.set(-208.1, 32.4, 0.33);
-  g.add(floor);
-
   // 柔和顶部照明灯带
   const lightBarMat = new THREE.MeshBasicMaterial({ color: 0xfff8e6 });
   for (const ly of [28.8, 33.4, 37.6]) {
@@ -1300,7 +1328,7 @@ function buildWX3SharedLobby(group) {
   const legMat = new THREE.MeshStandardMaterial({ color: 0x3b424c, metalness: 0.55, roughness: 0.42 });
   const addBench = (bx, by, yaw) => {
     const b = new THREE.Group();
-    b.position.set(bx, by, 0.35);
+    b.position.set(bx, by, 0.31);
     b.rotation.z = yaw;
     const seat = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.52, 0.09), woodMat);
     seat.position.z = 0.44;
@@ -1323,7 +1351,7 @@ function buildWX3SharedLobby(group) {
   const boardFrame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.14, 1.3), legMat);
   boardFrame.position.set(-208.1, 26.2, 1.55);
   const standL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.16, 1.0), legMat);
-  standL.position.set(-209.3, 26.2, 0.82);
+  standL.position.set(-209.3, 26.2, 0.81);
   const standR = standL.clone();
   standR.position.x = -206.9;
   g.add(boardFrame, standL, standR);
@@ -1344,9 +1372,9 @@ function buildWX3SharedLobby(group) {
   for (const [px, py] of [[-204.2, 26.1], [-211.9, 26.3]]) {
     const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.24, 0.56, 12), potMat);
     pot.rotation.x = Math.PI / 2;
-    pot.position.set(px, py, 0.63);
+    pot.position.set(px, py, 0.59);
     const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5, 0), leafMat);
-    bush.position.set(px, py, 1.24);
+    bush.position.set(px, py, 1.20);
     g.add(pot, bush);
   }
 
@@ -1411,11 +1439,18 @@ export function buildCampusAdditions(renderer, collision, elevation = null) {
   const root = new THREE.Group();
   root.name = 'CHU-World 校园补强场景';
   buildMingyuanCorridorStairs(root);
-  buildCanteen2FEntrances(root);
+  const p = COMMUNITY_PLAZA;
+  const plaza = new THREE.Mesh(new THREE.BoxGeometry(p.width, p.depth, 0.04),
+    new THREE.MeshStandardMaterial({ color: 0xb6b2ab }));
+  plaza.position.set(p.x, p.y, 0.03);
+  root.add(plaza);
+  batchSurfaceBoxes(root, renderer, [plaza], [182, 178, 171, 12], '鸿渐园 · 社区入口铺装');
+  buildCanteen2FEntrances(root, renderer);
   buildTeachingGlassEntrances(root);
   buildWX3SharedLobby(root);
   buildWX2Patches(root);
   buildMissingStairGuardrails(root, renderer?.bvhCollider?.getAddedStairGuards?.() ?? []);
+  const setDisplayNight = buildCampusDisplays(root, collision);
   const cafeHandle = buildMakerCafe(root, collision);
   const extraFleet = addExtraParkedFleet(renderer, collision, elevation);
   // #8：纯静态增补建筑/楼梯/门厅群组矩阵冻结，彻底消除每帧场景图矩阵递归开销
@@ -1428,6 +1463,7 @@ export function buildCampusAdditions(renderer, collision, elevation = null) {
     cafeHandle,
     extraVehicleCount: extraFleet.count,
     setNight(night) {
+      setDisplayNight(night);
       cafeHandle?.setNight?.(night);
     },
     dispose() {
@@ -1436,6 +1472,7 @@ export function buildCampusAdditions(renderer, collision, elevation = null) {
       const mats = new Set();
       const texs = new Set();
       root.traverse(obj => {
+        if (obj.isInstancedMesh) obj.dispose();
         if (obj.geometry) geos.add(obj.geometry);
         const list = Array.isArray(obj.material) ? obj.material : (obj.material ? [obj.material] : []);
         for (const m of list) {
