@@ -6,6 +6,11 @@ import {
   buildDownloadPageHtml,
   splitBufferIntoChunks,
 } from '../../scripts/publish-offline.mjs';
+import {
+  ASSET_CDN_HOSTS,
+  CDN_SCRIPT_ID,
+  injectAssetCdnConfig,
+} from '../../scripts/publish-assets-cdn.mjs';
 
 describe('国内加速离线分发：分片与下载页模板', () => {
   it('43MB 文件切分为 4 块且每块均低于 jsDelivr 20MB 上限，拼回后字节完全一致', () => {
@@ -50,5 +55,19 @@ describe('国内加速离线分发：分片与下载页模板', () => {
       expect(text, rel).not.toContain('ghproxy.io');
       expect(text, rel).not.toContain('ghfast.top');
     }
+  });
+
+  it('在线版多 CDN 注入幂等替换且安全转义，不污染原始 index.html', () => {
+    const baseHtml = '<!doctype html><html><head><title>T</title></head><body></body></html>';
+    const cfg1 = { repo: 'CodeVoyager-docx/CHU-World', commit: '1'.repeat(40), cdns: ASSET_CDN_HOSTS };
+    const cfg2 = { repo: 'CodeVoyager-docx/CHU-World', commit: '2'.repeat(40), cdns: ASSET_CDN_HOSTS };
+    const once = injectAssetCdnConfig(baseHtml, cfg1);
+    expect(once).toContain(`id="${CDN_SCRIPT_ID}"`);
+    expect(once).toContain('gcore.jsdelivr.net');
+    expect(once).toContain('1'.repeat(40));
+    const twice = injectAssetCdnConfig(once, cfg2);
+    expect(twice.match(new RegExp(CDN_SCRIPT_ID, 'g'))).toHaveLength(1);
+    expect(twice).toContain('2'.repeat(40));
+    expect(twice).not.toContain('1'.repeat(40));
   });
 });

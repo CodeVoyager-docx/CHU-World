@@ -28,6 +28,7 @@
             <span id="loading-label">正在准备校园资产…</span>
             <strong id="loading-percent">0%</strong>
           </div>
+          <div id="loading-detail" class="loading-detail" hidden></div>
           <p class="loading-tip">移动鼠标环视（<span data-cursor-key>Alt / Option</span> 显隐指针）· WASD 移动 · C/Z 蹲/趴 · F 交互</p>
           <div id="loading-error" class="loading-error" hidden>
             <strong id="loading-error-title">三维视图未能启动</strong>
@@ -53,7 +54,8 @@
             inlineTimedOut: false,
             externalHandler: null,
             inlineRetryCleanup: null,
-            trigger: null
+            trigger: null,
+            disarmHardLimit: null
           };
           function isEmbedded() {
             return typeof window.__CHU_EMBEDDED_LOADER__ === 'function';
@@ -97,14 +99,18 @@
             }
           };
           window.__CHU_BOOT_GUARD__ = guard;
-          setTimeout(function () {
+          var bundleTimer = setTimeout(function () {
             if (guard.gameReady || guard.bootAlive || isEmbedded()) return;
             guard.trigger('bundle-timeout', '首屏脚本加载超时：打开 25 秒主程序仍未开始执行');
           }, 25000);
-          setTimeout(function () {
+          var hardTimer = setTimeout(function () {
             if (guard.gameReady || isEmbedded()) return;
             guard.trigger('hard-limit', '加载总时长超过 95 秒，仍未进入校园');
           }, 95000);
+          guard.disarmHardLimit = function () {
+            if (bundleTimer) { clearTimeout(bundleTimer); bundleTimer = null; }
+            if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }
+          };
         })();
       </script>
 

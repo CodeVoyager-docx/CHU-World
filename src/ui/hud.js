@@ -25,6 +25,7 @@ export class Hud {
     this.loadingBar = this.$('loading-bar');
     this.loadingLabel = this.$('loading-label');
     this.loadingPercent = this.$('loading-percent');
+    this.loadingDetail = this.$('loading-detail');
     this.loadingProgress = this.$('loading-progress');
     this.loadingError = this.$('loading-error');
     this.toastStack = this.$('toast-stack');
@@ -258,10 +259,34 @@ export class Hud {
   resetProgress(label = '正在重新加载校园资产…') {
     this._maxProgressSoFar = 0;
     if (this.loadingError) this.loadingError.hidden = true;
+    if (this.loadingDetail) {
+      this.loadingDetail.textContent = '';
+      this.loadingDetail.hidden = true;
+    }
     this.setProgress(0, label);
   }
 
-  setProgress(fraction, label = '') {
+  _formatTransferDetail(meta) {
+    if (!meta || typeof meta !== 'object') return '';
+    if (typeof window !== 'undefined' && typeof window.__CHU_EMBEDDED_LOADER__ === 'function') return '';
+    const loaded = Number(meta.loadedBytes) || 0;
+    const total = Number(meta.totalBytes) || 0;
+    const speed = Number(meta.speedBps) || 0;
+    const source = meta.sourceLabel ? String(meta.sourceLabel) : '';
+    const parts = [];
+    if (total > 0 && loaded > 0) {
+      parts.push(`${(loaded / 1048576).toFixed(1)} / ${(total / 1048576).toFixed(1)} MB`);
+    }
+    if (speed >= 1024 * 1024) {
+      parts.push(`${(speed / 1048576).toFixed(2)} MB/s`);
+    } else if (speed >= 1024) {
+      parts.push(`${Math.round(speed / 1024)} KB/s`);
+    }
+    if (source) parts.push(`节点 ${source}`);
+    return parts.join(' · ');
+  }
+
+  setProgress(fraction, label = '', meta = null) {
     const raw = clamp(Number(fraction) || 0, 0, 1);
     const f = Math.max(this._maxProgressSoFar, raw);
     this._maxProgressSoFar = f;
@@ -275,10 +300,15 @@ export class Hud {
       this.loadingLabel.textContent = cleanLabel || label;
       this.lastProgressLabel = cleanLabel || label;
     }
+    if (this.loadingDetail && meta !== null) {
+      const detail = typeof meta === 'string' ? meta : this._formatTransferDetail(meta);
+      this.loadingDetail.textContent = detail;
+      this.loadingDetail.hidden = !detail;
+    }
   }
 
   finishLoading() {
-    this.setProgress(1, '欢迎来到渭水');
+    this.setProgress(1, '欢迎来到渭水', '');
     this.loadingScreen.classList.add('is-hidden');
     setTimeout(() => { this.loadingScreen.hidden = true; }, 480);
   }

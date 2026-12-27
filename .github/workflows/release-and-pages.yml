@@ -46,6 +46,9 @@ jobs:
       - name: Publish offline chunks and China CDN download page
         run: node scripts/publish-offline.mjs
 
+      - name: Publish online assets to jsDelivr multi-CDN branch
+        run: node scripts/publish-assets-cdn.mjs
+
       - name: Deploy dist/ to gh-pages (single orphan commit)
         run: node scripts/publish-pages.mjs --ci
 

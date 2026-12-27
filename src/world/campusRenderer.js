@@ -623,9 +623,10 @@ export class CampusRenderer {
     const dummyGateShadow = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
     dummyGateShadow.needsUpdate = true;
 
+    const initialSkyTex = core.skies.day || core.skies.sunset || core.skies.dusk || Object.values(core.skies)[0] || null;
     this.uniforms = {
       sun: { value: new THREE.Vector3(sh.v[3], sh.v[4], 1).normalize() },
-      sky: { value: core.skies.day },
+      sky: { value: initialSkyTex },
       dMap: { value: shadow.atlas },
       shadowSize: { value: new THREE.Vector2(shadow.w, shadow.h) },
       shadowTransform: { value: new THREE.Vector4(sh.v[0], sh.v[1], sh.v[3], sh.v[4]) },
@@ -972,27 +973,102 @@ export class CampusRenderer {
     this._excludedBikes = buildBikeExclusions(this.meta, this._carRoadSegments);
     const chunks = this.core.manifest.geo;
     const signal = options.signal ?? this.loader?.signal ?? null;
-    const prefetchLimit = Math.max(1, Math.min(this.loader?.concurrency ?? 4, chunks.length));
-    const prefetch = new Map();
-    const queueChunk = idx => {
-      if (idx < chunks.length && !prefetch.has(idx)) {
-        const p = this.loader.loadGeoChunk(chunks[idx]);
-        // 预取消/失败跳出时，未被消费到的预取 Promise 不得触发 unhandledrejection
-        p.catch(() => {});
-        prefetch.set(idx, p);
+    const baseConcurrency = this.loader?.hasMultiSource
+      ? Math.max(this.loader?.concurrency ?? 4, 6)
+      : (this.loader?.concurrency ?? 4);
+    const poolLimit = Math.max(1, Math.min(baseConcurrency, chunks.length));
+    const maxReadyAhead = Math.max(poolLimit * 2, 12);
+
+    // 独立并发下载池 + readyBuffers 缓冲：单块慢速或切源重试时绝不阻塞其余几何块继续下载
+    const poolAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const onExternalAbort = () => poolAbort?.abort();
+    if (signal?.aborted) {
+      poolAbort?.abort();
+      const err = new Error('场景加载已取消');
+      err.name = 'AbortError';
+      throw err;
+    }
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    const readyBuffers = new Map();
+    const waiters = new Map();
+    let decodeCursor = 0;
+    let nextDownloadIdx = 0;
+    let poolError = null;
+    const spaceWaiters = [];
+
+    const notifyChunkReady = idx => {
+      const fn = waiters.get(idx);
+      if (fn) {
+        waiters.delete(idx);
+        fn();
       }
     };
-    for (let k = 0; k < prefetchLimit; k++) queueChunk(k);
+    const notifyAllWaiters = () => {
+      for (const fn of waiters.values()) fn();
+      waiters.clear();
+      while (spaceWaiters.length) spaceWaiters.shift()();
+    };
+    const notifySpaceAvailable = () => {
+      while (spaceWaiters.length) spaceWaiters.shift()();
+    };
+    const waitForBufferSpace = () => new Promise(resolve => { spaceWaiters.push(resolve); });
+    const waitForChunk = idx => new Promise((resolve, reject) => {
+      if (poolError) { reject(poolError); return; }
+      if (signal?.aborted) {
+        const err = new Error('场景加载已取消');
+        err.name = 'AbortError';
+        reject(err);
+        return;
+      }
+      if (readyBuffers.has(idx)) { resolve(); return; }
+      waiters.set(idx, () => {
+        if (poolError) reject(poolError);
+        else if (signal?.aborted) {
+          const err = new Error('场景加载已取消');
+          err.name = 'AbortError';
+          reject(err);
+        } else resolve();
+      });
+    });
 
-    // 按 48 个几何块实际传输字节加权汇报进度（prefetch 预下载的字节也会实时推动进度条）
+    const downloadWorker = async () => {
+      while (true) {
+        if (poolError || signal?.aborted || poolAbort?.signal.aborted) return;
+        const idx = nextDownloadIdx++;
+        if (idx >= chunks.length) return;
+        while (idx - decodeCursor >= maxReadyAhead && !poolError && !signal?.aborted && !poolAbort?.signal.aborted) {
+          await waitForBufferSpace();
+        }
+        if (poolError || signal?.aborted || poolAbort?.signal.aborted) return;
+        try {
+          const buf = await this.loader.loadGeoChunk(chunks[idx], poolAbort?.signal ?? signal);
+          if (poolError || signal?.aborted || poolAbort?.signal.aborted) return;
+          readyBuffers.set(idx, buf);
+          notifyChunkReady(idx);
+        } catch (err) {
+          if (!poolError) {
+            poolError = err;
+            poolAbort?.abort();
+            notifyAllWaiters();
+          }
+          return;
+        }
+      }
+    };
+
+    // 按 48 个几何块精确字节加权汇报进度（优先使用 manifest.sizes，无大小表时平滑回退）
     const geoFiles = new Set(chunks.map(c => c.file));
-    const meter = new ByteProgressMeter(chunks.map(c => c.file), 420 * 1024);
+    const sizeMap = this.core.manifest.sizes && typeof this.core.manifest.sizes === 'object'
+      ? this.core.manifest.sizes
+      : null;
+    const meter = new ByteProgressMeter(chunks.map(c => c.file), 420 * 1024, sizeMap);
     let lastEmitAt = 0;
     const emitProgress = force => {
       const now = Date.now();
       if (!force && now - lastEmitAt < 60) return;
       lastEmitAt = now;
-      onProgress(meter.ratio() * 0.90, '搭建三维校园');
+      onProgress(meter.ratio() * 0.90, '搭建三维校园', this.loader?.getTransferInfo?.());
     };
     const removeByteListener = this.loader?.addByteListener
       ? this.loader.addByteListener((rel, loaded, total) => {
@@ -1002,6 +1078,7 @@ export class CampusRenderer {
       })
       : () => {};
 
+    const workerPromises = Array.from({ length: poolLimit }, () => downloadWorker());
     let first = 0;
     try {
       for (let i = 0; i < chunks.length; i++) {
@@ -1010,33 +1087,38 @@ export class CampusRenderer {
           err.name = 'AbortError';
           throw err;
         }
+        await waitForChunk(i);
+        const buf = readyBuffers.get(i);
+        readyBuffers.delete(i);
+        decodeCursor = i + 1;
+        notifySpaceAvailable();
         const entry = chunks[i];
         const end = Number(entry.last);
-        const buf = await prefetch.get(i);
-        prefetch.delete(i);
-        queueChunk(i + prefetchLimit);
         decodeChunk(buf, this.meta.items, first, end, (spec, xyz, colors, ind) => {
           this._addSpec(spec, xyz, colors, ind);
         });
         first = end + 1;
-        meter.complete(entry.file, buf.byteLength);
+        meter.complete(entry.file, sizeMap?.[entry.file] || buf.byteLength);
         emitProgress(true);
         if (i % 3 === 2) await new Promise(resolve => requestAnimationFrame(resolve));
       }
     } finally {
       removeByteListener();
-      if (prefetch.size) await Promise.allSettled([...prefetch.values()]);
+      poolAbort?.abort();
+      notifyAllWaiters();
+      signal?.removeEventListener('abort', onExternalAbort);
+      await Promise.allSettled(workerPromises);
     }
     if (first !== this.meta.items.length) throw new Error('场景分块未完整加载');
     this._buildTreeDeck();
-    onProgress(0.92, '构建 3D 碰撞索引');
+    onProgress(0.92, '构建 3D 碰撞索引', this.loader?.getTransferInfo?.());
     if (typeof options.beforeBvhBuild === 'function') options.beforeBvhBuild(this.bvhCollider);
     // BVH 构建为同步重 CPU 操作，先让浏览器绘制 92% 进度再进入计算
     await new Promise(resolve => requestAnimationFrame(resolve));
     this.bvhCollider.build();
     this._ready = true;
     this._forceDynamic = true;
-    onProgress(1, '校园三维场景就绪');
+    onProgress(1, '校园三维场景就绪', this.loader?.getTransferInfo?.());
   }
 
   _buildTreeDeck() {
@@ -1987,7 +2069,20 @@ export class CampusRenderer {
     this.timeIndex = f;
     this.timeOfDay = ['day', 'sunset', 'dusk', 'night'][f];
     this.uniforms.timeOfDay.value = f;
-    this.uniforms.sky.value = this.core.skies[['day', 'sunset', 'dusk'][Math.min(2, f)]];
+    const skyKey = ['day', 'sunset', 'dusk'][Math.min(2, f)];
+    const readySky = this.core.skies[skyKey];
+    if (readySky) {
+      this.uniforms.sky.value = readySky;
+    } else if (this.loader?.ensureSkyTexture) {
+      this.loader.ensureSkyTexture(skyKey).then(tex => {
+        if (!tex) return;
+        const currentKey = ['day', 'sunset', 'dusk'][Math.min(2, this.timeIndex)];
+        if (currentKey === skyKey && this.uniforms?.sky) {
+          this.uniforms.sky.value = tex;
+          this._forceDynamic = true;
+        }
+      }).catch(() => {});
+    }
     this.uniforms.sun.value.set(0.477, -0.782, f === 1 ? 0.43 : 1).normalize();
     this._applyTimePreset(f, false);
     this._forceDynamic = true;

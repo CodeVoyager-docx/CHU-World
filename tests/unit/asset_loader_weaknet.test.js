@@ -4,6 +4,8 @@ import {
   ByteProgressMeter,
   DEFAULT_CONCURRENCY,
   fetchWithRetry,
+  resolveAssetBases,
+  runWithConcurrency,
 } from '../../src/world/assetLoader.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -158,5 +160,170 @@ describe('弱网加载器：并发、字节进度、停滞自救与持久缓存'
     const r3 = await loader2._fetchAsset('geo0.bin.gz', 'geo0.bin.gz');
     expect(netCalls).toBe(1);
     expect(new Uint8Array(r3.buffer)).toEqual(new Uint8Array([9, 8, 7, 6]));
+  });
+
+  it('resolveAssetBases 在公网 HTTPS 启用多 CDN + 同源兜底，在 localhost 与 file:// 自动禁用远端 CDN', () => {
+    const cdnCfg = {
+      repo: 'CodeVoyager-docx/CHU-World',
+      commit: 'deadbeef',
+      cdns: ['https://gcore.jsdelivr.net/gh', 'https://fastly.jsdelivr.net/gh'],
+    };
+    const prodBases = resolveAssetBases('https://codevoyager-docx.github.io/CHU-World/assets', cdnCfg, {
+      protocol: 'https:',
+      hostname: 'codevoyager-docx.github.io',
+    });
+    expect(prodBases).toEqual([
+      'https://gcore.jsdelivr.net/gh/CodeVoyager-docx/CHU-World@deadbeef',
+      'https://fastly.jsdelivr.net/gh/CodeVoyager-docx/CHU-World@deadbeef',
+      'https://codevoyager-docx.github.io/CHU-World/assets',
+    ]);
+    const localBases = resolveAssetBases('http://127.0.0.1:4173/assets', cdnCfg, {
+      protocol: 'http:',
+      hostname: '127.0.0.1',
+    });
+    expect(localBases).toEqual(['http://127.0.0.1:4173/assets']);
+    const fileBases = resolveAssetBases('./assets', cdnCfg, { protocol: 'file:', hostname: '' });
+    expect(fileBases).toEqual(['./assets']);
+  });
+
+  it('fetchWithRetry 低速滴流熔断后立刻切换下一个 CDN 源站并成功恢复', async () => {
+    const seen = [];
+    const mockFetch = async (url, init = {}) => {
+      seen.push(url);
+      if (url.includes('slow.cdn')) {
+        // 模拟每 35ms 只发 4 字节（~114 B/s）的跨境龟速滴流
+        const signal = init.signal;
+        const body = {
+          getReader() {
+            return {
+              read() {
+                return new Promise((resolve, reject) => {
+                  if (signal?.aborted) {
+                    reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+                    return;
+                  }
+                  const timer = setTimeout(() => {
+                    signal?.removeEventListener('abort', onAbort);
+                    resolve({ done: false, value: new Uint8Array([1, 2, 3, 4]) });
+                  }, 35);
+                  const onAbort = () => {
+                    clearTimeout(timer);
+                    reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+                  };
+                  signal?.addEventListener('abort', onAbort, { once: true });
+                });
+              },
+              async cancel() {},
+            };
+          },
+        };
+        return { ok: true, status: 200, headers: new Headers({ 'content-length': '5000000' }), body };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-length': '4' }),
+        arrayBuffer: async () => new Uint8Array([42, 43, 44, 45]).buffer,
+      };
+    };
+
+    const res = await fetchWithRetry(
+      ['https://slow.cdn/assets/occl.bin.gz', 'https://fast.cdn/assets/occl.bin.gz'],
+      'occl.bin.gz',
+      {
+        fetchImpl: mockFetch,
+        timeoutMs: 2000,
+        stallTimeoutMs: 2000,
+        lowSpeedWindowMs: 140,
+        minBytesPerSec: 10 * 1024,
+        maxRetries: 2,
+        baseDelayMs: 5,
+      },
+    );
+    expect(new Uint8Array(res.buffer)).toEqual(new Uint8Array([42, 43, 44, 45]));
+    expect(seen).toEqual([
+      'https://slow.cdn/assets/occl.bin.gz',
+      'https://fast.cdn/assets/occl.bin.gz',
+    ]);
+  });
+
+  it('AssetLoader 启动竞速自动选用最快 CDN，且 Cache Storage 剥离 content-encoding 并容忍缓存卡死', async () => {
+    const cachesImpl = makeMemoryCaches();
+    const manifestJson = JSON.stringify({ version: 1, counts: { geoChunks: 48 }, geo: [], binary: { meta: 'meta.json.gz' } });
+    const racedUrls = [];
+    const mockFetch = async (url, init = {}) => {
+      racedUrls.push(url);
+      if (url.includes('cdn1.test')) {
+        await new Promise((resolve, reject) => {
+          const t = setTimeout(resolve, 300);
+          init.signal?.addEventListener('abort', () => { clearTimeout(t); reject(Object.assign(new Error('aborted'), { name: 'AbortError' })); }, { once: true });
+        });
+      }
+      if (url.endsWith('manifest.json')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          arrayBuffer: async () => new TextEncoder().encode(manifestJson).buffer,
+        };
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json', 'content-encoding': 'gzip' }),
+        arrayBuffer: async () => new TextEncoder().encode('{"ok":1}').buffer,
+      };
+    };
+
+    const loader = new AssetLoader('https://origin.test/assets', null, {
+      baseUrls: ['https://cdn1.test/repo@sha', 'https://cdn2.test/repo@sha', 'https://origin.test/assets'],
+      cachesImpl,
+      fetchImpl: mockFetch,
+    });
+    const winner = await loader._raceManifest('manifest.json');
+    expect(winner.base).toBe('https://cdn2.test/repo@sha');
+    expect(loader.activeSourceLabel).toBe('cdn2.test');
+    loader.manifest = winner.manifest;
+
+    await loader._fetchAsset('crowns-meta.json', 'crowns-meta.json');
+    const store = [...cachesImpl.stores.values()][0];
+    const cachedEntry = store.get('https://origin.test/assets/crowns-meta.json');
+    expect(cachedEntry).toBeDefined();
+    expect(cachedEntry.headers['content-encoding']).toBeUndefined();
+
+    // 验证 CacheStorage 永久卡死时通过超时兜底回退网络，不阻塞启动
+    const hangingCaches = {
+      open: () => new Promise(() => {}),
+    };
+    const loaderHungCache = new AssetLoader('https://origin.test/assets', null, {
+      cachesImpl: hangingCaches,
+      cacheOpTimeoutMs: 40,
+      fetchImpl: mockFetch,
+    });
+    loaderHungCache.manifest = winner.manifest;
+    const t0 = Date.now();
+    const res = await loaderHungCache._fetchAsset('crowns-meta.json', 'crowns-meta.json');
+    expect(Date.now() - t0).toBeLessThan(500);
+    expect(new TextDecoder().decode(res.buffer)).toBe('{"ok":1}');
+  });
+
+  it('runWithConcurrency 单个任务致命失败时立刻取消其余同组在途任务（快速失败）', async () => {
+    let siblingAborted = false;
+    const tasks = [
+      async () => {
+        await sleep(20);
+        throw new Error('boom');
+      },
+      async sig => new Promise((_resolve, reject) => {
+        sig?.addEventListener('abort', () => {
+          siblingAborted = true;
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        }, { once: true });
+      }),
+    ];
+    const t0 = Date.now();
+    await expect(runWithConcurrency(tasks, 2)).rejects.toThrow('boom');
+    expect(siblingAborted).toBe(true);
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 });

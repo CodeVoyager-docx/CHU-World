@@ -62,11 +62,13 @@ function assertMagic(bytes, kind, id) {
   }
 }
 
-function writeAsset(relPath, bytes, manifestAssets) {
+function writeAsset(relPath, bytes, manifestAssets, manifestSizes = null) {
   const target = path.join(assetsDir, relPath);
   mkdirSync(path.dirname(target), { recursive: true });
   writeFileSync(target, bytes);
-  manifestAssets.push(relPath.replaceAll(path.sep, '/'));
+  const norm = relPath.replaceAll(path.sep, '/');
+  manifestAssets.push(norm);
+  if (manifestSizes) manifestSizes[norm] = bytes.byteLength;
 }
 
 function listWorktreeRoots() {
@@ -287,6 +289,11 @@ export function runExtractAssets() {
     shaders[id] = file;
   }
 
+  const manifestSizes = {};
+  for (const rel of manifestAssets) {
+    manifestSizes[rel] = statSync(path.join(assetsDir, rel)).size;
+  }
+
   const manifest = {
     version: 1,
     generatedAt: new Date().toISOString(),
@@ -306,6 +313,7 @@ export function runExtractAssets() {
       shaders: SHADERS.length,
     },
     assets: manifestAssets.sort(),
+    sizes: Object.fromEntries(Object.keys(manifestSizes).sort().map(k => [k, manifestSizes[k]])),
     binary: { meta: 'meta.json.gz', occl: 'occl.bin.gz' },
     geo,
     textures,

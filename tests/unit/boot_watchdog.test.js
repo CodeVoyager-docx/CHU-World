@@ -156,4 +156,16 @@ describe('index.html 内嵌 L0 首屏看门狗（不依赖打包 JS）', () => {
     expect(env.els.get('loading-error').hidden).toBe(true);
     env.cleanup();
   });
+
+  it('main.js 接管调用 disarmHardLimit 后，即使超过 95s（含重试场景）也不会被 L0 静态定时器误杀', () => {
+    const env = setupFakeEnv(false);
+    let externalTriggered = false;
+    env.guard.bootAlive = true;
+    env.guard.externalHandler = () => { externalTriggered = true; };
+    env.guard.disarmHardLimit();
+    vi.advanceTimersByTime(120000);
+    expect(externalTriggered).toBe(false);
+    expect(env.els.get('loading-error').hidden).toBe(true);
+    env.cleanup();
+  });
 });

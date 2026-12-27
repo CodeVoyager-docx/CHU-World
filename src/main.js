@@ -3363,11 +3363,11 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
     hud.resetProgress('正在重试加载校园资产…');
   }
   hud.syncCursorKeyLabels(cursorKeyLabel);
-  hud.setProgress(0.02, '读取 CHU-World 资产清单');
-  const reportProgress = (fraction, label) => {
+  hud.setProgress(0.02, '正在连接最快节点并读取资产清单');
+  const reportProgress = (fraction, label, meta = null) => {
     if (epoch !== currentBootEpoch) return;
     watchdog?.notifyActivity();
-    hud.setProgress(fraction, label);
+    hud.setProgress(fraction, label, meta);
   };
   if (!loader) {
     loader = new AssetLoader(null, reportProgress, { signal });
@@ -3376,9 +3376,15 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   loader.onProgress = reportProgress;
   loader.onActivity = () => { if (epoch === currentBootEpoch) watchdog?.notifyActivity(); };
 
-  core = await loader.loadCore();
+  // 先按系统真实时间确定初始天空盒，其余两张非当前时段天空盒在入园后后台静默预加载
+  const bootNowDate = new Date();
+  const bootRealMinutes = bootNowDate.getHours() * 60 + bootNowDate.getMinutes();
+  const initialTimePreset = resolveTimePresetForMinutes(bootRealMinutes);
+  const initialSky = ({ day: 'day', sunset: 'sunset', dusk: 'dusk', night: 'dusk' })[initialTimePreset] || 'day';
+
+  core = await loader.loadCore({ initialSky });
   ensureEpoch();
-  hud.setProgress(0.18, '构建碰撞网、高程场与真实门洞索引');
+  hud.setProgress(0.51, '构建碰撞网、高程场与真实门洞索引', loader.getTransferInfo());
   await nextFrame();
   ensureEpoch();
 
@@ -3386,10 +3392,8 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   elevation = createElevationField(core.meta.data);
   index = createCampusIndex(core.meta);
   // 启动时自动读取当前系统真实时间，匹配对应时段、光影与校园时钟
-  const nowDate = new Date();
-  const realMinutes = nowDate.getHours() * 60 + nowDate.getMinutes();
-  app.timeOfDay = resolveTimePresetForMinutes(realMinutes);
-  clock = new CampusClock(realMinutes);
+  app.timeOfDay = initialTimePreset;
+  clock = new CampusClock(bootRealMinutes);
   indoorManager = new IndoorManager(null, index, collision);
 
   if (renderer) {
@@ -3399,10 +3403,10 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   renderer = new CampusRenderer(canvas, loader, core);
   const myRenderer = renderer;
   await renderer.init(
-    (fraction, label) => {
+    (fraction, label, meta = null) => {
       if (epoch !== currentBootEpoch) return;
       watchdog?.notifyActivity();
-      hud.setProgress(0.20 + clamp(fraction, 0, 1) * 0.66, label);
+      hud.setProgress(0.52 + clamp(fraction, 0, 1) * 0.38, label, meta ?? loader.getTransferInfo());
     },
     {
       signal,
@@ -3607,6 +3611,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   requestAnimationFrame(frame);
   setTimeout(() => {
     hud.finishLoading();
+    loader?.preloadDeferredSkies?.();
     let seen = false;
     try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
     if (!seen) openWelcomeModal();
@@ -3736,7 +3741,8 @@ if (typeof window !== 'undefined') {
 }
 if (bootGuard) {
   bootGuard.bootAlive = true;
-  // L0 内联守卫在 95s 硬上限触发时交给游戏内超时处理逻辑（掐断请求并显示软重试弹窗）
+  // main.js 接管后注销 L0 25s/95s 静态定时器，由 BootWatchdog 统一接管（重试时重新计时，避免 95s 误杀）
+  bootGuard.disarmHardLimit?.();
   bootGuard.externalHandler = info => {
     if (booted || app.ready) return;
     const msg = info?.detail || (info?.kind === 'hard-limit' ? '加载总时长超限，仍未进入游戏' : '首屏脚本加载超时');

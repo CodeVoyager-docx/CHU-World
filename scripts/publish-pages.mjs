@@ -11,6 +11,7 @@ import { writeFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { buildAssetsCdnArtifacts } from './publish-assets-cdn.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const gitDir = path.join(root, '.git');
@@ -20,6 +21,7 @@ const tempIndex = path.join(os.tmpdir(), `chu-pages-index-${process.pid}`);
 const flags = new Set(process.argv.slice(2));
 const ciMode = flags.has('--ci');
 const noBuild = ciMode || flags.has('--no-build');
+const noCdn = ciMode || flags.has('--no-cdn');
 const orphan = ciMode || flags.has('--orphan');
 const dryRun = flags.has('--dry-run');
 
@@ -46,6 +48,10 @@ try {
     execFileSync('npm', ['run', 'build'], { cwd: root, stdio: 'inherit' });
   } else {
     console.log('[pages] Reusing existing dist/ (--no-build)');
+  }
+
+  if (!noCdn) {
+    buildAssetsCdnArtifacts({ pushBranch: !dryRun, repoRoot: root, distDir });
   }
 
   writeFileSync(path.join(distDir, '.nojekyll'), '');
