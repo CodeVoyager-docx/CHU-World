@@ -105,8 +105,8 @@
           }, 20000);
           var hardTimer = setTimeout(function () {
             if (guard.gameReady || isEmbedded()) return;
-            guard.trigger('hard-limit', '加载总时长超过 80 秒，仍未进入校园');
-          }, 80000);
+            guard.trigger('hard-limit', '加载总时长超过 120 秒，仍未进入校园');
+          }, 120000);
           guard.disarmHardLimit = function () {
             if (bundleTimer) { clearTimeout(bundleTimer); bundleTimer = null; }
             if (hardTimer) { clearTimeout(hardTimer); hardTimer = null; }

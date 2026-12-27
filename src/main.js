@@ -3712,7 +3712,7 @@ function startBoot() {
     onTimeout: kind => {
       const reason = kind === 'stall'
         ? '网络连接超过 20 秒没有任何数据下载（连接假死或网络中断）'
-        : '页面加载超过 80 秒仍未完成（网络带宽不足或跨境线路不稳定）';
+        : '页面加载超过 120 秒仍未完成（网络带宽不足或跨境线路不稳定）';
       handleBootTimeout(makeBootTimeoutError(reason), epoch, abortCtrl, myWatchdog);
     },
   });
@@ -3741,7 +3741,7 @@ if (typeof window !== 'undefined') {
 }
 if (bootGuard) {
   bootGuard.bootAlive = true;
-  // main.js 接管后注销 L0 20s/80s 静态定时器，由 BootWatchdog 统一接管（重试时重新计时，避免误杀）
+  // main.js 接管后注销 L0 20s/120s 静态定时器，由 BootWatchdog 统一接管（重试时重新计时，避免误杀）
   bootGuard.disarmHardLimit?.();
   bootGuard.externalHandler = info => {
     if (booted || app.ready) return;

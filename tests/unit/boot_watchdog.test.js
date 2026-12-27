@@ -10,9 +10,9 @@ describe('启动全局超时看门狗与离线下载链接常量', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('默认阈值为 20s 全局零字节停滞、80s 总时长', () => {
+  it('默认阈值为 20s 全局零字节停滞、120s 总时长', () => {
     expect(GLOBAL_STALL_MS).toBe(20000);
-    expect(TOTAL_LOAD_TIMEOUT_MS).toBe(80000);
+    expect(TOTAL_LOAD_TIMEOUT_MS).toBe(120000);
   });
 
   it('L2：字节活动不断重置 20s 停滞计时；一旦静默满 20s 立即触发一次 stall 回调并停止', () => {
@@ -30,11 +30,11 @@ describe('启动全局超时看门狗与离线下载链接常量', () => {
     expect(reasons).toEqual(['stall']); // 只触发一次，不重复弹窗
   });
 
-  it('L3：即使字节一直在流动，总时长满 80s 仍未就绪也触发 total 回调', () => {
+  it('L3：即使字节一直在流动，总时长满 120s 仍未就绪也触发 total 回调', () => {
     const reasons = [];
     const wd = new BootWatchdog({ onTimeout: r => reasons.push(r) });
     wd.start();
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 120; i++) {
       vi.advanceTimersByTime(1000);
       wd.notifyActivity();
     }
@@ -149,21 +149,21 @@ describe('index.html 内嵌 L0 首屏看门狗（不依赖打包 JS）', () => {
     env.cleanup();
   });
 
-  it('已标记 gameReady 后即使到 80s 也不触发超时', () => {
+  it('已标记 gameReady 后即使到 120s 也不触发超时', () => {
     const env = setupFakeEnv(false);
     env.guard.gameReady = true;
-    vi.advanceTimersByTime(100000);
+    vi.advanceTimersByTime(130000);
     expect(env.els.get('loading-error').hidden).toBe(true);
     env.cleanup();
   });
 
-  it('main.js 接管调用 disarmHardLimit 后，即使超过 80s（含重试场景）也不会被 L0 静态定时器误杀', () => {
+  it('main.js 接管调用 disarmHardLimit 后，即使超过 120s（含重试场景）也不会被 L0 静态定时器误杀', () => {
     const env = setupFakeEnv(false);
     let externalTriggered = false;
     env.guard.bootAlive = true;
     env.guard.externalHandler = () => { externalTriggered = true; };
     env.guard.disarmHardLimit();
-    vi.advanceTimersByTime(120000);
+    vi.advanceTimersByTime(140000);
     expect(externalTriggered).toBe(false);
     expect(env.els.get('loading-error').hidden).toBe(true);
     env.cleanup();
