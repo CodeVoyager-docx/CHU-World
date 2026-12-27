@@ -12,7 +12,7 @@
 
 ### 方式一：下载单文件 HTML 本地直开（弱网 / 离线最推荐）
 
-1. 点击链接直接下载单文件离线包：**[⬇️ 下载 CHU-World.html](https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)**（约 43MB，点击即开始下载，无需在网页里预览源码）。也可前往 [Releases 页面](https://github.com/CodeVoyager-docx/CHU-World/releases/tag/latest) 手动下载 Assets 中的 `CHU-World.html`。
+1. 点击链接直接下载单文件离线包：**[⬇️ 下载 CHU-World.html](https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)**（约 43MB，点击即开始下载，无需在网页里预览源码）。也可前往 [Releases 页面](https://github.com/CodeVoyager-docx/CHU-World/releases/tag/latest) 手动下载 Assets 中的 `CHU-World.html`（该 `latest` Release 随 `main` 代码更新由 GitHub Actions 自动同步最新构建）。
    - 下载慢可试备用加速通道：[国内加速下载](https://ghfast.top/https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)。
 2. 将下载到本地电脑的 `CHU-World.html` **直接双击用 Chrome / Edge / Safari 打开即可畅玩**，无需安装 Node.js、无需联网、无加载卡顿。
 
@@ -89,7 +89,7 @@ npm test
 # 构建纯静态生产包 dist/
 npm run build
 
-# 构建离线单文件包 CHU-World.html（可 file:// 双击直开）
+# 构建离线单文件包 CHU-World.html（可 file:// 双击直开；已加入 .gitignore，不入库）
 npm run build:single
 
 # 启动生产包本地服务（与双击启动器等价）
@@ -98,17 +98,24 @@ npm start
 # 运行 Playwright 端到端冒烟测试
 npm run test:e2e
 
-# 一键构建并发布到 GitHub Pages（gh-pages 分支）
+# 手动兜底发布到 GitHub Pages（日常无需执行，push main 已由 CI 自动发布）
 npm run deploy
 ```
+
+### CI/CD 自动发布机制（维护者须知）
+
+仓库内置 `.github/workflows/release-and-pages.yml`：
+- **触发时机**：代码或资产 push 到 `main` 分支时自动触发（仅修改 `*.md` 文档不会触发），也可在 GitHub Actions 页面手动 `Run workflow`。
+- **自动完成三件事**：先跑 `npm test` 把关 → `npm run build:single` 构建 → ① 以单提交 orphan 方式强推更新 `gh-pages`（GitHub Pages 在线版自动更新且分支历史不膨胀）；② 更新固定 tag 为 `latest` 的滚动 Release，用最新 `CHU-World.html` 覆盖同名资产；③ 保证永久下载链接 `releases/download/latest/CHU-World.html` 永远指向最新离线包。
+- **权限要求**：Settings → Actions → General → Workflow permissions 需保持 **Read and write permissions**（本仓库已配置）。
 
 ### 打包分享与公网部署
 
 | 场景 | 需要发/传的东西 | 不需要发/传的东西 |
 | :--- | :--- | :--- |
-| **1. 发给朋友零门槛本地玩** | 仅需单个 **`CHU-World.html`** | 其余全部文件都不用 |
+| **1. 发给朋友零门槛本地玩** | 直接发永久下载链接 `https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html`，或下载好的单个 **`CHU-World.html`** | 其余全部文件都不用 |
 | **2. 直接部署静态站点**（Cloudflare Pages / Netlify） | **只传 `dist/` 文件夹** | 其他所有文件和文件夹都不用 |
-| **3. 开源到 GitHub / 自动部署**（Vercel / GitHub Pages） | `src/`、`index.html`、`package.json`、`package-lock.json`、`vite.config.js`、`scripts/`、`CHU-World.html`、`启动 CHU-World.*`、`README.md`、实体 **`public/assets/`** | `node_modules/`、`dist/`、`test-results/`、原始 68 段源 `*.html` |
+| **3. 开源到 GitHub / 自动部署**（GitHub Actions / Pages / Release） | `src/`、`index.html`、`package.json`、`package-lock.json`、`vite.config.js`、`scripts/`、`.github/workflows/`、`启动 CHU-World.*`、`README.md`、实体 **`public/assets/`** | `CHU-World.html`（CI 构建产物）、`node_modules/`、`dist/`、`test-results/`、原始 68 段源 `*.html` |
 
 - 架构与二次开发规范见：[项目开发介绍与规范.md](./项目开发介绍与规范.md)。
 
