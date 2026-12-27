@@ -46,6 +46,7 @@ export function sha256Hex(buf) {
 
 export function buildDownloadPageHtml(config) {
   const safeConfig = JSON.stringify(config).replace(/</g, '\\u003c');
+  const ghProxyUrl = `https://ghproxy.net/${config.releaseDirectUrl}`;
   return `<!doctype html>
 <html lang="zh-CN">
   <head>
@@ -55,48 +56,77 @@ export function buildDownloadPageHtml(config) {
     <style>
       * { box-sizing: border-box; }
       body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; background: linear-gradient(135deg, #e8f3fb, #f4f8fc); color: #172b44; }
-      .card { width: 100%; max-width: 560px; background: #fff; border-radius: 20px; padding: 28px; box-shadow: 0 14px 40px rgba(25, 65, 110, .12); }
+      .card { width: 100%; max-width: 560px; background: #fff; border-radius: 20px; padding: 28px; box-shadow: 0 14px 40px rgba(25, 65, 110, .12); text-align: left; }
       h1 { margin: 0 0 8px; font-size: 22px; }
-      .sub { margin: 0 0 20px; font-size: 13px; color: #56687d; line-height: 1.6; }
-      .bar-wrap { height: 12px; border-radius: 99px; background: #e8eef6; overflow: hidden; }
+      .sub { margin: 0 0 18px; font-size: 13px; color: #56687d; line-height: 1.6; }
+      .download-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+      .download-item { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; background: #f6f9fd; border: 1px solid #e2ecf7; transition: border-color .15s ease, background .15s ease; }
+      .download-item:hover { background: #eef5ff; border-color: #bdd6fb; }
+      .download-num { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 6px; background: #1677ff; color: #fff; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-top: 1px; }
+      .download-body { flex: 1 1 auto; min-width: 0; text-align: left; }
+      .download-link { display: inline-block; color: #1259c3; font-size: 14.5px; font-weight: 600; text-decoration: none; line-height: 1.45; word-break: break-word; }
+      .download-link:hover { text-decoration: underline; }
+      .download-desc { display: block; margin-top: 2px; font-size: 12px; color: #64748b; line-height: 1.5; }
+      .cdn-panel { margin-top: 16px; padding: 14px; border-radius: 12px; background: #f8fbff; border: 1px solid #dce9fa; }
+      .cdn-panel[hidden] { display: none; }
+      .bar-wrap { height: 10px; border-radius: 99px; background: #e8eef6; overflow: hidden; }
       .bar { height: 100%; width: 0%; background: linear-gradient(90deg, #17a4ff, #1677ff); transition: width .2s ease; }
-      .row { display: flex; justify-content: space-between; font-size: 13px; color: #40556e; margin-top: 10px; font-variant-numeric: tabular-nums; }
-      #status { margin: 14px 0 18px; font-size: 13.5px; color: #1f3b5c; line-height: 1.6; min-height: 22px; }
+      .row { display: flex; justify-content: space-between; font-size: 12.5px; color: #40556e; margin-top: 8px; font-variant-numeric: tabular-nums; }
+      #status { margin: 10px 0 12px; font-size: 13px; color: #1f3b5c; line-height: 1.55; min-height: 20px; }
       #status.err { color: #b42318; font-weight: 600; }
       #status.ok { color: #157347; font-weight: 600; }
-      .actions { display: flex; flex-direction: column; gap: 10px; }
-      .btn { display: inline-flex; justify-content: center; align-items: center; text-decoration: none; text-align: center; border: 0; border-radius: 12px; padding: 12px 16px; font-size: 14.5px; font-weight: 600; cursor: pointer; }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .btn { display: inline-flex; justify-content: center; align-items: center; text-decoration: none; text-align: center; border: 0; border-radius: 10px; padding: 9px 14px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
       .btn-primary { background: #1677ff; color: #fff; }
       .btn-primary:hover { background: #0f66e0; }
       .btn-secondary { background: #eef4fc; color: #1b4f91; }
       .btn-secondary:hover { background: #dfeaf8; }
-      .links { margin-top: 20px; padding-top: 16px; border-top: 1px solid #e8eef5; font-size: 12.5px; color: #66788e; line-height: 1.8; }
-      .links a { color: #1677ff; text-decoration: none; margin-right: 12px; }
-      .links a:hover { text-decoration: underline; }
-      .tips { margin: 18px 0 0; font-size: 12px; color: #7b8a9b; line-height: 1.6; }
+      .tips { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #e8eef5; font-size: 12px; color: #7b8a9b; line-height: 1.6; }
     </style>
   </head>
   <body>
     <main class="card">
       <h1>CHU-World 离线单文件下载</h1>
-      <p class="sub">国内免梯子高速通道：通过 jsDelivr 多节点并行拉取 4 个分片，在本机自动拼回完整的 <b>CHU-World.html</b>（非压缩包，下载后直接双击即玩）。</p>
-      <div class="bar-wrap"><div class="bar" id="bar"></div></div>
-      <div class="row"><span id="meta">准备开始下载…</span><span id="pct">0%</span></div>
-      <div id="status">正在连接国内可直连的 CDN 节点…</div>
-      <div class="actions">
-        <a class="btn btn-primary" id="save-btn" href="#" download="CHU-World.html" style="display:none">点击保存 CHU-World.html 到本地</a>
-        <button class="btn btn-secondary" id="start-btn" type="button">开始 / 重新下载</button>
+      <p class="sub">请选择下方任意一条通道下载完整离线版 <b>CHU-World.html</b>（下载后双击即可离线畅玩）：</p>
+      <ol class="download-list">
+        <li class="download-item">
+          <span class="download-num">1</span>
+          <div class="download-body">
+            <a class="download-link" id="link-github-direct" href="${config.releaseDirectUrl}">GitHub 官方直链下载（需要梯子）</a>
+            <span class="download-desc">GitHub Release 原版直链，已开启代理/梯子时最稳最快</span>
+          </div>
+        </li>
+        <li class="download-item">
+          <span class="download-num">2</span>
+          <div class="download-body">
+            <a class="download-link" id="link-china-cdn" href="#cdn-download">国内直连高速下载（免梯子 · jsDelivr 多节点推荐）</a>
+            <span class="download-desc">点击立即通过国内可直连的 jsDelivr 多节点并行拉取并校验生成 CHU-World.html</span>
+          </div>
+        </li>
+        <li class="download-item">
+          <span class="download-num">3</span>
+          <div class="download-body">
+            <a class="download-link" id="link-china-mirror" href="${ghProxyUrl}">国内直连加速镜像（免梯子 · ghproxy.net 备用）</a>
+            <span class="download-desc">国内第三方 GitHub Release 加速直链，适合浏览器直接下载</span>
+          </div>
+        </li>
+      </ol>
+      <div class="cdn-panel" id="cdn-panel" hidden>
+        <div class="bar-wrap"><div class="bar" id="bar"></div></div>
+        <div class="row"><span id="meta">准备开始下载…</span><span id="pct">0%</span></div>
+        <div id="status">正在连接国内可直连的 CDN 节点…</div>
+        <div class="actions">
+          <a class="btn btn-primary" id="save-btn" href="#" download="CHU-World.html" style="display:none">点击保存 CHU-World.html 到本地</a>
+          <button class="btn btn-secondary" id="start-btn" type="button">重新下载</button>
+        </div>
       </div>
-      <div class="links">
-        不想用本页拼接？备用原生直链：
-        <a href="${config.releaseDirectUrl}">GitHub Release 原版 .html（有梯子推荐）</a>
-        <a href="https://ghproxy.net/${config.releaseDirectUrl}">第三方加速 .html 直链（备选）</a>
-      </div>
-      <p class="tips">下载完成后解压（若选 ZIP）并将 CHU-World.html 保存到本地，右键用 Chrome 或 Edge 浏览器打开即可离线游玩。Mac 用户不建议使用 Safari。</p>
+      <p class="tips">下载完成后将 <b>CHU-World.html</b> 保存到本地，右键用 Chrome 或 Edge 浏览器打开即可离线游玩。Mac 用户不建议使用 Safari。</p>
     </main>
     <script>
       (function () {
         var CONFIG = ${safeConfig};
+        var panelEl = document.getElementById('cdn-panel');
+        var cdnLink = document.getElementById('link-china-cdn');
         var barEl = document.getElementById('bar');
         var pctEl = document.getElementById('pct');
         var metaEl = document.getElementById('meta');
@@ -169,6 +199,7 @@ export function buildDownloadPageHtml(config) {
 
         async function startDownload() {
           var myRun = ++currentRun;
+          if (panelEl) panelEl.hidden = false;
           saveBtn.style.display = 'none';
           barEl.style.width = '0%';
           pctEl.textContent = '0%';
@@ -229,12 +260,17 @@ export function buildDownloadPageHtml(config) {
           } catch (err) {
             clearInterval(timer);
             if (myRun !== currentRun) return;
-            setStatus((err && err.message ? err.message : String(err)) + '。请点击下方「开始 / 重新下载」，或使用页面下方备用直链。', 'err');
+            setStatus((err && err.message ? err.message : String(err)) + '。可点击「重新下载」，或改用第 1 / 3 条链接直接下载。', 'err');
           }
         }
 
+        if (cdnLink) {
+          cdnLink.addEventListener('click', function (e) {
+            e.preventDefault();
+            startDownload();
+          });
+        }
         startBtn.addEventListener('click', function () { startDownload(); });
-        startDownload();
       })();
     </script>
   </body>

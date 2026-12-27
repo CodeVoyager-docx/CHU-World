@@ -10,31 +10,31 @@ describe('启动全局超时看门狗与离线下载链接常量', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('默认阈值为 25s 全局零字节停滞、90s 总时长', () => {
-    expect(GLOBAL_STALL_MS).toBe(25000);
-    expect(TOTAL_LOAD_TIMEOUT_MS).toBe(90000);
+  it('默认阈值为 20s 全局零字节停滞、80s 总时长', () => {
+    expect(GLOBAL_STALL_MS).toBe(20000);
+    expect(TOTAL_LOAD_TIMEOUT_MS).toBe(80000);
   });
 
-  it('L2：字节活动不断重置 25s 停滞计时；一旦静默满 25s 立即触发一次 stall 回调并停止', () => {
+  it('L2：字节活动不断重置 20s 停滞计时；一旦静默满 20s 立即触发一次 stall 回调并停止', () => {
     const reasons = [];
     const wd = new BootWatchdog({ onTimeout: r => reasons.push(r) });
     wd.start();
-    vi.advanceTimersByTime(20000);
+    vi.advanceTimersByTime(15000);
     expect(reasons).toEqual([]);
-    wd.notifyActivity(); // 第 20s 有新字节，续命到第 40s
-    vi.advanceTimersByTime(24000);
-    expect(reasons).toEqual([]); // 第 44s 未到 25s 停滞
-    vi.advanceTimersByTime(1500); // 第 45.5s，距上次活动 25.5s
+    wd.notifyActivity(); // 第 15s 有新字节，续命到第 35s
+    vi.advanceTimersByTime(19000);
+    expect(reasons).toEqual([]); // 第 34s 未到 20s 停滞
+    vi.advanceTimersByTime(1500); // 第 35.5s，距上次活动 20.5s
     expect(reasons).toEqual(['stall']);
     vi.advanceTimersByTime(200000);
     expect(reasons).toEqual(['stall']); // 只触发一次，不重复弹窗
   });
 
-  it('L3：即使字节一直在流动，总时长满 90s 仍未就绪也触发 total 回调', () => {
+  it('L3：即使字节一直在流动，总时长满 80s 仍未就绪也触发 total 回调', () => {
     const reasons = [];
     const wd = new BootWatchdog({ onTimeout: r => reasons.push(r) });
     wd.start();
-    for (let i = 0; i < 90; i++) {
+    for (let i = 0; i < 80; i++) {
       vi.advanceTimersByTime(1000);
       wd.notifyActivity();
     }
@@ -124,9 +124,9 @@ describe('index.html 内嵌 L0 首屏看门狗（不依赖打包 JS）', () => {
 
   afterEach(() => vi.useRealTimers());
 
-  it('主 bundle 25s 未执行时自动弹出超时框，点击「重试」刷新页面且拦截其他监听器', () => {
+  it('主 bundle 20s 未执行时自动弹出超时框，点击「重试」刷新页面且拦截其他监听器', () => {
     const env = setupFakeEnv(false);
-    vi.advanceTimersByTime(24900);
+    vi.advanceTimersByTime(19900);
     expect(env.els.get('loading-error').hidden).toBe(true);
     vi.advanceTimersByTime(200);
     const box = env.els.get('loading-error');
@@ -149,7 +149,7 @@ describe('index.html 内嵌 L0 首屏看门狗（不依赖打包 JS）', () => {
     env.cleanup();
   });
 
-  it('已标记 gameReady 后即使到 95s 也不触发超时', () => {
+  it('已标记 gameReady 后即使到 80s 也不触发超时', () => {
     const env = setupFakeEnv(false);
     env.guard.gameReady = true;
     vi.advanceTimersByTime(100000);
@@ -157,7 +157,7 @@ describe('index.html 内嵌 L0 首屏看门狗（不依赖打包 JS）', () => {
     env.cleanup();
   });
 
-  it('main.js 接管调用 disarmHardLimit 后，即使超过 95s（含重试场景）也不会被 L0 静态定时器误杀', () => {
+  it('main.js 接管调用 disarmHardLimit 后，即使超过 80s（含重试场景）也不会被 L0 静态定时器误杀', () => {
     const env = setupFakeEnv(false);
     let externalTriggered = false;
     env.guard.bootAlive = true;

@@ -43,6 +43,16 @@ describe('国内加速离线分发：分片与下载页模板', () => {
     expect(html).toContain('fastly.jsdelivr.net');
     expect(html).not.toContain('ghproxy.io');
     expect(html).not.toContain('ghfast.top');
+    // 校验 3 条靠左编号链接顺序：1. GitHub 官方直链（需梯子）→ 2/3. 国内免梯子直连通道
+    const idx1 = html.indexOf('id="link-github-direct"');
+    const idx2 = html.indexOf('id="link-china-cdn"');
+    const idx3 = html.indexOf('id="link-china-mirror"');
+    expect(idx1).toBeGreaterThan(-1);
+    expect(idx2).toBeGreaterThan(idx1);
+    expect(idx3).toBeGreaterThan(idx2);
+    expect(html).toContain('GitHub 官方直链下载（需要梯子）');
+    expect(html).toContain('国内直连高速下载');
+    expect(html).toContain('国内直连加速镜像');
     // 确认内嵌 JSON 无未转义的 </script> 提前闭合
     const scriptPart = html.slice(html.indexOf('var CONFIG ='));
     expect(scriptPart.indexOf('</script>')).toBe(scriptPart.lastIndexOf('</script>'));

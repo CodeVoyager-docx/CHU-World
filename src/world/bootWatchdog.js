@@ -1,11 +1,11 @@
 /**
  * 启动阶段全局看门狗（仅联网模式启用）：
- * - L2 全局字节零增长停滞：所有在途请求合计连续 stallMs（默认 25s）无任何新字节/进度 → 触发超时
- * - L3 总加载时长上限：start() 后满 totalMs（默认 90s）仍未进入游戏 → 触发超时
+ * - L2 全局字节零增长停滞：所有在途请求合计连续 stallMs（默认 20s）无任何新字节/进度 → 触发超时
+ * - L3 总加载时长上限：start() 后满 totalMs（默认 80s）仍未进入游戏 → 触发超时
  * 离线单文件（__CHU_EMBEDDED_LOADER__）或已就绪状态下自动停用，绝不误伤本地直开。
  */
-export const GLOBAL_STALL_MS = 25000;
-export const TOTAL_LOAD_TIMEOUT_MS = 90000;
+export const GLOBAL_STALL_MS = 20000;
+export const TOTAL_LOAD_TIMEOUT_MS = 80000;
 
 export class BootWatchdog {
   constructor(options = {}) {
