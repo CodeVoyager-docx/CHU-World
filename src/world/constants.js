@@ -4,8 +4,6 @@ export const APP_VERSION = '2.0.0';
 
 /** 国内免梯子高速下载页：jsDelivr 多 CDN 分片拉取并本地拼回 CHU-World.html（托管在 github.io 上，域名国内直连可达）。 */
 export const OFFLINE_DOWNLOAD_PAGE_URL = 'https://codevoyager-docx.github.io/CHU-World/download.html';
-/** Pages CDN 上的 ZIP 压缩包原生直链（application/zip 触发浏览器原生下载，免脚本免预览）。 */
-export const OFFLINE_ZIP_URL = 'https://codevoyager-docx.github.io/CHU-World/CHU-World.zip';
 /** 原版 .html 的 GitHub Release 永久直链（锁定 tag=latest 资产，原生 attachment 强制下载，适合有梯子用户）。 */
 export const OFFLINE_DOWNLOAD_URL = 'https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html';
 

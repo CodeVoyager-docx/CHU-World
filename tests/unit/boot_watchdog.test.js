@@ -4,7 +4,6 @@ import { BootWatchdog, GLOBAL_STALL_MS, TOTAL_LOAD_TIMEOUT_MS } from '../../src/
 import {
   OFFLINE_DOWNLOAD_PAGE_URL,
   OFFLINE_DOWNLOAD_URL,
-  OFFLINE_ZIP_URL,
 } from '../../src/world/constants.js';
 
 describe('启动全局超时看门狗与离线下载链接常量', () => {
@@ -57,11 +56,10 @@ describe('启动全局超时看门狗与离线下载链接常量', () => {
     expect(reasons).toEqual([]);
   });
 
-  it('离线下载主入口为国内免梯子下载页，备用 Release 直链锁定 latest tag，ZIP 走 Pages CDN', () => {
+  it('离线下载主入口为国内加速下载页，备用 Release 直链锁定 latest tag', () => {
     expect(OFFLINE_DOWNLOAD_PAGE_URL).toBe('https://codevoyager-docx.github.io/CHU-World/download.html');
-    expect(OFFLINE_ZIP_URL).toBe('https://codevoyager-docx.github.io/CHU-World/CHU-World.zip');
     expect(OFFLINE_DOWNLOAD_URL).toBe('https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html');
-    for (const u of [OFFLINE_DOWNLOAD_PAGE_URL, OFFLINE_ZIP_URL, OFFLINE_DOWNLOAD_URL]) {
+    for (const u of [OFFLINE_DOWNLOAD_PAGE_URL, OFFLINE_DOWNLOAD_URL]) {
       expect(u).not.toContain('/raw/');
       expect(u).not.toContain('yuqilou1');
       expect(u).not.toContain('ghproxy.io');

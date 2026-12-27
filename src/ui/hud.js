@@ -1,6 +1,6 @@
 /** CHU-World v2 极简 HUD：左上状态、右上 4 键、底部 34px PC 操作栏、右下紧凑胶囊、NPC 气泡。 */
 import { escapeHtml } from './mapDrawing.js';
-import { OFFLINE_DOWNLOAD_PAGE_URL, OFFLINE_DOWNLOAD_URL, OFFLINE_ZIP_URL } from '../world/constants.js';
+import { OFFLINE_DOWNLOAD_PAGE_URL, OFFLINE_DOWNLOAD_URL } from '../world/constants.js';
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
@@ -69,11 +69,6 @@ export class Hud {
     if (offlineLink) {
       offlineLink.href = OFFLINE_DOWNLOAD_PAGE_URL;
       offlineLink.removeAttribute?.('target');
-    }
-    const zipLink = this.$('offline-zip-link');
-    if (zipLink) {
-      zipLink.href = OFFLINE_ZIP_URL;
-      zipLink.removeAttribute?.('target');
     }
     const releaseLink = this.$('offline-release-link');
     if (releaseLink) {

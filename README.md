@@ -12,10 +12,9 @@
 
 ### 方式一：下载单文件 HTML 本地直开（弱网 / 离线最推荐）
 
-1. **国内免梯子首选（推荐）**：打开 **[⬇️ 国内免梯子高速下载页](https://codevoyager-docx.github.io/CHU-World/download.html)**，页面会自动并行从 jsDelivr 国内可直连节点拉取 4 个分片并校验拼回 **`CHU-World.html`**（约 43MB，无需翻墙、无需解压；若浏览器未自动弹出保存，点击页面里的蓝色「点击保存」按钮即可）。
-   - 想纯链接直接下载、不开下载页：点 **[ZIP 压缩包直链](https://codevoyager-docx.github.io/CHU-World/CHU-World.zip)**（走国内免梯子可达的 `github.io` CDN，约 31MB，浏览器原生直接下载不预览源码，下载后解压出 `CHU-World.html`）。
-   - 有梯子或 GitHub Release 直连稳定的用户，也可下 **[GitHub Release 原版 .html](https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)** 或在 [Releases 页面](https://github.com/CodeVoyager-docx/CHU-World/releases/tag/latest) 下载（随 `main` 更新自动同步）。不再使用第三方 ghproxy 镜像链接（实测开不开梯子都会失败或超时）。
-2. 将下载到本地电脑的 `CHU-World.html`（若下载的是 ZIP 包请先解压）**直接右键用 Chrome / Edge 浏览器打开、即可畅玩**
+1. 点击链接直接下载单文件离线包：**[⬇️ 下载 CHU-World.html](https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)**（也可在 [Releases 页面](https://github.com/CodeVoyager-docx/CHU-World/releases/tag/latest) 手动下载 `CHU-World.html`）。
+   - 国内下载慢或打不开时，使用国内加速通道：[国内加速下载](https://codevoyager-docx.github.io/CHU-World/download.html)。
+2. 将下载到本地电脑的 `CHU-World.html` **直接右键用 Chrome / Edge 浏览器打开、即可畅玩**
 
 > **注意**：
 >
@@ -112,14 +111,14 @@ npm run deploy
 
 仓库内置 `.github/workflows/release-and-pages.yml`：
 - **触发时机**：代码或资产 push 到 `main` 分支时自动触发（仅修改 `*.md` 文档不会触发），也可在 GitHub Actions 页面手动 `Run workflow`。
-- **自动完成四件事**：先跑 `npm test` 把关 → `npm run build:single` 构建 → ① 切 4 个分片并以单提交 orphan 方式强推 `offline-cdn` 分支，生成国内免梯子下载页 `dist/download.html` 与 `dist/CHU-World.zip`；② 以单提交 orphan 方式强推更新 `gh-pages`（GitHub Pages 在线版、下载页、ZIP 直链自动更新且分支历史不膨胀）；③ 更新固定 tag 为 `latest` 的滚动 Release，用最新 `CHU-World.html` 覆盖同名资产；④ 保证永久下载链接 `releases/download/latest/CHU-World.html` 与 `download.html` 永远对应最新离线包。
+- **自动完成**：push 到 `main` 后自动跑测试并重新构建，同时更新 `gh-pages` 在线版、国内加速下载页 `download.html` 和固定 `latest` Release 中的离线 `CHU-World.html`。
 - **权限要求**：Settings → Actions → General → Workflow permissions 需保持 **Read and write permissions**（本仓库已配置）。
 
 ### 打包分享与公网部署
 
 | 场景 | 需要发/传的东西 | 不需要发/传的东西 |
 | :--- | :--- | :--- |
-| **1. 发给朋友零门槛本地玩** | 国内免梯子直接发 `https://codevoyager-docx.github.io/CHU-World/download.html`（或 ZIP 直链 `.../CHU-World.zip`），或下载好的单个 **`CHU-World.html`** | 其余全部文件都不用 |
+| **1. 发给朋友零门槛本地玩** | 仅发下载链接或下载好的单个 **`CHU-World.html`**（国内朋友推荐发加速链接 `https://codevoyager-docx.github.io/CHU-World/download.html`） | 其余全部文件都不用 |
 | **2. 直接部署静态站点**（Cloudflare Pages / Netlify） | **只传 `dist/` 文件夹** | 其他所有文件和文件夹都不用 |
 | **3. 开源到 GitHub / 自动部署**（GitHub Actions / Pages / Release） | `src/`、`index.html`、`package.json`、`package-lock.json`、`vite.config.js`、`scripts/`、`.github/workflows/`、`启动 CHU-World.*`、`README.md`、实体 **`public/assets/`** | `CHU-World.html`（CI 构建产物）、`node_modules/`、`dist/`、`test-results/`、原始 68 段源 `*.html` |
 

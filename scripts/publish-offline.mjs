@@ -4,8 +4,7 @@
  * 1. 将根目录 CHU-World.html 切成 4 个 ~11MB 分片，作为单 commit orphan 分支 offline-cdn 强推（jsDelivr 拉取）；
  *    - 分片分支仅包含分片与 chunks.json（总树约 43MB，满足 jsDelivr 单文件 <20MB、包 <150MB 限制）
  *    - 下载页引用该 orphan commit 的精确 SHA（jsDelivr 按 commit SHA 永久缓存，绝无旧缓存串包）
- * 2. 生成纯静态 download.html（内嵌配置与多 CDN 流式拼接下载器），写入 dist/download.html；
- * 3. 生成 dist/CHU-World.zip（纯 Node deflate + CRC32，无需系统 zip 命令），供 Pages 原生直链下载兜底。
+ * 2. 生成纯静态 download.html（内嵌配置与多 CDN 流式拼接下载器），写入 dist/download.html。
  *
  * 用法：
  *   node scripts/publish-offline.mjs            正常推送 offline-cdn 分支并生成 dist 文件
@@ -16,7 +15,6 @@ import { createHash } from 'node:crypto';
 import {
   mkdtempSync, writeFileSync, rmSync, readFileSync, existsSync,
 } from 'node:fs';
-import zlib from 'node:zlib';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +28,6 @@ export const CHUNK_CDN_HOSTS = [
 ];
 export const RELEASE_DIRECT_URL = 'https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html';
 export const OFFLINE_DOWNLOAD_PAGE_URL = 'https://codevoyager-docx.github.io/CHU-World/download.html';
-export const OFFLINE_ZIP_URL = 'https://codevoyager-docx.github.io/CHU-World/CHU-World.zip';
 export const OFFLINE_CDN_BRANCH = 'offline-cdn';
 
 export function splitBufferIntoChunks(buffer, parts = DEFAULT_CHUNK_PARTS) {
@@ -45,76 +42,6 @@ export function splitBufferIntoChunks(buffer, parts = DEFAULT_CHUNK_PARTS) {
 
 export function sha256Hex(buf) {
   return createHash('sha256').update(buf).digest('hex');
-}
-
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-export function crc32(buf) {
-  let c = 0xffffffff;
-  for (let i = 0; i < buf.length; i++) c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-}
-
-/** 生成只含单个文件的合法 ZIP 压缩包（DEFLATE level 9 + UTF-8 文件名标志位）。 */
-export function createSingleFileZip(fileName, contentBuffer) {
-  const nameBytes = Buffer.from(fileName, 'utf8');
-  const compressed = zlib.deflateRawSync(contentBuffer, { level: 9 });
-  const crc = crc32(contentBuffer);
-
-  const localHeader = Buffer.alloc(30);
-  localHeader.writeUInt32LE(0x04034b50, 0);
-  localHeader.writeUInt16LE(20, 4);
-  localHeader.writeUInt16LE(0x0800, 6); // UTF-8 文件名
-  localHeader.writeUInt16LE(8, 8); // DEFLATE
-  localHeader.writeUInt16LE(0, 10);
-  localHeader.writeUInt16LE(0x0021, 12); // 固定日期 1980-01-01 保证可重复构建
-  localHeader.writeUInt32LE(crc, 14);
-  localHeader.writeUInt32LE(compressed.length, 18);
-  localHeader.writeUInt32LE(contentBuffer.length, 22);
-  localHeader.writeUInt16LE(nameBytes.length, 26);
-  localHeader.writeUInt16LE(0, 28);
-
-  const centralHeader = Buffer.alloc(46);
-  centralHeader.writeUInt32LE(0x02014b50, 0);
-  centralHeader.writeUInt16LE(20, 4);
-  centralHeader.writeUInt16LE(20, 6);
-  centralHeader.writeUInt16LE(0x0800, 8);
-  centralHeader.writeUInt16LE(8, 10);
-  centralHeader.writeUInt16LE(0, 12);
-  centralHeader.writeUInt16LE(0x0021, 14);
-  centralHeader.writeUInt32LE(crc, 16);
-  centralHeader.writeUInt32LE(compressed.length, 20);
-  centralHeader.writeUInt32LE(contentBuffer.length, 24);
-  centralHeader.writeUInt16LE(nameBytes.length, 28);
-  centralHeader.writeUInt32LE(0, 30); // offset 30..31 extra len = 0、32..33 comment len = 0
-  centralHeader.writeUInt16LE(0, 34); // disk start
-  centralHeader.writeUInt16LE(0, 36); // internal attrs
-  centralHeader.writeUInt32LE(0, 38); // external attrs
-  centralHeader.writeUInt32LE(0, 42); // local header offset
-  // 上面 centralHeader.writeUInt32LE(0, 30) 覆盖了 offset 28 起的 4 字节，但 offset 30/32 的 extra/comment len 保持 0
-
-  const localPart = Buffer.concat([localHeader, nameBytes, compressed]);
-  const centralPart = Buffer.concat([centralHeader, nameBytes]);
-
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(0, 4);
-  eocd.writeUInt16LE(0, 6);
-  eocd.writeUInt16LE(1, 8);
-  eocd.writeUInt16LE(1, 10);
-  eocd.writeUInt32LE(centralPart.length, 12);
-  eocd.writeUInt32LE(localPart.length, 16);
-  eocd.writeUInt16LE(0, 20);
-
-  return Buffer.concat([localPart, centralPart, eocd]);
 }
 
 export function buildDownloadPageHtml(config) {
@@ -162,7 +89,6 @@ export function buildDownloadPageHtml(config) {
       </div>
       <div class="links">
         不想用本页拼接？备用原生直链：
-        <a href="./CHU-World.zip">ZIP 压缩包直链（免脚本原生下载，约 31MB，解压即得 HTML）</a>
         <a href="${config.releaseDirectUrl}">GitHub Release 原版 .html（有梯子推荐）</a>
         <a href="https://ghproxy.net/${config.releaseDirectUrl}">第三方加速 .html 直链（备选）</a>
       </div>
@@ -376,10 +302,8 @@ export async function buildOfflineArtifacts({ pushBranch = true, repoRoot = root
     };
     const distDir = path.join(repoRoot, 'dist');
     writeFileSync(path.join(distDir, 'download.html'), buildDownloadPageHtml(config), 'utf8');
-    const zipBuf = createSingleFileZip('CHU-World.html', htmlBuf);
-    writeFileSync(path.join(distDir, 'CHU-World.zip'), zipBuf);
-    console.log(`[offline-cdn] 已生成 dist/download.html 与 dist/CHU-World.zip（zip ${(zipBuf.length / 1048576).toFixed(2)} MB）`);
-    return { commit, config, zipSize: zipBuf.length };
+    console.log('[offline-cdn] 已生成 dist/download.html');
+    return { commit, config };
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
     rmSync(tempIndex, { force: true });
