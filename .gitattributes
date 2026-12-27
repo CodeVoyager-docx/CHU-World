@@ -1,1 +1,4 @@
 CHU-World.html linguist-generated=true
+*.command text eol=lf
+*.mjs text eol=lf
+*.bat -text
