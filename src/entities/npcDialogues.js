@@ -624,7 +624,14 @@ export function getNpcProfile(role, rng, index = 0) {
   }
 }
 
+const LUCKIN_LINES = [
+  '欢迎来瑞幸咖啡！今天想试试生椰拿铁吗？',
+  '喜欢果香的话，可以试试橙 C 美式。',
+  '取餐台在右手边，窗边还有空位，坐一会儿吧。',
+];
+
 export function getNpcDialogue(npc, context = {}) {
+  if (npc.topic === 'luckin') return LUCKIN_LINES[(npc.lineOffset ?? 0) % LUCKIN_LINES.length];
   const rng = () => ((Math.sin(((npc.lineOffset ?? 0) + 1) * 12.9898 + (npc.seed ?? 1) * 78.233) * 43758.5453) % 1 + 1) % 1;
   const { timeOfDay = 'day', weather = 'clear', clockMinutes = null } = context;
 

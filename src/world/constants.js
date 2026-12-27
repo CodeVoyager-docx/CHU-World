@@ -17,6 +17,27 @@ export const SPAWN_POINT = Object.freeze({
   label: '逸夫图书馆南广场',
 });
 
+// [466] 门槛中心。铺面与街区轴线相差 1.59°，局部 +Y 进店。
+export const LUCKIN = { key: 'B1202005649', x: 427.6045, y: 285.1296, angle: 0.412 };
+export function luckinPoint(u, v, z) {
+  const { x, y, angle } = LUCKIN;
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [x + u * c - v * s, y + u * s + v * c, z];
+}
+
+export const ANNIVERSARIES = [
+  { name: '逸夫图书馆南广场', x: -1, y: 61.5, z: 0.105, angle: 0 },
+  { name: '公路学院草坪', x: -994, y: -23, z: 0.021, angle: Math.PI / 2 },
+  { name: '南校门迎宾广场', x: 11.5, y: -222, z: 0.178, angle: 0 },
+  { name: '1951 商业街南侧', x: 458.1, y: 256, z: 0.021, angle: 0.44 },
+];
+
+export const COMMUNITY_PLAZA = { x: -1107, y: 111, width: 22, depth: 54 };
+export function inCommunityPlaza(x, y) {
+  const p = COMMUNITY_PLAZA;
+  return Math.abs(x - p.x) <= p.width / 2 && Math.abs(y - p.y) <= p.depth / 2;
+}
+
 export const CAMPUS_CENTER = Object.freeze({ x: -315, y: 72, z: 0 });
 
 export const BIKE_STATIONS = Object.freeze([

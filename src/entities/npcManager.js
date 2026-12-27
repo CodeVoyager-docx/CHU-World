@@ -10,7 +10,7 @@
  * - 支持玩家-NPC 柔性分离碰撞与多轮对话卡片互动
  */
 import * as THREE from 'three';
-import { SHUTTLE_STOPS } from '../world/constants.js';
+import { LUCKIN, luckinPoint, SHUTTLE_STOPS } from '../world/constants.js';
 import { roomPoint } from '../world/campusIndex.js';
 import {
   OUTFIT_CONFIGS,
@@ -794,6 +794,9 @@ export class NpcManager {
     const pedestrian = list === this.npcs && (behavior === 'walk' || behavior === 'follow');
     const safe = zOverride !== null ? { x, y } : this._findSafePaved(x, y, 0.55, pedestrian);
     const cfg = this._buildCharacterCfg(role, index);
+    if (topic === 'luckin') Object.assign(cfg, {
+      top: 0xffffff, accent: 0x142e6e, cap: 0x10285b, hasBaseballCap: true, hairStyle: 'short',
+    });
     if (deskProp) cfg.deskProp = deskProp;
     // Round 8 (U-16)：全部 NPC 开启模块级共享材质池，千人规模材质总数压至 <80
     const character = createStylizedCharacter(cfg, { sharedMaterials: true });
@@ -805,6 +808,10 @@ export class NpcManager {
 
     const npcTopic = topic ?? classifyDialogueTopic(safe.x, safe.y);
     const profile = createNpcPersistentProfile(role, this.rng, index, safe);
+    if (topic === 'luckin') {
+      profile.name = index === 0 ? '瑞幸咖啡师 · 小许' : '瑞幸咖啡师 · 阿宁';
+      profile.roleBadge = '瑞幸咖啡 · 1951 店';
+    }
     // 约 50% NPC 安静专注做自己的事（不主动冒泡/搭话），约 50% 可对话；咖啡师/宿管固定可对话
     const isTalkative = talkative !== null
       ? Boolean(talkative)
@@ -1422,6 +1429,16 @@ export class NpcManager {
       }
       return { x: px, y: py };
     };
+
+    if (siteId === LUCKIN.key && (floor?.level ?? 1) === 1) {
+      [-1.35, 0.95].forEach((u, index) => {
+        const [x, y] = luckinPoint(u, 4.63);
+        this._spawnNpc({
+          x, y, zOverride: 0.32, heading: Math.PI - LUCKIN.angle, behavior: 'chat',
+          role: 'barista', topic: 'luckin', speed: 0, index, list: this.indoorNpcs,
+        });
+      });
+    }
 
     if (siteId === 'MAKER_CAFE') {
       this._spawnNpc({ x: -118.7, y: -69.5, zOverride: fz, heading: Math.PI, behavior: 'chat', role: 'barista', topic: 'cafe', speed: 0, index: 1, list: this.indoorNpcs });
@@ -2585,6 +2602,13 @@ export class NpcManager {
     let best = null;
     let bestDist = maxDistance;
     for (const npc of pool) {
+      if (npc.topic === 'luckin') {
+        // 隔墙另一侧是肯德基，不能隔着墙点单。
+        const dx = px - LUCKIN.x, dy = py - LUCKIN.y;
+        const u = dx * Math.cos(LUCKIN.angle) + dy * Math.sin(LUCKIN.angle);
+        const v = dy * Math.cos(LUCKIN.angle) - dx * Math.sin(LUCKIN.angle);
+        if (v < 0 || v > 5.5 || u < -4.2 || u > 4.2 - 0.092 * v) continue;
+      }
       if (!npc.talkative) continue; // ~50% NPC 专注自己的事，不强行搭话！
       // Bugfix：正在骑车或开车的 NPC 靠近时优先走抢车交互，不触发站立聊天抢占按 F
       if (npc.behavior === 'cycle' || npc.behavior === 'drive_car') continue;
@@ -2619,6 +2643,7 @@ export class NpcManager {
       roleBadge: npc.roleBadge,
       text: npc.line,
       canContinue: true,
+      luckin: npc.topic === 'luckin',
       specialAction: npc.role === 'barista' ? 'order_coffee' : null,
       toString: () => npc.line,
     };

@@ -487,6 +487,27 @@ async function run() {
   await waitState(s => s.mode === 'roam', { timeout: 3000 });
   pass('7. 图三折廊台阶 + 图四明远创客咖啡 + 咖啡师多轮对话卡片通过', `corridorZ=${corridorSt.position[2].toFixed(2)}m, cafeNpcs=${cafeSt.indoorNpcCount}`);
 
+  await page.keyboard.press('m');
+  const search = page.locator('#map-search-input');
+  await search.fill('75周年');
+  check(await page.locator('[data-map-search]').count() === 4, '校庆雕塑应有四处');
+  await search.fill('luckin');
+  await page.locator('[data-map-search]').first().click();
+  await waitState(s => s.mode === 'indoor-roam' && s.interactPrompt.includes('咖啡师'), { label: '瑞幸进店' });
+  await focusCanvas();
+  await page.keyboard.press('f');
+  const order = page.locator('#npc-dialog-special');
+  await order.waitFor({ state: 'visible' });
+  check((await order.textContent()).includes('生椰拿铁'), '瑞幸点单不应显示明远创客咖啡菜单');
+  await page.evaluate(() => window.__CHUWorld.setCursorVisible(true));
+  await order.click();
+  check((await page.locator('#npc-dialog-text').textContent()).includes('生椰拿铁好啦'), '瑞幸未出杯');
+  await screenshot('stage2-luckin.png');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { label: '瑞幸离店' });
+  pass('Stage 2 · 校庆搜索、瑞幸进店与点单通过');
+
   const finalState = await getState();
   check(finalState.tickErrorCount === 0, '运行期出现 tick 异常', String(finalState.tickErrorCount));
   check(errors.length === 0, '运行期出现 pageerror / console.error', errors.slice(0, 5).join(' | '));

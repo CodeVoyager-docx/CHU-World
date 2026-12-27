@@ -6,7 +6,7 @@
  * - 支持动态 NPC 柔性分离碰撞回调 dynamicActorsProvider
  * - 东门/校园电子围栏零弹飞：inset=0.02m + 精确法线切向滑动
  */
-import { SITE_BOUNDARY_ID, SPAWN_POINT } from '../world/constants.js';
+import { inCommunityPlaza, SITE_BOUNDARY_ID, SPAWN_POINT } from '../world/constants.js';
 
 const EPS = 1e-8;
 const DRIVABLE_HIGHWAYS = new Set(['residential', 'service', 'pedestrian', 'footway', 'unclassified', 'tertiary', 'secondary', 'path']);
@@ -270,6 +270,7 @@ export class CollisionWorld {
 
   /** 判断点是否位于草坪/花坛内部（供 NPC 生成与路径规避，防止站进 21A 草丛）。 */
   isInGrass(x, y, margin = 0.4) {
+    if (inCommunityPlaza(x, y)) return false;
     for (let i = 0; i < this.grassPolys.length; i++) {
       const g = this.grassPolys[i];
       const b = g.bounds;

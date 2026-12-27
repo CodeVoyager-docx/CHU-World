@@ -490,7 +490,7 @@ export class Hud {
     if (spBtn) {
       if (dialog.specialAction === 'order_coffee') {
         spBtn.hidden = false;
-        spBtn.textContent = '点一杯桂花拿铁';
+        spBtn.textContent = dialog.luckin ? '点一杯生椰拿铁' : '点一杯桂花拿铁';
       } else {
         spBtn.hidden = true;
       }

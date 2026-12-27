@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { ByteProgressMeter, decodeChunk } from './assetLoader.js';
-import { BIKE_STATIONS } from './constants.js';
+import { BIKE_STATIONS, inCommunityPlaza } from './constants.js';
 import { BvhWorldCollider } from '../physics/bvhCollider.js';
 import {
   carveCanteenStructures,
@@ -1302,6 +1302,25 @@ export class CampusRenderer {
         }
         if (removed) ind = out;
       }
+      // 鸿远一区北门。只退化门厅内侧封板和踢脚，不移动玻璃雨棚或改变 LOD 分界。
+      if (spec.name === 'WH1 · 外墙与屋面') {
+        ind = ind.slice();
+        const [cx, cy, cz] = spec.c;
+        for (let i = 0; i < ind.length; i += 3) {
+          const p = ind[i] * 4;
+          const rgb = (colors[p] << 16) | (colors[p + 1] << 8) | colors[p + 2];
+          const mat = colors[p + 3];
+          if (!(mat === 9 && (rgb === 0x514f50 || rgb === 0x999b99)) && !(mat === 7 && rgb === 0x475362)) continue;
+          let j = i;
+          for (; j < i + 3; j++) {
+            const v = ind[j] * 3;
+            const x = xyz[v] + cx, y = xyz[v + 1] + cy, z = xyz[v + 2] + cz;
+            if (x < -507.45 || x > -500.90 || y < -77.08 || y > -76.68 ||
+                z < 0.30 || z > (rgb === 0x999b99 ? 0.72 : 3.85)) break;
+          }
+          if (j === i + 3) ind[i + 1] = ind[i + 2] = ind[i];
+        }
+      }
       // 图四：精确裁剪 1951 5号楼（街口便利店）嵌入楼梯及周边通道的货架/隔断三角面
       // 关键修复：使用建筑局部坐标（xyz + c），彻底消除 0.4398 rad 旋转偏移导致货架未删干净！
       if (spec.g === 'inside' && /一九五一 5 号楼 · 首层室内/.test(spec.name || '')) {
@@ -1313,7 +1332,13 @@ export class CampusRenderer {
           const lx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3 + c0[0];
           const ly = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + c0[1];
           const lz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3 + c0[2];
-          if (lx >= 14.5 && lx <= 22.2 && ly >= 27.5 && ly <= 39.2 && lz >= 0.25 && lz <= 4.50) {
+          const p = out[i] * 4;
+          const rgb = (colors[p] << 16) | (colors[p + 1] << 8) | colors[p + 2];
+          const tube = (rgb === 0xfff7ee || rgb === 0xf0ede4) && lz >= 3.9 && lz <= 4.22;
+          // 原货架范围也覆盖了第二盏店内灯的一部分，灯具只按垂直投影判断。
+          const remove = tube ? 0.9129 * lx - 0.4082 * ly >= 1.5
+            : lx >= 14.5 && lx <= 22.2 && ly >= 27.5 && ly <= 39.2 && lz >= 0.25 && lz <= 4.50;
+          if (remove) {
             out[i + 1] = out[i];
             out[i + 2] = out[i];
             removed++;
@@ -1694,7 +1719,7 @@ export class CampusRenderer {
         continue;
       }
       // Round 9 Stage 2 (#5)：剔除挡在树蕙园西南外部楼梯口底部的银杏树 [606] ti=794（渲染、树冠卡、树干碰撞同步移除）
-      if (spec.g === 'leaves' && Math.hypot(px - 477.60, py - 39.99) < 1.2) {
+      if (spec.g === 'leaves' && (inCommunityPlaza(px, py) || Math.hypot(px - 477.60, py - 39.99) < 1.2)) {
         continue;
       }
 

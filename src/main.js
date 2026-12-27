@@ -3,6 +3,7 @@ import './styles/main.css';
 import { AssetLoader } from './world/assetLoader.js';
 import { BootWatchdog } from './world/bootWatchdog.js';
 import { CampusRenderer } from './world/campusRenderer.js';
+import { buildLuckinBvhTriangles } from './world/campusDisplays.js';
 import { buildCampusAdditions, buildCanteen2FBvhTriangles } from './world/campusAdditions.js';
 import { buildCorridorBvhTriangles } from './world/mingyuanCorridorCurve.js';
 import { DormAndClassroomManager } from './world/dormAndClassroom.js';
@@ -1550,7 +1551,7 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   let spawnY = seamlessInPlace ? app.player.y : f.y;
   let spawnZ = seamlessInPlace ? app.player.z : f.z;
   let spawnYaw = seamlessInPlace ? controller.yaw : f.yaw;
-  let floorLabelName = f.name;
+  let floorLabelName = door?.doorId?.endsWith('-luckin') ? '瑞幸咖啡' : f.name;
 
   const isTeaching = /^(W[MXH]|WT)/.test(siteId);
   let matchedDoor = door;
@@ -1754,7 +1755,7 @@ function exitIndoor({ announce = true, transition = false, exitDoor = null, seam
   if (announce && !seamlessInPlace) hud.toast(exitDoor?.label ? `已从${exitDoor.label}回到室外` : '已回到室外');
 }
 
-function teleportTo({ x, y, label = '安全落点', siteId = null, instant = false } = {}) {
+function teleportTo({ x, y, yaw, label = '安全落点', siteId = null, instant = false } = {}) {
   if (!app.ready || !collision || !elevation) return false;
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
 
@@ -1777,7 +1778,7 @@ function teleportTo({ x, y, label = '安全落点', siteId = null, instant = fal
   if (app.mode === 'indoor-roam') exitIndoor({ announce: false });
 
   let safe = null;
-  let facingYaw = controller.yaw;
+  let facingYaw = yaw ?? controller.yaw;
   if (siteId) {
     const site = index.byId.get(siteId);
     if (site) {
@@ -1988,10 +1989,13 @@ function openOrAdvanceNpcDialog(npc) {
     onNext: () => openOrAdvanceNpcDialog(npc),
     onSpecial: () => {
       if (res.specialAction === 'order_coffee') {
-        hud.toast('☕ 点了一杯「渭水桂花拿铁」！祝你在明远湖畔灵感满满～', { tone: 'success', duration: 3200 });
+        const message = res.luckin ? '☕ 瑞幸咖啡 · 生椰拿铁已出杯，请到右侧取餐。'
+          : '☕ 点了一杯「渭水桂花拿铁」！祝你在明远湖畔灵感满满～';
+        hud.toast(message, { tone: 'success', duration: 3200 });
         hud.showNpcDialog({
           ...res,
-          text: '好嘞！这是刚萃取的双份桂花拿铁，拉花是彩虹桥图案哦，请慢用～',
+          text: res.luckin ? '你的生椰拿铁好啦！椰乳沉在杯底，喝之前先摇一摇。'
+            : '好嘞！这是刚萃取的双份桂花拿铁，拉花是彩虹桥图案哦，请慢用～',
           specialAction: null,
         }, {
           onNext: () => openOrAdvanceNpcDialog(npc),
@@ -3411,6 +3415,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
         const canteen2f = buildCanteen2FBvhTriangles();
         bvh.addRawFloorTriangles(canteen2f.floorTriangles);
         bvh.addRawTriangles(canteen2f.wallTriangles);
+        bvh.addRawTriangles(buildLuckinBvhTriangles());
       },
     },
   );
@@ -3527,7 +3532,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
     index,
     callbacks: {
       onTeleport: info => teleportTo(info),
-      onEnterIndoor: (key, opts) => enterBuilding(key, null, { source: 'ui', ...(opts ?? {}) }),
+      onEnterIndoor: (key, stop) => enterBuilding(key, stop?.eye ? stop : null, { source: 'ui' }),
       onClose: handleModalClosed,
     },
   });

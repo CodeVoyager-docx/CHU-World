@@ -5,7 +5,9 @@ import * as THREE from 'three';
 
 import { decodeChunk } from '../../src/world/assetLoader.js';
 import { createCampusIndex } from '../../src/world/campusIndex.js';
-import { ENTERABLE_ID_SET } from '../../src/world/constants.js';
+import { CampusRenderer } from '../../src/world/campusRenderer.js';
+import { buildLuckinBvhTriangles } from '../../src/world/campusDisplays.js';
+import { ENTERABLE_ID_SET, luckinPoint } from '../../src/world/constants.js';
 import { createCollisionWorld } from '../../src/physics/collision.js';
 import { BvhWorldCollider } from '../../src/physics/bvhCollider.js';
 import { createElevationField } from '../../src/world/elevation.js';
@@ -388,5 +390,84 @@ describe('Round 9 Stage 2 · #10 宿舍楼梯围栏防穿模实体护栏与侧�
     });
     expect(pDown.x).toBeGreaterThan(0.05);
     expect(pDown.z).toBeCloseTo(4.68, 2);
+  });
+});
+
+describe('Stage 2 · 入口清障、瑞幸与校庆地标', () => {
+  it('真实资产裁剪保留 LOD 分界、室内两盏灯和门框', () => {
+    const assets = loadGeoSpecs([66, 511, 602, 603, 604, 605, 606]);
+    const rendered = new Map();
+    const renderer = {
+      scene: new THREE.Scene(), core: {}, meta, nodes: [], specCount: 0, totalTriangles: 0,
+      flowerAnchors: [], staticPropObstacles: [], activityObstacles: [],
+      materials: { pane: [] }, _surfaceMaterial: () => new THREE.MeshBasicMaterial(),
+      bvhCollider: { addSpecMesh(spec, xyz, ind) { rendered.set(spec.name, ind); } },
+    };
+    let trees = 0, kept = 0;
+    for (const [id, { spec, xyz, col, ind }] of assets) {
+      // 仅统计社区所在纬度带，排除既有的树蕙园楼梯口过滤。
+      const asset = id < 602 ? spec : { ...spec, t: spec.t.filter(([, y]) => y >= 84 && y <= 138) };
+      CampusRenderer.prototype._addSpec.call(renderer, asset, xyz, col, ind);
+      if (id >= 602) {
+        trees += asset.t.length;
+        kept += renderer.nodes.filter(n => n.spec === asset).reduce((n, item) => n + item.mesh.count, 0);
+      }
+    }
+    expect(trees - kept).toBe(13);
+    const wall = assets.get(66);
+    const carved = rendered.get(wall.spec.name);
+    expect(carved.length).toBe(wall.ind.length);
+    let panels = 0;
+    for (let i = 0; i < wall.spec.cuts[0]; i += 3) {
+      if (carved[i] === carved[i + 1] && wall.ind[i] !== wall.ind[i + 1]) panels++;
+    }
+    expect(panels).toBe(22);
+
+    const { spec, xyz, col, ind } = assets.get(511);
+    const out = rendered.get(spec.name);
+    expect(out.length).toBe(ind.length);
+    let inside = 0, stair = 0;
+    for (let i = 0; i < ind.length; i += 3) {
+      if (out[i] === out[i + 1]) continue;
+      const p = out[i] * 4;
+      const rgb = col.subarray(p, p + 3).join(',');
+      if (rgb !== '255,247,238' && rgb !== '240,237,228') continue;
+      const [x, y, z] = spec.c.map((v, k) => v + xyz[out[i] * 3 + k]);
+      if (z < 3.90 || z > 4.22) continue;
+      if (0.9129 * x - 0.4082 * y >= 1.5) stair++;
+      else inside++;
+    }
+    expect([inside, stair]).toEqual([48, 0]);
+  });
+
+  it('店门可进，隔断与吧台挡住室内胶囊，校庆点位朝向各自雕塑', () => {
+    const index = createCampusIndex(meta);
+    const collision = createCollisionWorld(meta.data);
+    const indoor = new IndoorManager(null, index, collision);
+    const shop = index.search('瑞幸')[0];
+    expect(index.search('luckin')[0]).toBe(shop);
+    expect(index.getIndoorAccess(shop.buildingKey).stops).toContain(shop.stop);
+    expect(indoor.getDoorsForSite(shop.buildingKey).some(d => d.label === '瑞幸咖啡正门')).toBe(true);
+    const bvh = new BvhWorldCollider();
+    bvh.addRawTriangles(buildLuckinBvhTriangles());
+    bvh.build();
+    const hit = (x, y) => bvh.resolveCapsule(...luckinPoint(x, y, 0.31), 0.42, 1.65, { indoor: true }).hit;
+    expect(hit(0, 0)).toBe(false);
+    expect(hit(0, 3.2)).toBe(true);
+    expect(hit(0, 5.4)).toBe(true);
+    bvh.dispose();
+    const additions = buildCampusAdditions({ scene: new THREE.Scene() }, collision);
+    const photos = index.search('75周年');
+    expect(photos).toHaveLength(4);
+    expect(index.sites).toHaveLength(130);
+    for (const item of photos) {
+      const prop = collision.obstacles.get(item.id);
+      expect(prop.heading).toBe(item.yaw);
+      expect(item.x + Math.sin(item.yaw) * 4.5).toBeCloseTo(prop.x);
+      expect(item.y + Math.cos(item.yaw) * 4.5).toBeCloseTo(prop.y);
+      expect(collision.isSafe(item.x, item.y, 1.8)).toBe(true);
+    }
+    expect(collision.isInGrass(-1097, 100)).toBe(false);
+    additions.dispose();
   });
 });
