@@ -10,7 +10,13 @@
 
 ## 打开方式（任选其一）
 
-### 方式一：下载单文件 HTML 本地直开（弱网 / 离线最推荐）
+### 方式一：GitHub Pages 在线打开
+
+- 直接访问在线地址：<https://codevoyager-docx.github.io/CHU-World/>（Mac 用户建议使用 Chrome 或 Edge 浏览器）
+- 2.0 版本内置 4 路并发、真实字节进度、单文件传输停滞自动重试（15s 无数据）与持久缓存；若全连接 25s 无任何数据或总加载超 90s，会自动弹出「重试加载 / 下载离线单文件」提示，不会无限卡在加载进度条。
+- 若希望自建国内访问更快的在线站点，可将 `npm run build` 产出的 `dist/` 文件夹直接托管至 **Cloudflare Pages** / Netlify 等静态托管平台（无需额外后端配置）。
+
+### 方式二：下载单文件 HTML 本地直开（弱网 / 离线最推荐）
 
 1. 点击链接直接下载单文件离线包：**[⬇️ 下载 CHU-World.html](https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html)**（也可在 [Releases 页面](https://github.com/CodeVoyager-docx/CHU-World/releases/tag/latest) 手动下载 `CHU-World.html`）。
    - 国内下载慢或打不开时，使用国内加速通道：[国内加速下载](https://codevoyager-docx.github.io/CHU-World/download.html)。
@@ -22,13 +28,6 @@
 >
 > - 请将 `CHU-World.html` **下载到本地后再用浏览器打开**，不要在浏览器标签页或 GitHub 网页中直接在线预览。
 >
->   
-
-### 方式二：GitHub Pages 在线打开
-
-- 直接访问在线地址：<https://codevoyager-docx.github.io/CHU-World/>（Mac 用户建议使用 Chrome 或 Edge 浏览器）
-- 2.0 版本内置 4 路并发、真实字节进度、单文件传输停滞自动重试（15s 无数据）与持久缓存；若全连接 25s 无任何数据或总加载超 90s，会自动弹出「重试加载 / 下载离线单文件」提示，不会无限卡在加载进度条。
-- 若希望自建国内访问更快的在线站点，可将 `npm run build` 产出的 `dist/` 文件夹直接托管至 **Cloudflare Pages** / Netlify 等静态托管平台（无需额外后端配置）。
 
 ---
 
