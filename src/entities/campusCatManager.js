@@ -6,6 +6,7 @@
  * - 修复 72m 休眠分支冻结 bubbleTimer 问题，远离视野时气泡计时照常衰减
  */
 import * as THREE from 'three';
+import { CharacterGroup } from './stylizedCharacter.js';
 import { isPointOnCorridorDeck } from '../world/mingyuanCorridorCurve.js';
 
 const SHARED_CAT_BOX = new THREE.BoxGeometry(1, 1, 1);
@@ -161,7 +162,7 @@ const MEOW_LINES = [
 ];
 
 function makeCatMesh(breed, index = 0) {
-  const root = new THREE.Group();
+  const root = new CharacterGroup();
   const mats = getBreedMaterials(breed);
   const bodyMat = mats.body;
   const patchMat = mats.patch;

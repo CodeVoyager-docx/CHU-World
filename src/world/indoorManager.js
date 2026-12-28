@@ -433,7 +433,7 @@ export class IndoorManager {
     }
     if (site.id === LUCKIN.key) {
       const [ox, oy] = luckinPoint(0, -0.7);
-      const [sx, sy] = luckinPoint(0, 1.55);
+      const [sx, sy] = luckinPoint(0, LUCKIN.entryDepth);
       addDoor('luckin', '瑞幸咖啡正门', false, ox, oy, 0.31, -LUCKIN.angle, 0.80, {
         lineX: LUCKIN.x, lineY: LUCKIN.y, enterHalfW: 0.78, outsideTol: 0.06, insideTol: 0.85,
         spawnX: sx, spawnY: sy, entryLevel: 1,

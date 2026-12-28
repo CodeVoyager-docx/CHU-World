@@ -55,6 +55,42 @@ describe('Stage 1 · 全校静态单车与电动车', () => {
     expect(renderer.bvhCollider.addSpecMesh.mock.calls[0][3].map(m => m.elements[12])).toEqual([1, 3]);
   });
 
+  it('修远三区七辆单车沿路缘停放，步道中线双向通行，归位后不再占道', () => {
+    const renderer = {
+      ...bikeRenderer(), meta, core: {}, nodes: [], specCount: 0, totalTriangles: 0,
+      _excludedBikes: buildBikeExclusions(meta), _surfaceMaterial: () => new THREE.MeshBasicMaterial(),
+      bvhCollider: { addSpecMesh() {} },
+    };
+    for (const spec of meta.items.filter(s => s.g === 'bike')) {
+      CampusRenderer.prototype._addSpec.call(renderer, spec,
+        new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), new Uint8Array(12), new Uint16Array([0, 1, 2]));
+    }
+    const bikes = renderer.vehicleRegistry.bikes;
+    expect(bikes).toHaveLength(931);
+    const row = bikes.filter(b => Math.abs(b.x + 296.45) < 5 && Math.abs(b.y - 20) < 5).sort((a, b) => a.y - b.y);
+    expect(row).toHaveLength(7);
+    for (const [i, b] of row.entries()) {
+      expect(b.x).toBeCloseTo(-293.8);
+      expect(b.y).toBeCloseTo(20 + (i - 3) * 1.15);
+      expect(b.heading).toBeCloseTo(Math.PI / 2);
+      expect(b.mesh.instanceMatrix.getComponent(b.slotIndex, 12)).toBeCloseTo(b.homeMatrix[12]);
+    }
+    const world = createCollisionWorld(meta.data);
+    const vm = new VehicleManager(renderer, world);
+    const bike = row[3];
+    vm.enterCandidate(vm.findNearestInteractable(bike.x, bike.y));
+    expect(bike.occupied).toBe(true);
+    vm.exitActive({ sound: false });
+    vm.update(15, bike);
+    expect(world.obstacles.get(bike.id)).toMatchObject({ x: bike.x, y: bike.y, enabled: true });
+    for (const dir of [1, -1]) {
+      const path = world.moveCircle(-296.45, 20 - dir * 5, 0, dir * 10, 0.42);
+      expect(path.hit).toBe(false);
+      expect(path.y).toBeCloseTo(20 + dir * 5);
+    }
+    vm.dispose();
+  });
+
   it('24 种原版模板保留 931 辆，原车无首尾相接，10 处增补车队严格垂直并排', () => {
     const excluded = buildBikeExclusions(meta);
     const bikes = [];

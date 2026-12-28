@@ -163,8 +163,28 @@ async function run() {
   const locked = await waitState(s => s.pointerLocked && !s.cursorVisible, { label: '开始漫游锁定画布' });
   await waitState(s => s.frameCount >= locked.frameCount + 3);
   async function checkStopped(label) {
-    const end = await getState();
-    const idle = await waitState(s => s.frameCount >= end.frameCount + 8);
+    // Windows 在无头模式下仍可能收到系统鼠标位移。从最后一次实际输入开始连续检查 8 帧。
+    const [end, idle] = await page.evaluate(async () => {
+      const read = window.__CHUWorld.getState;
+      let start = read();
+      const reset = e => {
+        if (e.isTrusted && (e.movementX || e.movementY)) start = read();
+      };
+      document.addEventListener('mousemove', reset);
+      try {
+        const deadline = performance.now() + 15000;
+        while (performance.now() < deadline) {
+          await new Promise(requestAnimationFrame);
+          const now = read();
+          if (now.yaw !== start.yaw || now.pitch !== start.pitch || now.frameCount >= start.frameCount + 8) {
+            return [start, now];
+          }
+        }
+        throw new Error('未获得连续 8 帧无鼠标输入的观测窗口');
+      } finally {
+        document.removeEventListener('mousemove', reset);
+      }
+    });
     check(idle.yaw === end.yaw && idle.pitch === end.pitch, label, JSON.stringify([end.yaw, end.pitch, idle.yaw, idle.pitch]));
   }
   const rotation = await page.evaluate(() => {
@@ -504,8 +524,28 @@ async function run() {
   check((await page.locator('#npc-dialog-text').textContent()).includes('生椰拿铁好啦'), '瑞幸未出杯');
   await screenshot('stage2-luckin.png');
   await page.keyboard.press('Escape');
+  const shop = await getState();
+  const doors = await page.evaluate(id => window.__CHUWorld.doorsFor(id), shop.indoorBuilding);
+  const exit = doors.find(d => d.label === '瑞幸咖啡正门').returnPos;
+  await page.locator('[data-floor-idx="1"]').click();
+  await waitState(s => s.indoorFloor === '2F', { label: '瑞幸上楼' });
+  await page.locator('[data-floor-idx="0"]').click();
+  await waitState(s => s.indoorFloor === '1F' && s.interactPrompt.includes('咖啡师'), { label: '回到瑞幸' });
   await page.keyboard.press('Escape');
-  await waitState(s => s.mode === 'roam', { label: '瑞幸离店' });
+  const left = await waitState(s => s.mode === 'roam', { label: '瑞幸离店' });
+  check(Math.hypot(left.position[0] - exit.x, left.position[1] - exit.y) < 0.5, '离店应回到瑞幸门外');
+  await page.evaluate(id => {
+    const api = window.__CHUWorld;
+    const door = api.doorsFor(id).find(d => d.label === '瑞幸咖啡正门');
+    api.enterBuilding(id, null, { door });
+  }, shop.indoorBuilding);
+  await waitState(s => s.interactPrompt.includes('咖啡师'), { label: '从瑞幸店门进入后原地可点单' });
+  await focusCanvas();
+  await page.keyboard.press('f');
+  await waitState(s => s.activeDialog?.role === 'barista', { label: '进店松手后按 F' });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { label: '正门进出瑞幸' });
   pass('Stage 2 · 校庆搜索、瑞幸进店与点单通过');
 
   const finalState = await getState();

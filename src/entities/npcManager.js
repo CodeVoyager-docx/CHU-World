@@ -2670,9 +2670,16 @@ export class NpcManager {
       npc.y = ldr.y;
     }
     npc.heading = ldr.heading;
-    if (!this._indoorMode) {
-      npc.z = this.elevation?.sample?.(npc.x, npc.y, npc.z) ?? 0;
+    // 编队位置逐帧同步，地面高度从上次采样点累计移动半米才刷新。
+    if (this._indoorMode) return;
+    if (npc._followGroundX != null) {
+      const dx = npc.x - npc._followGroundX;
+      const dy = npc.y - npc._followGroundY;
+      if (dx * dx + dy * dy < 0.25) return;
     }
+    npc.z = this.elevation?.sample?.(npc.x, npc.y, npc.z) ?? 0;
+    npc._followGroundX = npc.x;
+    npc._followGroundY = npc.y;
   }
 
   update(dt, playerPos, camera, viewportW = 1280, viewportH = 720, enabled = true) {
@@ -2737,6 +2744,7 @@ export class NpcManager {
 
       // Tier 2 远景代理交由 _farProxyMesh 单批绘制，直接隐藏独立 character.root 与 bikeMesh 降 Draw Call！
       const showFullMesh = (this._indoorMode || this._outdoorVisible) && (lodTier <= 1);
+      const justVisible = showFullMesh && !npc.character.root.visible;
       npc.character.root.visible = showFullMesh;
       if (npc.bikeMesh) npc.bikeMesh.setVisible(this._shouldShowNpcBike(npc, lodTier <= 1));
 
@@ -2789,10 +2797,9 @@ export class NpcManager {
 
       // 45–110m 中景（非抢车/上车特殊态）：每 3 帧更新逻辑与骨骼动画，降 CPU 开销
       const isSpecialState = npc.behavior === 'yanked' || npc.behavior === 'reclaiming' || npc.behavior === 'chase_hijacker' || npc.behavior === 'exhausted' || npc.behavior === 'boarding_shuttle';
-      if (lodTier === 1 && !isSpecialState && (this.frameTick % 3) !== (i % 3)) {
-        continue;
-      }
-      const stepDt = (lodTier === 1 && !isSpecialState) ? dt * 3 : dt;
+      const stagger = lodTier === 1 && !isSpecialState && !justVisible;
+      if (stagger && this.frameTick % 3 !== i % 3) continue;
+      const stepDt = stagger ? dt * 3 : dt;
 
       const dzPlayer = Math.abs((npc.z ?? 0) - (playerPos?.z ?? 0));
       const closeFaceRange = distPlayer < 3.6 && dzPlayer < 2.2;
@@ -3005,6 +3012,7 @@ export class NpcManager {
 
       if (!this._indoorMode && npc.behavior !== 'yanked' && npc.behavior !== 'reclaiming') {
         npc.z = this.elevation?.sample(npc.x, npc.y, npc.z) ?? 0;
+        if (npc.behavior === 'follow') npc._followGroundX = null;
       }
       npc.character.root.position.set(npc.x, npc.y, npc.z);
       npc.character.root.rotation.z = -npc.heading;

@@ -1543,6 +1543,9 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
 
   const f = info.floors[targetIdx];
   const matchedStop = stopOpts?.stopName ? info.stops?.find(s => s.name === stopOpts.stopName) : null;
+  if (!door && matchedStop?.doorId) {
+    door = indoorManager.getDoorsForSite(siteId).find(d => d.doorId === matchedStop.doorId);
+  }
   const eyeArr = Array.isArray(stopOpts?.eye) ? stopOpts.eye : matchedStop?.eye;
   const targetArr = Array.isArray(stopOpts?.target) ? stopOpts.target : matchedStop?.target;
   const walkPoly = toPolygon(f.walkPolygon ?? info.site.polygon);
@@ -1551,7 +1554,8 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   let spawnY = seamlessInPlace ? app.player.y : f.y;
   let spawnZ = seamlessInPlace ? app.player.z : f.z;
   let spawnYaw = seamlessInPlace ? controller.yaw : f.yaw;
-  let floorLabelName = door?.doorId?.endsWith('-luckin') ? '瑞幸咖啡' : f.name;
+  const isLuckin = door?.doorId?.endsWith('-luckin');
+  let floorLabelName = isLuckin ? '瑞幸咖啡' : f.name;
 
   const isTeaching = /^(W[MXH]|WT)/.test(siteId);
   let matchedDoor = door;
@@ -1593,12 +1597,16 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
     ? { ...exitDoorRef.returnPos }
     : { x: app.player.x, y: app.player.y, z: app.player.z, yaw: controller.yaw };
 
+  // 楼层列表仅用于本次进楼，其他商户仍使用各自的默认位置。
+  if (isLuckin && f.level === 1) {
+    info.floors[targetIdx] = { ...f, x: spawnX, y: spawnY, yaw: spawnYaw, name: floorLabelName };
+  }
   const wasOutdoor = app.mode !== 'indoor-roam';
   app.indoor = {
     site: info.site,
     floors: info.floors,
     currentIndex: targetIdx,
-    returnPos: app.mode === 'indoor-roam' && app.indoor?.site?.id === siteId ? app.indoor.returnPos : returnPos,
+    returnPos: !wasOutdoor && app.indoor?.site?.id === siteId && !matchedStop ? app.indoor.returnPos : returnPos,
   };
   app.mode = 'indoor-roam';
   doorCooldown = seamlessInPlace ? 0.35 : 0.7;

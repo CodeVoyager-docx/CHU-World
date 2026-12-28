@@ -142,8 +142,9 @@ export function buildCampusIndex(meta) {
   const stalls = Object.values(data.stalls ?? {});
   const shops = Object.values(data.shops ?? {});
   shops.push({
-    id: 'LUCKIN', key: LUCKIN.key, name: '瑞幸咖啡 luckin coffee', level: 1, inside: true,
-    eye: luckinPoint(0, 1.76, 1.84), target: luckinPoint(0, 5.5, 1.7), side: '1 号楼南侧',
+    id: 'LUCKIN', key: LUCKIN.key, doorId: LUCKIN.key + '-luckin',
+    name: '瑞幸咖啡 luckin coffee', level: 1, inside: true,
+    eye: luckinPoint(0, LUCKIN.entryDepth, 1.84), target: luckinPoint(0, 5.5, 1.7), side: '1 号楼南侧',
   });
   const styles = data.styles ?? {};
 
