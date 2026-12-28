@@ -31,7 +31,10 @@ export const SPAWN_POINT = Object.freeze({
 });
 
 // [466] 门槛中心。铺面与街区轴线相差 1.59°，局部 +Y 进店。
-export const LUCKIN = { key: 'B1202005649', x: 427.6045, y: 285.1296, angle: 0.412 };
+export const LUCKIN = {
+  key: 'B1202005649', x: 427.6045, y: 285.1296, angle: 0.412,
+  entryDepth: 1.76, // 进门松开方向键时也能在 3.2 米内与咖啡师交互
+};
 export function luckinPoint(u, v, z) {
   const { x, y, angle } = LUCKIN;
   const c = Math.cos(angle), s = Math.sin(angle);

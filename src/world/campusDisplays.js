@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ANNIVERSARIES, LUCKIN, luckinPoint } from './constants.js';
 
+const shopFloor = 0.31;
 // 门槛坐标系下的中心 x/y、宽、深、高。视图、室内胶囊与室外车辆共用。
 const fixtures = [
   [-0.22, 5.62, 7.95, 0.16, 4.32], // 肯德基一侧保留原有桌椅
@@ -15,7 +16,7 @@ export function buildLuckinBvhTriangles() {
   const triangles = [];
   for (const [x, y, w, d, h] of fixtures) {
     const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) =>
-      luckinPoint(x + i * w / 2, y + j * d / 2, 0.31));
+      luckinPoint(x + i * w / 2, y + j * d / 2, shopFloor));
     for (let i = 0; i < 4; i++) {
       const a = corners[i], b = corners[(i + 1) % 4];
       const c = [b[0], b[1], b[2] + h], e = [a[0], a[1], a[2] + h];
@@ -109,7 +110,7 @@ function drawMenu(ctx) {
 function buildLuckinCoffee(root, collision) {
   const shop = new THREE.Group();
   shop.name = '1951 · 瑞幸咖啡';
-  shop.position.set(LUCKIN.x, LUCKIN.y, 0.31);
+  shop.position.set(LUCKIN.x, LUCKIN.y, shopFloor);
   shop.rotation.z = LUCKIN.angle;
   root.add(shop);
   const plaster = finish(0xe6e5df), blue = finish(0x0022ab), white = finish(0xffffff);
@@ -119,7 +120,9 @@ function buildLuckinCoffee(root, collision) {
   const strip = new THREE.MeshBasicMaterial({ color: 0xffefca });
   fixtures.forEach(([x, y, w, d, h], i) => {
     const [wx, wy] = luckinPoint(x, y);
-    collision?.setObbObstacle?.('luckin-' + i, wx, wy, w / 2, d / 2, -LUCKIN.angle, true, 'prop');
+    collision?.setObbObstacle?.('luckin-' + i, wx, wy, w / 2, d / 2, -LUCKIN.angle, true, 'prop', 0, {
+      min: shopFloor, max: shopFloor + h,
+    });
     if (i === 3 || i === 4) return; // 原始玻璃保留
     box(shop, i === 5 ? oak : plaster, x, y, h / 2, w, d, h);
   });
