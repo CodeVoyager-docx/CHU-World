@@ -244,7 +244,8 @@ describe('Round 9 First-Stage Fix · #9 汽车取消无敌模式后立刻恢复�
         bumped = true;
         expect(carNpc.hitActors.map(h => h.actor)).toEqual([ped]);
         expect(carNpc.wallHit).toBe(false);
-        expect(carNpc.knockCooldown).toBe(0.25);
+        expect(carNpc.knockDebt).toBeCloseTo(0.1);
+        expect(carNpc.knockHold).toBeCloseTo(0.35);
       }
     }
     expect(bumped).toBe(true);

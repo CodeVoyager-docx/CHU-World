@@ -431,8 +431,8 @@ export class CollisionWorld {
     const back = -reach - Math.max(0, travel);
     const actors = this.dynamicActorsProvider(state.x, state.y, reach + radius + Math.abs(travel) + 1);
     for (const actor of actors) {
-      if (!pedestrian(actor) || actor.knockback || actor.bumpCooldown > 0) continue;
-      if (Math.abs((actor.z ?? 0) - state.z) > 1.5) continue;
+      if (!pedestrian(actor) || actor.knockReact?.time < 1.2) continue;
+      if (Math.abs((actor.z ?? 0) - state.z) > 1.6) continue;
       const dx = actor.x - state.x, dy = actor.y - state.y;
       const along = Math.max(back, Math.min(front, dx * s + dy * c));
       if (Math.hypot(dx - s * along, dy - c * along) >= radius + (actor.radius ?? 0.34)) continue;
@@ -661,7 +661,7 @@ export class CollisionWorld {
           || a.ridingBus
           || a.boardingBus
         ) continue;
-        if (options.knockPedestrians && (pedestrian(a) || a.knockback)) continue;
+        if (options.knockPedestrians && (pedestrian(a) || Math.abs((a.z ?? 0) - (options.vehicleZ ?? 0)) > 1.6)) continue;
         const dx = x - a.x;
         const dy = y - a.y;
         const minDist = radius + (a.radius ?? 0.34);
@@ -755,7 +755,10 @@ export class CollisionWorld {
         accNx += res.normal[0];
         accNy += res.normal[1];
         if (hits.length < 24) hits.push(...res.hits.slice(0, 24 - hits.length));
-        if (res.hitActors?.length && hitActors.length < 4) hitActors.push(...res.hitActors);
+        for (const h of res.hitActors ?? []) {
+          if (hitActors.length >= 8) break;
+          if (!hitActors.some(prev => prev.actor === h.actor)) hitActors.push(h);
+        }
       }
     }
 
