@@ -53,6 +53,9 @@ export class CameraController {
     this.pitch = -0.14;
     this.zoomGoal = 6.2;
     this.zoomCurrent = 6.2;
+    this.cabin = false;
+    this.resetCabinLook();
+    this.cancelRampStuntCam();
     this.firstBlend = 0;
     this.firstTarget = 0;
     this.firstFovGoal = 68;
@@ -265,6 +268,22 @@ export class CameraController {
     return this.setViewMode(this.viewMode === 'first' ? 'third' : 'first');
   }
 
+  resetCabinLook() {
+    this.cabinDragging = false;
+    this.lookYaw = this.lookPitch = 0;
+  }
+
+  dragCabin(dx, dy) {
+    if (!this.cabinDragging) return;
+    const limit = Math.PI * 0.75;
+    this.lookYaw = clamp(this.lookYaw + dx * CAMERA_LOOK.YAW_SENSITIVITY * this.sensitivity, -limit, limit);
+    this.lookPitch = clamp(this.lookPitch - dy * CAMERA_LOOK.PITCH_SENSITIVITY * this.sensitivity, -0.45, 0.42);
+  }
+
+  cancelRampStuntCam() {
+    this.stuntBlend = this.stuntTime = 0;
+  }
+
   beginDrag() {
     this.dragging = true;
   }
@@ -275,6 +294,7 @@ export class CameraController {
   }
 
   rotateBy(dx, dy) {
+    if (this.cabin) return this.dragCabin(dx, dy);
     const s = this.sensitivity;
     this.yaw += dx * CAMERA_LOOK.YAW_SENSITIVITY * s;
     this.pitch = clamp(this.pitch - dy * CAMERA_LOOK.PITCH_SENSITIVITY * s, CAMERA_LOOK.PITCH_MIN, CAMERA_LOOK.PITCH_MAX);
@@ -285,6 +305,7 @@ export class CameraController {
    * 锁定时采用线性相对位移。只有未锁定时才传入指针坐标，用于近边补偿。
    */
   rotateFreeLook(dx, dy, { prevX = null, prevY = null, viewportWidth = 0, viewportHeight = 0 } = {}) {
+    if (this.cabin) return this.dragCabin(dx, dy);
     const s = this.sensitivity;
     const baseYaw = CAMERA_LOOK.YAW_SENSITIVITY * s;
     const basePitch = CAMERA_LOOK.PITCH_SENSITIVITY * s;
@@ -323,7 +344,7 @@ export class CameraController {
   }
 
   rotateKeys(dt, turn = 0, lookY = 0) {
-    if (!turn && !lookY) return;
+    if (this.cabin || (!turn && !lookY)) return;
     this.yaw += turn * 1.55 * dt;
     this.pitch = clamp(this.pitch + lookY * 1.05 * dt, CAMERA_LOOK.PITCH_MIN, CAMERA_LOOK.PITCH_MAX);
     this.autoCooldown = Math.max(this.autoCooldown, 0.28);
@@ -394,10 +415,24 @@ export class CameraController {
     const speed = Math.max(0, Number(ctx.speed) || 0);
     const input = ctx.input;
 
+    const cabin = this.viewMode === 'first' && (vehicle === 'car' || Boolean(ctx.drivingShuttle));
+    const tilt = clamp(ctx.vehiclePitch ?? 0, -0.48, 0.42);
+    if (this.cabin !== cabin) {
+      this.cabin = cabin;
+      this.resetCabinLook();
+      if (!cabin && this.viewMode === 'third') this.pitch = -0.14;
+    }
     if (input && (input.turn || input.lookY)) {
       this.rotateKeys(dt, input.turn || 0, input.lookY || 0);
     }
-    if (vehicle && this.autoCooldown <= 0 && !this.dragging && Number.isFinite(ctx.vehicleHeading)) {
+    if (cabin) {
+      if (!this.cabinDragging) {
+        this.lookYaw = damp(this.lookYaw, 0, 10, dt);
+        this.lookPitch = damp(this.lookPitch, 0, 10, dt);
+      }
+      this.yaw = ctx.vehicleHeading + this.lookYaw;
+      this.pitch = tilt - 0.04 + this.lookPitch;
+    } else if (vehicle && this.autoCooldown <= 0 && !this.dragging && Number.isFinite(ctx.vehicleHeading)) {
       const followRate = vehicle === 'shuttle' ? 1.6 : (this.viewMode === 'first' ? 3.5 : 2.35);
       this.yaw = dampAngle(this.yaw, ctx.vehicleHeading, followRate, dt);
     }
@@ -440,7 +475,13 @@ export class CameraController {
     this.zoomCurrent = damp(this.zoomCurrent, effectiveGoal, 7.2, dt);
     if (Math.abs(this.zoomCurrent - effectiveGoal) < 0.001) this.zoomCurrent = effectiveGoal;
 
-    forwardVector(this.yaw, this.pitch, this._fwd);
+    if (!vehicle || this.viewMode === 'first') this.cancelRampStuntCam();
+    this.stuntTime = ctx.stuntAirborne ? Math.max(0, this.stuntTime - dt) : 0;
+    this.stuntBlend = damp(this.stuntBlend, this.stuntTime > 0 ? 1 : 0, this.stuntTime > 0 ? 8 : 5, dt);
+    // 绕车转动而非直线穿过车身，落地后平滑回到原视角。
+    const arc = (ctx.vehicleHeading ?? this.yaw) + Math.PI * 1.24 - this.yaw;
+    const yaw = this.yaw + Math.atan2(Math.sin(arc), Math.cos(arc)) * this.stuntBlend;
+    forwardVector(yaw, this.pitch + (0.07 - this.pitch) * this.stuntBlend, this._fwd);
     let desiredDist = this.zoomCurrent;
 
     // 室内外统一启用 three-mesh-bvh 防穿墙弹簧臂（上铺熟睡跳过自身床栏 0.72m，避免被护栏顶进脸）
@@ -483,10 +524,11 @@ export class CameraController {
         : vehicle === 'bike' ? 0.22
           : ctx.seated ? 0.06 : 0;
     const refH = Number.isFinite(ctx.vehicleHeading) ? ctx.vehicleHeading : this.yaw;
-    const smoothEyeZ = this._smoothTargetZ - focusHeight + eyeH;
+    const eyeForward = fwdShift * Math.cos(tilt) - eyeH * Math.sin(tilt);
+    const smoothEyeZ = this._smoothTargetZ - focusHeight + eyeH * Math.cos(tilt) + fwdShift * Math.sin(tilt);
     this._firstEye.set(
-      pos.x + Math.sin(refH) * fwdShift,
-      pos.y + Math.cos(refH) * fwdShift,
+      pos.x + Math.sin(refH) * eyeForward,
+      pos.y + Math.cos(refH) * eyeForward,
       smoothEyeZ,
     );
 
@@ -514,7 +556,7 @@ export class CameraController {
       : vehicle === 'car' ? 75
         : vehicle === 'bike' ? 72 : this.firstFovGoal;
     const firstFov = vehicleBaseFirstFov + (vehicle ? speedFactor * 5.0 : 0);
-    const nextFov = thirdFov + (firstFov - thirdFov) * blend;
+    const nextFov = thirdFov + (firstFov - thirdFov) * blend + (64 - thirdFov) * this.stuntBlend;
     if (Math.abs(this.camera.fov - nextFov) > 0.015) {
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();

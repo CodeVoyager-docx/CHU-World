@@ -204,7 +204,7 @@ describe('Round 9 First-Stage Fix · #8 全场景人物入座严格贴合实体�
 });
 
 describe('Round 9 First-Stage Fix · #9 汽车取消无敌模式后立刻恢复建筑与人物碰撞', () => {
-  it('开启无敌穿墙后切回正常模式，即使存在 BVH 树也立刻与 2D 建筑及动态 NPC 产生刚性碰撞', () => {
+  it('开启无敌穿墙后切回正常模式，即使存在 BVH 树也建筑保持刚性碰撞，行人只触发轻微减速', () => {
     const collision = createCollisionWorld(meta.data);
     const elevation = createElevationField(meta.data);
     // 挂接一个就绪的空 BVH 树模拟实机 bvh.ready === true 环境（验证 useFullBuildings: true 不再跳过 2D 建筑！）
@@ -232,7 +232,7 @@ describe('Round 9 First-Stage Fix · #9 汽车取消无敌模式后立刻恢复�
     }
     expect(carBack.wallHit || carBack.y < 92).toBe(true);
 
-    // 3) 取消无敌后在开阔路面直面 NPC：立即触发刚性 NPC 碰撞、产生 hitActors 且绝不穿人！
+    // 撞到行人减速一次，不应把人当墙。
     const ped = { id: 'ped-block', x: 0, y: 12, radius: 0.36, behavior: 'walk' };
     collision.setDynamicActorsProvider(() => [ped]);
     const carNpc = createCarState(0, 8, 0, 0);
@@ -240,10 +240,14 @@ describe('Round 9 First-Stage Fix · #9 汽车取消无敌模式后立刻恢复�
     let bumped = false;
     for (let i = 0; i < 25; i++) {
       stepCar(carNpc, { forward: 1, steer: 0, run: true, invincible: false }, 0.05, collision, elevation);
-      if (carNpc.actorHit || carNpc.hitActors.length > 0) bumped = true;
+      if (!bumped && carNpc.hitActors.length) {
+        bumped = true;
+        expect(carNpc.hitActors.map(h => h.actor)).toEqual([ped]);
+        expect(carNpc.wallHit).toBe(false);
+        expect(carNpc.knockCooldown).toBe(0.25);
+      }
     }
     expect(bumped).toBe(true);
-    // 汽车车头偏移 +1.35 + r=0.95 = 2.30，遇 y=12 行人（r=0.36）后车心必须被稳稳拦在 y < 10.5，严禁穿人！
-    expect(carNpc.y).toBeLessThan(10.5);
+    expect(carNpc.y).toBeGreaterThan(12);
   });
 });

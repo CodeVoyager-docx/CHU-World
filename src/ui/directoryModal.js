@@ -195,10 +195,10 @@ export class DirectoryModal {
     }
     if (item.type === 'landmark') {
       this.detailEl.innerHTML = `<div class="detail-card">
-        <span class="side-eyebrow">校庆地标</span><h3>${escapeHtml(item.name)}</h3>
+        <span class="side-eyebrow">${escapeHtml(item.typeLabel)}</span><h3>${escapeHtml(item.name)}</h3>
         <div class="detail-actions">
           <button class="primary-button${disCls}" data-dir-action="teleport-site" type="button"${disAttr}>
-            ${this.canTeleport ? '传送到雕塑正面' : '下车后可传送'}
+            ${this.canTeleport ? escapeHtml(item.actionLabel ?? '传送到雕塑正面') : '下车后可传送'}
           </button>
         </div></div>`;
       return;

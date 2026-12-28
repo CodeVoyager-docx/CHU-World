@@ -538,7 +538,10 @@ export class Hud {
     if (!info) {
       if (!this.vehicleHud.hidden) this.vehicleHud.hidden = true;
       if (this.vhInvincibleBtn) this.vhInvincibleBtn.hidden = true;
-      this.vehicleHud.classList.remove('is-invincible');
+      this.vehicleHud.classList.remove('is-invincible', 'is-boosting');
+      this._vhCache.boosting = null;
+      const badge = this.$('vh-boost-badge');
+      if (badge) badge.hidden = true;
       this._vhCache.isCar = null;
       this._vhCache.invincible = null;
       return;
@@ -546,7 +549,8 @@ export class Hud {
     if (this.vehicleHud.hidden) this.vehicleHud.hidden = false;
     const speedText = String(Math.round(Math.max(0, info.speedKmh ?? 0)));
     const title = info.title || '';
-    const sub = info.sub || '';
+    const status = info.stunt ? (info.airborne ? '⚡ 腾空无敌 · ' : '⚡ 出障保护 · ') : '';
+    const sub = status + (info.cabin ? '按住左键环视 · ' : '') + (info.sub || '');
     const boosting = Boolean(info.boosting);
     const isCar = Boolean(info.isCar);
     const invincible = Boolean(info.invincible && isCar);

@@ -1826,6 +1826,19 @@ function getSharedSleepZTexture() {
         legLTarget = legRTarget = -0.02;
         kneeLTarget = kneeRTarget = -0.05;
       }
+    } else if (activityPose === 'knocked_aside') {
+      const t = anim.knockTime;
+      const flail = Math.sin(Math.min(1, t / 0.55) * Math.PI);
+      const steady = Math.sin(Math.max(0, Math.min(1, (t - 0.55) / 1.1)) * Math.PI);
+      const swing = Math.sin(t * 24);
+      bodyLean = 0.52 * flail - 0.32 * steady;
+      bodyRoll = 0.28 * flail;
+      armLTarget = (1.8 + swing * 0.5) * flail + 0.5 * steady;
+      armRTarget = (1.8 - swing * 0.5) * flail + (0.55 + swing * 0.24) * steady;
+      elbowLTarget = elbowRTarget = 0.7 * steady;
+      legLTarget = swing * flail * 0.8;
+      legRTarget = -legLTarget;
+      kneeLTarget = kneeRTarget = -0.6 * flail;
     } else if (activityPose === 'exhausted') {
       // Round 4：被抢车追击耗尽体力 -> 原地蹲下双手撑膝急促喘气（严格保证 minZ >= 0 不穿地）
       const pant = Math.sin(state.time * 6.8);
@@ -2533,7 +2546,7 @@ export class PlayerAvatar {
     this.character.setFirstPersonMode?.(this.firstPersonHidden);
   }
 
-  setTransform(x, y, z, heading, riding = false, lean = 0) {
+  setTransform(x, y, z, heading, riding = false, lean = 0, pitch = 0) {
     this.riding = riding;
     const h = heading ?? 0;
     const seatBack = riding ? -0.22 : 0;
@@ -2543,7 +2556,7 @@ export class PlayerAvatar {
       y + Math.cos(h) * seatBack,
       z + seatLift,
     );
-    this.root.rotation.z = -h;
+    this.root.rotation.set(pitch, 0, -h, 'ZXY');
     this.visual.rotation.y = riding ? (Number(lean) || 0) : 0;
   }
 
