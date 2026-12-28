@@ -69,30 +69,32 @@ export function renderChangelogInto(container, entries = CHANGELOG_ENTRIES) {
   }
 }
 
-async function copyTextSafely(text) {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+function copyViaSelection(text) {
+  if (typeof document === 'undefined') return false;
+  const ta = document.createElement('textarea');
+  try {
+    ta.value = text;
+    ta.readOnly = true;
+    ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    return Boolean(document.execCommand?.('copy'));
+  } catch {
+    return false;
+  } finally {
+    ta.remove();
+  }
+}
+
+export async function copyTextSafely(text, synchronousFirst = false) {
+  if (synchronousFirst && copyViaSelection(text)) return true;
+  if (globalThis.navigator?.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch { /* fallback below */ }
+    } catch { /* 受限环境使用选区 */ }
   }
-  if (typeof document !== 'undefined') {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand?.('copy');
-      ta.remove();
-      return Boolean(ok);
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return !synchronousFirst && copyViaSelection(text);
 }
 
 function formatMinutes(m) {

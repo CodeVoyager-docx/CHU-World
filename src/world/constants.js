@@ -1,3 +1,16 @@
+export const SPIDER_MIN_FLIGHT_Z = 3.8;
+
+export function getSpiderBadgeState(player, active, blocked) {
+  if (player?.flying !== true || blocked) return 'hidden';
+  if (active) return 'active';
+  return Number.isFinite(player.z) && player.z >= SPIDER_MIN_FLIGHT_Z ? 'ready' : 'locked';
+}
+
+export const FEEDBACK_CONFIG = Object.freeze({
+  platformName: '飞书反馈表单',
+  formUrl: '',
+});
+
 /** 全局常量：坐标单位均为米，+X 东、+Y 北、+Z 上。 */
 
 export const APP_VERSION = '2.0.0';

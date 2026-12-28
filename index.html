@@ -29,7 +29,7 @@
             <strong id="loading-percent">0%</strong>
           </div>
           <div id="loading-detail" class="loading-detail" hidden></div>
-          <p class="loading-tip">移动鼠标环视（<span data-cursor-key>Alt / Option</span> 显隐指针）· WASD 移动 · C/Z 蹲/趴 · F 交互</p>
+          <p class="loading-tip">移动鼠标环视（<span data-cursor-key>Alt / Option</span> 显隐指针）· WASD 移动 · 地面 Z 趴下 · 飞行时按钮亮起按 Z 进入蜘蛛侠模式</p>
           <div id="loading-error" class="loading-error" hidden>
             <strong id="loading-error-title">三维视图未能启动</strong>
             <p id="loading-error-hint">请使用支持 WebGL 2 的现代浏览器，并确认已开启图形加速。</p>
@@ -120,6 +120,9 @@
 
       <button id="vehicle-rescue" class="glass-strong" hidden>车辆似乎卡住了 · 按 <kbd>R</kbd> 复位至最近安全地面</button>
       <div id="hud" class="hud">
+        <div id="cursor-hint-banner" class="cursor-hint-banner glass-strong" hidden>
+          <kbd data-cursor-key>Alt</kbd> 显隐鼠标指针 · 点击画面恢复自由视角
+        </div>
         <div id="web-crosshair" class="web-crosshair" hidden aria-hidden="true">
           <span class="wc-ring"></span>
           <span class="wc-dot"></span>
@@ -144,14 +147,15 @@
                   <span class="flight-label">飞行</span>
                   <kbd class="flight-keycap">G</kbd>
                 </button>
-                <button id="spider-badge" data-action="spider" class="spider-badge glass-pill" type="button" hidden aria-pressed="false" aria-label="切换蜘蛛侠模式" title="屋顶彩蛋：切换蜘蛛侠战衣与飞丝技能">
+                <button id="spider-badge" data-action="spider" class="spider-badge glass-pill" type="button" hidden disabled aria-pressed="false">
                   <span class="spider-dot" aria-hidden="true"></span>
                   <svg class="spider-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none"/>
                     <circle cx="12" cy="8.2" r="1.7" fill="currentColor" stroke="none"/>
                     <path d="M9.5 10.5 5 7.5M14.5 10.5 19 7.5M9 12H4M15 12h5M9.5 13.8 5.2 17M14.5 13.8 18.8 17"/>
                   </svg>
-                  <span>蜘蛛侠</span>
+                  <span class="spider-label">蜘蛛侠</span>
+                  <kbd class="spider-keycap" aria-hidden="true" hidden>Z</kbd>
                 </button>
               </div>
               <button id="cursor-visible-badge" data-action="cursor-toggle" class="cursor-visible-badge glass-pill" type="button" hidden aria-pressed="false" title="当前已显示鼠标指针（可点击界面或左键拖拽视角），点击或按快捷键重新隐藏">
@@ -172,8 +176,8 @@
         <!-- 右上角：精简 4 键单行悬浮栏 -->
         <nav id="quick-nav" class="quick-nav glass" aria-label="快捷功能栏">
           <button type="button" data-action="map" title="大地图 (M)"><span>大地图</span><kbd>M</kbd></button>
-          <button type="button" data-action="search" title="搜索 (/)"><span>搜索</span><kbd>/</kbd></button>
           <button type="button" data-action="photo" title="拍照隐藏界面 (H)"><span>拍照</span><kbd>H</kbd></button>
+          <button type="button" data-action="feedback"><span>反馈</span></button>
           <button type="button" data-action="settings" id="btn-quick-settings" title="设置（天气/时段/时钟/换装）"><span>设置</span></button>
         </nav>
 
@@ -254,7 +258,7 @@
             <span><kbd>WASD</kbd> 移动</span>
             <span><kbd>Shift</kbd> 跑</span>
             <span><kbd>Space</kbd> 跳</span>
-            <span><kbd>C</kbd>/<kbd>Z</kbd> 蹲/趴</span>
+            <span>地面 <kbd>C</kbd>/<kbd>Z</kbd> 蹲/趴 · 飞行亮起 <kbd>Z</kbd> 蜘蛛侠</span>
             <span><kbd data-cursor-key>Alt</kbd> 显隐指针</span>
             <span><kbd>F</kbd> 交互</span>
           </div>
@@ -306,7 +310,7 @@
               <h2 id="fullmap-title">渭水校区互动大地图</h2>
             </div>
             <div class="map-search-box">
-              <input id="map-search-input" type="search" placeholder="搜索建筑、宿舍、食堂、1951 商铺或 7MA…" autocomplete="off" />
+              <input id="map-search-input" type="search" aria-label="搜索校园点位" placeholder="搜索建筑、宿舍、食堂、1951 商铺或 7MA…" autocomplete="off" />
             </div>
             <button class="icon-button modal-close" data-close="fullmap-modal" type="button" aria-label="关闭大地图">✕</button>
           </header>
@@ -342,27 +346,55 @@
         </div>
       </section>
 
-      <!-- 全局搜索弹窗 -->
-      <section id="directory-modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="directory-title">
-        <div class="directory-shell glass-strong">
-          <header class="modal-header">
-            <div class="modal-heading">
-              <h2 id="directory-title">搜索校园点位</h2>
-            </div>
-            <button class="icon-button modal-close" data-close="directory-modal" type="button" aria-label="关闭搜索">✕</button>
+      <section id="feedback-modal" class="modal" hidden role="dialog" aria-modal="true" aria-label="问题反馈">
+        <div class="feedback-shell glass-strong">
+          <header class="feedback-row">
+            <h2>问题反馈</h2>
+            <button class="icon-button" id="feedback-close" aria-label="关闭反馈">×</button>
           </header>
-          <div class="directory-search-wrap">
-            <input id="directory-input" type="search" placeholder="输入图书馆 / 21A / 采芹苑 / 蜜雪冰城 / 7MA…" autocomplete="off" />
-            <kbd>Esc</kbd>
+          <div class="feedback-row">
+            <button class="secondary-button" id="feedback-photo">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 6h5l2-3h6l2 3h5v14H2Z"/><circle cx="12" cy="13" r="4"/></svg>
+              拍照
+            </button>
+            <button class="secondary-button" id="feedback-record">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="13" height="14" rx="2"/><path d="M15 10l7-4v12l-7-4"/></svg>
+              录屏 · 30 秒
+            </button>
           </div>
-          <div class="directory-body">
-            <div id="directory-results" class="directory-results" role="listbox"></div>
-            <aside id="directory-detail" class="directory-detail">
-              <div class="detail-empty">
-                <h3>渭水校园目录</h3>
-                <p>支持教学楼、宿舍、四大食堂档口、1951 商铺与 7MA 站点。传送会自动落在建筑门外真实校道，避免穿模。</p>
-              </div>
-            </aside>
+          <small>只采集 3D 画面。界面问题请用系统截图，再点 ＋ 添加。</small>
+          <textarea id="feedback-description" rows="4" aria-label="问题描述"
+            placeholder="请详细描述遇到的 bug、所在校园位置以及当时的情形…"></textarea>
+          <small id="feedback-environment"></small>
+          <div id="feedback-files">
+            <button id="feedback-add" aria-label="添加本地图片或视频">＋</button>
+            <input id="feedback-input" type="file" accept="image/*,video/*" multiple hidden>
+          </div>
+          <div class="feedback-row">
+            <button class="secondary-button" id="feedback-copy">一键复制 Bug 内容</button>
+            <button class="secondary-button" id="feedback-attachments" disabled>一键复制附件</button>
+          </div>
+          <a class="primary-button" id="feedback-form" target="_blank" rel="noopener">复制内容并前往飞书反馈表单</a>
+          <small id="feedback-note" role="status">请在表单里粘贴内容并添加附件。这里不会自动上传。</small>
+        </div>
+      </section>
+
+      <div id="record-bar" class="glass-strong" hidden>
+        <strong id="record-time">00:00 / 00:30</strong>
+        <button id="record-stop" class="primary-button">完成录制</button>
+        <button id="record-retry" class="secondary-button">重录</button>
+        <button id="record-cancel" class="secondary-button">取消</button>
+      </div>
+      <section id="feedback-preview" class="modal" hidden role="dialog" aria-modal="true" aria-label="预览附件">
+        <div class="feedback-shell glass-strong">
+          <header class="feedback-row">
+            <h2>预览附件</h2>
+            <button id="preview-close" class="icon-button" aria-label="放弃本次采集">×</button>
+          </header>
+          <div id="preview-media"></div>
+          <div class="feedback-row">
+            <button class="secondary-button" id="preview-retry">重拍</button>
+            <button class="primary-button" id="preview-accept">完成</button>
           </div>
         </div>
       </section>
@@ -489,7 +521,7 @@
                 <strong>移动与姿态</strong>
                 <ul>
                   <li><kbd>WASD</kbd> 移动 · <kbd>Shift</kbd> 冲刺</li>
-                  <li><kbd>Space</kbd> 跳跃 / 起身 · <kbd>C</kbd> 下蹲 · <kbd>Z</kbd> 趴下</li>
+                  <li><kbd>Space</kbd> 跳跃 / 起身 · <kbd>C</kbd> 下蹲 · 地面 <kbd>Z</kbd> 趴下</li>
                 </ul>
               </div>
               <div class="welcome-tip-card">
@@ -504,12 +536,13 @@
                 <ul>
                   <li><kbd>F</kbd> 骑车 / 开车 / 乘小白 / 落座 / 对话 / 撸猫</li>
                   <li><kbd>G</kbd> 飞行模式（<kbd>Space</kbd> 上升 · <kbd>C</kbd> 下降）</li>
+                  <li>飞行时按钮亮起，按 <kbd>Z</kbd> 或点击进入蜘蛛侠模式</li>
                 </ul>
               </div>
               <div class="welcome-tip-card">
                 <strong>导航与设置</strong>
                 <ul>
-                  <li><kbd>B</kbd> 召唤 7MA · <kbd>M</kbd> 大地图 · <kbd>/</kbd> 搜索「坡道」</li>
+                  <li><kbd>B</kbd> 召唤 7MA · <kbd>M</kbd> / <kbd>/</kbd> 打开大地图与搜索 · 试试「坡道」</li>
                   <li>右上角 <strong>设置</strong>：切换天气 / 时段 / 穿搭</li>
                 </ul>
               </div>

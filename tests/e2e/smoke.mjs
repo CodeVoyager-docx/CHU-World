@@ -151,6 +151,7 @@ async function run() {
   const s0 = await waitState(s => s.ready === true, { timeout: 90_000, label: 'WebGL + 双树 BVH ready' });
   await page.locator('#welcome-start').click();
   await page.locator('#welcome-modal').waitFor({ state: 'hidden' });
+  check(await page.locator('#cursor-hint-banner').isVisible(), '通过引导后应显示光标提示');
 
   // 1. 首屏校验 + BVH 双树 stats + 200+ NPC + 120 骑行 + 50+ 栋可进建筑 + 增补单车/电动车
   const bvh = await page.evaluate(() => window.__CHUWorld.getBvhStats());
@@ -175,8 +176,28 @@ async function run() {
   const locked = await waitState(s => s.pointerLocked && !s.cursorVisible, { label: '开始漫游锁定画布' });
   await waitState(s => s.frameCount >= locked.frameCount + 3);
   async function checkStopped(label) {
-    const end = await getState();
-    const idle = await waitState(s => s.frameCount >= end.frameCount + 8);
+    // Windows 在无头模式下仍可能收到系统鼠标位移。从最后一次实际输入开始连续检查 8 帧。
+    const [end, idle] = await page.evaluate(async () => {
+      const read = window.__CHUWorld.getState;
+      let start = read();
+      const reset = e => {
+        if (e.isTrusted && (e.movementX || e.movementY)) start = read();
+      };
+      document.addEventListener('mousemove', reset);
+      try {
+        const deadline = performance.now() + 15000;
+        while (performance.now() < deadline) {
+          await new Promise(requestAnimationFrame);
+          const now = read();
+          if (now.yaw !== start.yaw || now.pitch !== start.pitch || now.frameCount >= start.frameCount + 8) {
+            return [start, now];
+          }
+        }
+        throw new Error('未获得连续 8 帧无鼠标输入的观测窗口');
+      } finally {
+        document.removeEventListener('mousemove', reset);
+      }
+    });
     check(idle.yaw === end.yaw && idle.pitch === end.pitch, label, JSON.stringify([end.yaw, end.pitch, idle.yaw, idle.pitch]));
   }
   const rotation = await page.evaluate(() => {
@@ -208,6 +229,79 @@ async function run() {
   check(swept > 0, '退锁后无法环视');
   await checkStopped('退锁后停在右上角仍在旋转');
   pass('1a. 连续转动三圈、指针显隐、退锁与重锁、停手无漂移通过');
+
+  const badge = page.locator('#spider-badge');
+  const pose = (x, y, z) => page.evaluate(p => window.__CHUWorld.setPose(p), { x, y, z });
+  await pose(586.5, 350.9, 5);
+  await focusCanvas();
+  await page.keyboard.press('z');
+  const roof = await waitState(s => s.stance === 'prone', { label: '屋顶趴下' });
+  check(roof.position[2] > 3.8 && !roof.flying && !roof.spiderMode && await badge.isHidden(), '屋顶不能开启蜘蛛侠');
+  await page.keyboard.press('z');
+  await pose(16, -20, 0);
+  await page.keyboard.press('g');
+  await badge.waitFor({ state: 'visible' });
+  check(await badge.isDisabled() && await badge.locator('kbd').isHidden(), '低空按钮应禁用');
+  await page.keyboard.down('z');
+  await badge.evaluate(b => b.click());
+  const flyTo = async (key, pred) => {
+    await page.keyboard.down(key);
+    try { await waitState(pred, { label: '飞行 ' + key }); }
+    finally { await page.keyboard.up(key); }
+  };
+  await flyTo('Space', s => s.position[2] >= 4.5);
+  await page.keyboard.up('z');
+  check(!(await getState()).spiderMode && await badge.isEnabled(), '按住 Z 越过阈值不能自动开启');
+  check(await badge.locator('kbd').evaluate(k => !k.hidden && k.textContent === 'Z' &&
+    Number(getComputedStyle(k).fontWeight) >= 700), '亮起时需要粗体 Z');
+  await page.keyboard.press('z');
+  await page.keyboard.press('z');
+  check((await getState()).spiderMode && await badge.getAttribute('aria-pressed') === 'true', 'Z 仅进入一次');
+  await page.evaluate(() => window.__CHUWorld.setCursorVisible(true));
+  await badge.click();
+  check((await getState()).flying && !(await getState()).spiderMode, '点击退出保留飞行');
+  await page.keyboard.down('c');
+  await page.waitForFunction(() => window.__CHUWorld.getState().position[2] < 3.8);
+  await page.keyboard.up('c');
+  check((await getState()).flying && await badge.isDisabled(), '下降越过阈值应立即熄灭');
+  await page.keyboard.press('z');
+  check(!(await getState()).spiderMode, '重新下降后不能按 Z 开启');
+  await flyTo('Space', s => s.position[2] >= 4.5);
+  await badge.click();
+  await flyTo('c', s => !s.flying);
+  const landed = await getState();
+  check(!landed.spiderMode && !landed.webActive && await badge.isHidden(), '落地应退出并隐藏');
+  await page.keyboard.press('f');
+  await page.mouse.click(720, 450, { button: 'right' });
+  check(!(await getState()).flying, '落地不能通过发射蛛丝起飞');
+  pass('Stage 4 · 屋顶、低空、Z、按钮与落地清理通过');
+
+  await page.locator('[data-action="feedback"]').click();
+  await page.locator('#feedback-description').fill('反馈测试');
+  await page.keyboard.press('Control+k');
+  check(!(await getState()).fullMapOpen, '反馈期间不能打开地图');
+  await page.locator('#feedback-photo').click();
+  await page.locator('#preview-media img').waitFor();
+  const usable = await page.locator('#preview-media img').evaluate(async img => {
+    await img.decode();
+    const ctx = document.createElement('canvas').getContext('2d');
+    ctx.drawImage(img, 0, 0, 32, 32);
+    const rgba = ctx.getImageData(0, 0, 32, 32).data;
+    return img.naturalWidth > 300 && rgba.some((value, i) => i % 4 !== 3 && value > 15);
+  });
+  check(usable, 'PNG 截图黑屏');
+  await page.locator('#preview-accept').click();
+  await page.locator('#feedback-record').click();
+  await page.locator('#record-bar').waitFor();
+  await page.waitForTimeout(1200);
+  await page.keyboard.press('Escape');
+  await page.locator('#preview-media video').waitFor();
+  await page.locator('#preview-accept').click();
+  check(await page.locator('#feedback-files article').count() === 2, '截图与视频应同时保留');
+  await page.locator('#feedback-close').click();
+  // 后续按固定朝向步行，保持指针可见，避免宿主机的鼠标位移转动镜头。
+  await waitState(s => s.cursorVisible && !s.pointerLocked, { label: '退出反馈后恢复可见指针' });
+  pass('Stage 4 · 反馈截图非黑屏、录屏 Esc 预览与附件追加通过');
 
   // 图书馆前的旧手填锚点是石板；只有旁边的真实绿植能响应 F。
   for (const [x, y] of [[-12, 34], [10, 34], [-32, 52], [26, 52]]) {
@@ -293,7 +387,8 @@ async function run() {
     await sleep(60);
   }
   await page.keyboard.up('w');
-  check(enteredLib, '走上图书馆台阶靠近真实玻璃门未能自动进入');
+  const { position, yaw } = await getState();
+  check(enteredLib, '走上图书馆台阶靠近真实玻璃门未能自动进入', JSON.stringify({ position, yaw }));
   check(maxStep < 0.7, '图书馆楼梯上行发生剧烈跳高抖动', String(maxStep));
   await sleep(250);
   const libIndoor = await getState();
@@ -503,12 +598,16 @@ async function run() {
   await waitState(s => s.mode === 'roam', { timeout: 3000 });
   pass('7. 图三折廊台阶 + 图四明远创客咖啡 + 咖啡师多轮对话卡片通过', `corridorZ=${corridorSt.position[2].toFixed(2)}m, cafeNpcs=${cafeSt.indoorNpcCount}`);
 
-  await page.keyboard.press('m');
+  await page.keyboard.press('/');
   const search = page.locator('#map-search-input');
+  check(await search.evaluate(el => el === document.activeElement), '斜杠未聚焦地图搜索');
+  check(await page.locator('[data-map-search]').count() > 0, '搜索推荐为空');
   await search.fill('75周年');
   check(await page.locator('[data-map-search]').count() === 4, '校庆雕塑应有四处');
   await search.fill('luckin');
-  await page.locator('[data-map-search]').first().click();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.locator('[data-map-action="indoor-stop"]').click();
   await waitState(s => s.mode === 'indoor-roam' && s.interactPrompt.includes('咖啡师'), { label: '瑞幸进店' });
   await focusCanvas();
   await page.keyboard.press('f');

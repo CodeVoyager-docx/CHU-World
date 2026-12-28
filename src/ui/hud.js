@@ -39,6 +39,8 @@ export class Hud {
     this.flightHud = this.$('flight-hud');
     this.flightBadge = this.$('flight-badge');
     this.spiderBadge = this.$('spider-badge');
+    this.spiderLabel = this.spiderBadge?.querySelector?.('.spider-label');
+    this.spiderKey = this.spiderBadge?.querySelector?.('.spider-keycap');
     this.cursorVisibleBadge = this.$('cursor-visible-badge');
     this.webCrosshair = this.$('web-crosshair');
     this.indoorHud = this.$('indoor-hud');
@@ -484,12 +486,24 @@ export class Hud {
     this.syncCursorKeyLabels(keyLabel);
   }
 
-  setSpiderHUD(visible, active) {
-    if (!this.spiderBadge) return;
-    this.spiderBadge.hidden = !visible;
-    const on = Boolean(active);
-    this.spiderBadge.classList.toggle('is-active', on);
-    this.spiderBadge.setAttribute('aria-pressed', String(on));
+  setSpiderHUD(state) {
+    const btn = this.spiderBadge;
+    if (!btn || this.spiderState === state) return;
+    this.spiderState = state;
+    const ready = state === 'ready';
+    const active = state === 'active';
+    btn.hidden = state === 'hidden';
+    btn.disabled = !ready && !active;
+    btn.classList.toggle('is-ready', ready);
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-pressed', String(active));
+    this.spiderLabel.textContent = active ? '蜘蛛侠 · 退出' : '蜘蛛侠';
+    this.spiderKey.hidden = !ready;
+    if (ready) btn.setAttribute('aria-keyshortcuts', 'Z');
+    else btn.removeAttribute('aria-keyshortcuts');
+    btn.title = active ? '点击退出蜘蛛侠模式' : ready ? '点击或按 Z 进入蜘蛛侠模式'
+      : btn.hidden ? '' : '继续上升即可开启蜘蛛侠模式';
+    btn.setAttribute('aria-label', btn.title);
   }
 
   setWebCrosshair(visible, locked = false, distance = null) {
