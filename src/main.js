@@ -898,44 +898,61 @@ function syncTeleportEligibilityToUi() {
   directory?.setCanTeleport?.(allowed);
 }
 
-function startBikeRiding(rec) {
+function startDriving(rec, kind) {
   prepareForVehicleMount();
-  app.vehicleKind = 'bike';
-  app.bikeState = createBikeState(rec.x, rec.y, rec.z, rec.heading);
-  app.player.x = rec.x; app.player.y = rec.y; app.player.z = rec.z;
-  app.player.heading = rec.heading;
-  app.player.vx = 0; app.player.vy = 0; app.player.vz = 0; app.player.actualSpeed = 0;
-  app.player.onGround = true; app.player.jumpCount = 0;
+  const car = kind === 'car';
+  app.vehicleKind = kind;
+  if (car) app.carState = createCarState(rec.x, rec.y, rec.z, rec.heading);
+  else app.bikeState = createBikeState(rec.x, rec.y, rec.z, rec.heading);
+  Object.assign(app.player, {
+    x: rec.x, y: rec.y, z: rec.z, heading: rec.heading,
+    vx: 0, vy: 0, vz: 0, actualSpeed: 0, onGround: true, jumpCount: 0,
+  });
   controller.autoCooldown = 0;
+  if (car) avatar.setFirstPerson(true);
   hud.setInteractPrompt(null);
-  const label = rec.name || (rec.isEbike ? '校园电动单车' : '7MA 共享单车');
   hud.updateVehicleHUD({
     speedKmh: 0,
-    title: label,
+    title: car ? rec.name : rec.name || (rec.isEbike ? '校园电动单车' : '7MA 共享单车'),
     boosting: false,
-    sub: `<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> ${rec.isEbike ? '喇叭' : '铃'}`,
+    sub: `<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> ${car || rec.isEbike ? '喇叭' : '铃'}`,
   });
   syncTeleportEligibilityToUi();
 }
 
-function startCarDriving(rec) {
-  prepareForVehicleMount();
-  app.vehicleKind = 'car';
-  app.carState = createCarState(rec.x, rec.y, rec.z, rec.heading);
-  app.player.x = rec.x; app.player.y = rec.y; app.player.z = rec.z;
-  app.player.heading = rec.heading;
-  app.player.vx = 0; app.player.vy = 0; app.player.vz = 0; app.player.actualSpeed = 0;
-  app.player.onGround = true; app.player.jumpCount = 0;
-  controller.autoCooldown = 0;
-  avatar.setFirstPerson(true);
-  hud.setInteractPrompt(null);
-  hud.updateVehicleHUD({
-    speedKmh: 0,
-    title: rec.name,
-    boosting: false,
-    sub: '<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> 喇叭',
+function syncDriver(state, bike = false) {
+  const player = app.player;
+  player.x = state.x;
+  player.y = state.y;
+  player.z = state.z;
+  player.heading = state.heading;
+  player.vx = Math.sin(state.heading) * state.speed;
+  player.vy = Math.cos(state.heading) * state.speed;
+  player.vz = bike ? state.vz : 0;
+  player.onGround = bike ? state.onGround : true;
+  if (bike) player.jumpCount = state.jumpCount;
+  player.actualSpeed = Math.abs(state.speed);
+}
+
+function updateCarHud() {
+  hud?.updateVehicleHUD?.({
+    speedKmh: app.carState.speedKmh,
+    title: vehicleManager.activeVehicle?.name ?? '校园汽车',
+    boosting: app.carState.boosting,
+    isCar: true,
+    invincible: Boolean(app.carInvincible),
+    sub: '<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> 喇叭 · <kbd>X</kbd> 无敌',
   });
-  syncTeleportEligibilityToUi();
+}
+
+function carDoorEvents(npc, isCar) {
+  return {
+    onDoorOpen: () => vehicleManager?.playCarDoorSound?.(true),
+    onDoorClose: () => vehicleManager?.playCarDoorSound?.(false),
+    onDoorAngle: angle => {
+      if (isCar) npc?.carMesh?.setDoorOpen?.(angle);
+    },
+  };
 }
 
 function startShuttleRiding(bus) {
@@ -1012,15 +1029,7 @@ function startNpcVehicleHijack(hit) {
     playerStart: { x: app.player.x, y: app.player.y, z: app.player.z },
     victimNpc: victim,
     payload: hit,
-    onDoorOpen: () => {
-      vehicleManager?.playCarDoorSound?.(true);
-    },
-    onDoorClose: () => {
-      vehicleManager?.playCarDoorSound?.(false);
-    },
-    onDoorAngle: angle => {
-      if (isCar) victim?.carMesh?.setDoorOpen?.(angle);
-    },
+    ...carDoorEvents(victim, isCar),
     onImpact: () => {
       controller?.addBump?.(isCar ? 0.92 : 0.85);
       vehicleManager?.playHijackSound?.(hit.kind);
@@ -1040,10 +1049,7 @@ function startNpcVehicleHijack(hit) {
         heading: vehPose.heading,
         onReturn: () => npcManager?.restoreHijackedNpcVehicle?.(victim),
       });
-      if (rec) {
-        if (hit.kind === 'car') startCarDriving(rec);
-        else startBikeRiding(rec);
-      }
+      if (rec) startDriving(rec, hit.kind === 'car' ? 'car' : 'bike');
       // R5-EX1 / R6-EX1：受害 NPC 全程追踪被抢车辆并感知实时车速，低速/停靠被追上即触发反抢回车！
       const vehicleRef = rec ? {
         getPos: () => {
@@ -1202,15 +1208,7 @@ function handleNpcReclaimVehicle(victimNpc, vehInfo) {
     occupied,
     driverFit: isCar ? victimNpc.driverFit : null,
     playerEjectSpot: ejectSpot,
-    onDoorOpen: () => {
-      vehicleManager?.playCarDoorSound?.(true);
-    },
-    onDoorClose: () => {
-      vehicleManager?.playCarDoorSound?.(false);
-    },
-    onDoorAngle: angle => {
-      if (isCar) victimNpc.carMesh?.setDoorOpen?.(angle);
-    },
+    ...carDoorEvents(victimNpc, isCar),
     onImpact: () => {
       if (occupied) controller?.addBump?.(1.0);
       vehicleManager?.playReclaimSound?.(kind);
@@ -1296,14 +1294,7 @@ function toggleCarInvincible({ force = null, announce = true } = {}) {
     vehicleManager?.syncActive?.(app.carState);
   }
   if (app.vehicleKind === 'car' && app.carState) {
-    hud?.updateVehicleHUD?.({
-      speedKmh: app.carState.speedKmh,
-      title: vehicleManager.activeVehicle?.name ?? '校园汽车',
-      boosting: app.carState.boosting,
-      isCar: true,
-      invincible: Boolean(app.carInvincible),
-      sub: '<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> 喇叭 · <kbd>X</kbd> 无敌',
-    });
+    updateCarHud();
   }
   if (announce) {
     hud?.toast?.(
@@ -1477,7 +1468,7 @@ function handleSummonBike() {
     hud.toast('身边没有找到安全空地召唤 7MA', { tone: 'warn' });
     return;
   }
-  startBikeRiding(rec);
+  startDriving(rec, 'bike');
   hud.toast(near ? `已骑上附近的${rec.name}` : '已在身边召唤 7MA 共享单车（巡航 30 / 冲刺 48 km/h）', { tone: 'success' });
 }
 
@@ -2098,12 +2089,9 @@ function handleInteractAction() {
     startHijackedShuttleDriving(target.payload.bus);
   } else if (target.kind === 'shuttle') {
     startShuttleRiding(target.payload);
-  } else if (target.kind === 'bike') {
+  } else if (target.kind === 'bike' || target.kind === 'car') {
     const rec = vehicleManager.enterCandidate(target.payload);
-    if (rec) startBikeRiding(rec);
-  } else if (target.kind === 'car') {
-    const rec = vehicleManager.enterCandidate(target.payload);
-    if (rec) startCarDriving(rec);
+    if (rec) startDriving(rec, target.kind);
   } else if (target.kind === 'npc') {
     openOrAdvanceNpcDialog(target.payload);
   }
@@ -2684,13 +2672,7 @@ function tick(now, initial = false) {
     if (app.drivingShuttle) {
       // Round 4 & Round 9 (#1/#2/#3)：抢走后的小白车默认开启无敌穿墙穿人模式，到站接送零弹飞，HUD 分行清晰显示
       stepCar(app.carState, { forward: input.forward, steer: input.strafe, run: input.run, isShuttle: true, invincible: true }, dt, collision, elevation);
-      app.player.x = app.carState.x; app.player.y = app.carState.y; app.player.z = app.carState.z;
-      app.player.heading = app.carState.heading;
-      app.player.vx = Math.sin(app.carState.heading) * app.carState.speed;
-      app.player.vy = Math.cos(app.carState.heading) * app.carState.speed;
-      app.player.vz = 0;
-      app.player.onGround = true;
-      app.player.actualSpeed = Math.abs(app.carState.speed);
+      syncDriver(app.carState);
       shuttleManager.syncHijackedBus(app.drivingShuttle, app.carState);
       const stopSvc = shuttleManager.updatePlayerDriverStopService(app.drivingShuttle, dt);
       speedNow = app.player.actualSpeed;
@@ -2728,14 +2710,7 @@ function tick(now, initial = false) {
     }, dt, collision, elevation);
     if (app.bikeState.jumped) effects.spawnJumpBurst(app.bikeState.x, app.bikeState.y, app.bikeState.z + 0.1, 0x83f4ff, false);
     handleImpactFeedback(now, app.bikeState.impactStrength, app.bikeState.hitActors);
-    app.player.x = app.bikeState.x; app.player.y = app.bikeState.y; app.player.z = app.bikeState.z;
-    app.player.heading = app.bikeState.heading;
-    app.player.vx = Math.sin(app.bikeState.heading) * app.bikeState.speed;
-    app.player.vy = Math.cos(app.bikeState.heading) * app.bikeState.speed;
-    app.player.vz = app.bikeState.vz;
-    app.player.onGround = app.bikeState.onGround;
-    app.player.jumpCount = app.bikeState.jumpCount;
-    app.player.actualSpeed = Math.abs(app.bikeState.speed);
+    syncDriver(app.bikeState, true);
     vehicleManager.syncActive(app.bikeState);
     speedNow = app.player.actualSpeed;
     vehicleHeading = app.bikeState.heading;
@@ -2754,24 +2729,11 @@ function tick(now, initial = false) {
     if (!app.carInvincible) {
       handleImpactFeedback(now, app.carState.impactStrength, app.carState.hitActors);
     }
-    app.player.x = app.carState.x; app.player.y = app.carState.y; app.player.z = app.carState.z;
-    app.player.heading = app.carState.heading;
-    app.player.vx = Math.sin(app.carState.heading) * app.carState.speed;
-    app.player.vy = Math.cos(app.carState.heading) * app.carState.speed;
-    app.player.vz = 0;
-    app.player.onGround = true;
-    app.player.actualSpeed = Math.abs(app.carState.speed);
+    syncDriver(app.carState);
     vehicleManager.syncActive(app.carState);
     speedNow = app.player.actualSpeed;
     vehicleHeading = app.carState.heading;
-    hud.updateVehicleHUD({
-      speedKmh: app.carState.speedKmh,
-      title: vehicleManager.activeVehicle?.name ?? '校园汽车',
-      boosting: app.carState.boosting,
-      isCar: true,
-      invincible: Boolean(app.carInvincible),
-      sub: '<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> 喇叭 · <kbd>X</kbd> 无敌',
-    });
+    updateCarHud();
   } else if (app.resting) {
     // Round 7 (R7-EX3)：保持第三人称真实熟睡画面（闭眼 + 渐大 ZZZ + 鼻涕泡），不自动推进至白天；按 Esc/Space/F 起床
     app.resting.elapsed += dt;

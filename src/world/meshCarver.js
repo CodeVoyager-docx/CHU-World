@@ -64,33 +64,26 @@ function lerpVert(a, b, t) {
   };
 }
 
-/**
- * Sutherland-Hodgman 裁剪多边形至半空间：
- * keepLess=true 保留 coord <= plane；keepLess=false 保留 coord >= plane。
- */
-function clipPolyHalfSpace(poly, axisKey, plane, keepLess) {
-  if (!poly.length) return [];
+// 距离跨过边界时先写交点，再写位于保留侧的终点。顶点顺序影响三角扇和材质。
+function clipPolygon(poly, inside, intersect) {
   const out = [];
-  const inside = v => (keepLess ? v[axisKey] <= plane + 1e-6 : v[axisKey] >= plane - 1e-6);
   for (let i = 0; i < poly.length; i++) {
     const a = poly[i];
     const b = poly[(i + 1) % poly.length];
-    const inA = inside(a);
-    const inB = inside(b);
-    if (inA && inB) {
-      out.push(b);
-    } else if (inA && !inB) {
-      const denom = b[axisKey] - a[axisKey];
-      const t = Math.abs(denom) > 1e-9 ? (plane - a[axisKey]) / denom : 0;
-      out.push(lerpVert(a, b, t));
-    } else if (!inA && inB) {
-      const denom = b[axisKey] - a[axisKey];
-      const t = Math.abs(denom) > 1e-9 ? (plane - a[axisKey]) / denom : 0;
-      out.push(lerpVert(a, b, t));
-      out.push(b);
-    }
+    const keepB = inside(b);
+    if (inside(a) !== keepB) out.push(lerpVert(a, b, intersect(a, b)));
+    if (keepB) out.push(b);
   }
   return out;
+}
+
+function clipPolyHalfSpace(poly, axisKey, plane, keepLess) {
+  return clipPolygon(poly,
+    v => keepLess ? v[axisKey] <= plane + 1e-6 : v[axisKey] >= plane - 1e-6,
+    (a, b) => {
+      const delta = b[axisKey] - a[axisKey];
+      return Math.abs(delta) > 1e-9 ? (plane - a[axisKey]) / delta : 0;
+    });
 }
 
 function buildResultBuffers(baseXyz, baseColors, extraXyz, extraColors, outIndArr, newCuts) {
@@ -116,7 +109,7 @@ function buildResultBuffers(baseXyz, baseColors, extraXyz, extraColors, outIndAr
 }
 
 function appendPolyFan(poly, extraXyz, extraColors, baseVertCount, outInd) {
-  if (poly.length < 3) return 0;
+  if (poly.length < 3) return;
   const indices = new Array(poly.length);
   for (let i = 0; i < poly.length; i++) {
     const v = poly[i];
@@ -129,23 +122,29 @@ function appendPolyFan(poly, extraXyz, extraColors, baseVertCount, outInd) {
       indices[i] = newIdx;
     }
   }
-  let addedTris = 0;
   for (let i = 1; i + 1 < indices.length; i++) {
     const a = indices[0], b = indices[i], c = indices[i + 1];
     if (a === b || b === c || a === c) continue;
     outInd.push(a, b, c);
-    addedTris++;
   }
-  return addedTris;
 }
 
-function buildTriInfo(va, vb, vc) {
+function triangleBounds(va, vb, vc) {
   const minX = Math.min(va.wx, vb.wx, vc.wx);
   const maxX = Math.max(va.wx, vb.wx, vc.wx);
   const minY = Math.min(va.wy, vb.wy, vc.wy);
   const maxY = Math.max(va.wy, vb.wy, vc.wy);
   const minZ = Math.min(va.wz, vb.wz, vc.wz);
   const maxZ = Math.max(va.wz, vb.wz, vc.wz);
+  return {
+    minX, maxX, minY, maxY, minZ, maxZ,
+    mx: (va.wx + vb.wx + vc.wx) / 3,
+    my: (va.wy + vb.wy + vc.wy) / 3,
+    mz: (va.wz + vb.wz + vc.wz) / 3,
+  };
+}
+
+function buildTriInfo(va, vb, vc) {
   const abx = vb.wx - va.wx, aby = vb.wy - va.wy, abz = vb.wz - va.wz;
   const acx = vc.wx - va.wx, acy = vc.wy - va.wy, acz = vc.wz - va.wz;
   const nx = aby * acz - abz * acy;
@@ -154,337 +153,122 @@ function buildTriInfo(va, vb, vc) {
   const area2 = Math.hypot(nx, ny, nz);
   return {
     va, vb, vc,
-    minX, maxX, minY, maxY, minZ, maxZ,
-    mx: (va.wx + vb.wx + vc.wx) / 3,
-    my: (va.wy + vb.wy + vc.wy) / 3,
-    mz: (va.wz + vb.wz + vc.wz) / 3,
+    ...triangleBounds(va, vb, vc),
     nzNorm: area2 > 1e-8 ? nz / area2 : 0,
     area: area2 * 0.5,
   };
 }
 
-/**
- * 按指定世界坐标轴（'x'|'y'|'z'）区间 [cutMin, cutMax] 对满足 predicate 的三角面执行 LOD 原位精准裁剪：
- * - 完全落在区间内的目标三角面被剔除
- * - 跨越区间边界的目标长三角面被切分为 <= cutMin 与 >= cutMax 两半，原位保留在所属 LOD tier 中
- */
+function unchanged(spec, xyz, colors, ind) {
+  return { xyz, colors, ind, cuts: spec?.cuts ?? [ind?.length ?? 0], removed: 0, split: 0, modified: false };
+}
+
+// 每个三角形返回 null 保留原索引，空数组删除，或返回裁剪后的多边形列表。
+function carveMesh(spec, xyz, colors, ind, cutTriangle, monotonicCuts = false) {
+  const tr = getSpecWorldTransform(spec);
+  const cuts = Array.isArray(spec?.cuts) && spec.cuts.length ? spec.cuts : [ind.length];
+  const extraXyz = [];
+  const extraColors = [];
+  const outInd = [];
+  const newCuts = [];
+  let removed = 0;
+  let split = 0;
+  let start = 0;
+  for (const cut of cuts) {
+    const end = Math.min(ind.length, monotonicCuts ? Math.max(start, cut) : (cut ?? ind.length));
+    for (let i = start; i + 2 < end; i += 3) {
+      const a = ind[i], b = ind[i + 1], c = ind[i + 2];
+      if (a === b || b === c || a === c) continue;
+      const parts = cutTriangle(
+        makeVertRecord(xyz, colors, tr, a),
+        makeVertRecord(xyz, colors, tr, b),
+        makeVertRecord(xyz, colors, tr, c),
+      );
+      if (!parts) {
+        outInd.push(a, b, c);
+        continue;
+      }
+      const before = outInd.length;
+      for (const part of parts) appendPolyFan(part, extraXyz, extraColors, xyz.length / 3, outInd);
+      if (outInd.length > before) split++;
+      else removed++;
+    }
+    newCuts.push(outInd.length);
+    start = end;
+  }
+
+  if (!removed && !split) return { xyz, colors, ind, cuts, removed, split, modified: false };
+  const built = buildResultBuffers(xyz, colors, extraXyz, extraColors, outInd, newCuts);
+  return { ...built, removed, split, modified: true };
+}
+
+const EPS = 1e-5;
+
+// 按世界坐标轴切除指定区间，保留两侧。
 export function sliceMeshByAxisInterval(spec, xyz, colors, ind, { axis = 'y', cutMin, cutMax, predicate }) {
   if (!spec || !xyz?.length || !ind?.length || typeof predicate !== 'function') {
-    return { xyz, colors, ind, cuts: spec?.cuts ?? [ind?.length ?? 0], removed: 0, split: 0, modified: false };
+    return unchanged(spec, xyz, colors, ind);
   }
-  const axisKey = axis === 'x' ? 'wx' : axis === 'z' ? 'wz' : 'wy';
-  const tr = getSpecWorldTransform(spec);
-  const rawCuts = Array.isArray(spec.cuts) && spec.cuts.length ? spec.cuts : [ind.length];
-  const baseVertCount = xyz.length / 3;
-  const extraXyz = [];
-  const extraColors = [];
-  const outInd = [];
-  const newCuts = new Array(rawCuts.length);
-
-  let removed = 0;
-  let split = 0;
-  let start = 0;
-
-  for (let tier = 0; tier < rawCuts.length; tier++) {
-    const end = Math.min(ind.length, rawCuts[tier] ?? ind.length);
-    for (let i = start; i + 2 < end; i += 3) {
-      const i0 = ind[i], i1 = ind[i + 1], i2 = ind[i + 2];
-      if (i0 === i1 || i1 === i2 || i0 === i2) continue;
-      const va = makeVertRecord(xyz, colors, tr, i0);
-      const vb = makeVertRecord(xyz, colors, tr, i1);
-      const vc = makeVertRecord(xyz, colors, tr, i2);
-      const info = buildTriInfo(va, vb, vc);
-
-      if (!predicate(info)) {
-        outInd.push(i0, i1, i2);
-        continue;
-      }
-
-      const cMin = Math.min(va[axisKey], vb[axisKey], vc[axisKey]);
-      const cMax = Math.max(va[axisKey], vb[axisKey], vc[axisKey]);
-
-      // 不相交则保留原三角面
-      if (cMax <= cutMin + 1e-5 || cMin >= cutMax - 1e-5) {
-        outInd.push(i0, i1, i2);
-        continue;
-      }
-
-      // 完全落在切除区间内 -> 删除
-      if (cMin >= cutMin - 1e-5 && cMax <= cutMax + 1e-5) {
-        removed++;
-        continue;
-      }
-
-      // 跨越边界 -> Sutherland-Hodgman 切分并原位保留区间外两段
-      const triPoly = [va, vb, vc];
-      const lower = clipPolyHalfSpace(triPoly, axisKey, cutMin, true);
-      const upper = clipPolyHalfSpace(triPoly, axisKey, cutMax, false);
-      const addedLo = appendPolyFan(lower, extraXyz, extraColors, baseVertCount, outInd);
-      const addedHi = appendPolyFan(upper, extraXyz, extraColors, baseVertCount, outInd);
-      if (addedLo + addedHi > 0) split++;
-      else removed++;
-    }
-    newCuts[tier] = outInd.length;
-    start = end;
-  }
-
-  if (removed === 0 && split === 0) {
-    return { xyz, colors, ind, cuts: rawCuts, removed: 0, split: 0, modified: false };
-  }
-  const built = buildResultBuffers(xyz, colors, extraXyz, extraColors, outInd, newCuts);
-  return { ...built, removed, split, modified: true };
+  const key = axis === 'x' ? 'wx' : axis === 'z' ? 'wz' : 'wy';
+  return carveMesh(spec, xyz, colors, ind, (a, b, c) => {
+    if (!predicate(buildTriInfo(a, b, c))) return null;
+    const min = Math.min(a[key], b[key], c[key]);
+    const max = Math.max(a[key], b[key], c[key]);
+    if (max <= cutMin + EPS || min >= cutMax - EPS) return null;
+    if (min >= cutMin - EPS && max <= cutMax + EPS) return [];
+    const tri = [a, b, c];
+    return [clipPolyHalfSpace(tri, key, cutMin, true), clipPolyHalfSpace(tri, key, cutMax, false)];
+  });
 }
 
-/**
- * 在整片大型水平楼板中做精确 2D 矩形布尔差集开洞（保留开洞矩形四周的 4 个非重叠外带），
- * 100% 原位保真 6 级 LOD cuts 与离散材质字节 paint[3]。
- */
-export function carveRectHoleInSlab(spec, xyz, colors, ind, { minX, maxX, minY, maxY, minZ = -Infinity, maxZ = Infinity, predicate = null }) {
-  if (!spec || !xyz?.length || !ind?.length) {
-    return { xyz, colors, ind, cuts: spec?.cuts ?? [ind?.length ?? 0], removed: 0, split: 0, modified: false };
-  }
-  const tr = getSpecWorldTransform(spec);
-  const rawCuts = Array.isArray(spec.cuts) && spec.cuts.length ? spec.cuts : [ind.length];
-  const baseVertCount = xyz.length / 3;
-  const extraXyz = [];
-  const extraColors = [];
-  const outInd = [];
-  const newCuts = new Array(rawCuts.length);
+// 两种洞口都沿 X 切出左右两侧，再沿楼板 Y 或墙面 Z 切中间带，避免重叠。
+function carveRect(spec, xyz, colors, ind, { minX, maxX, minY, maxY, minZ, maxZ, predicate }, wall) {
+  if (!spec || !xyz?.length || !ind?.length) return unchanged(spec, xyz, colors, ind);
+  const key = wall ? 'wz' : 'wy';
+  const lo = wall ? minZ : minY;
+  const hi = wall ? maxZ : maxY;
+  return carveMesh(spec, xyz, colors, ind, (a, b, c) => {
+    const info = buildTriInfo(a, b, c);
+    const inDepth = wall ? info.maxY >= minY && info.minY <= maxY : info.maxZ >= minZ && info.minZ <= maxZ;
+    const min = wall ? info.minZ : info.minY;
+    const max = wall ? info.maxZ : info.maxY;
+    const overlaps = info.maxX > minX + EPS && info.minX < maxX - EPS && max > lo + EPS && min < hi - EPS;
+    if (!inDepth || !overlaps || (predicate && !predicate(info))) return null;
+    if (info.minX >= minX - EPS && info.maxX <= maxX + EPS && min >= lo - EPS && max <= hi + EPS) return [];
 
-  let removed = 0;
-  let split = 0;
-  let start = 0;
-
-  for (let tier = 0; tier < rawCuts.length; tier++) {
-    const end = Math.min(ind.length, rawCuts[tier] ?? ind.length);
-    for (let i = start; i + 2 < end; i += 3) {
-      const i0 = ind[i], i1 = ind[i + 1], i2 = ind[i + 2];
-      if (i0 === i1 || i1 === i2 || i0 === i2) continue;
-      const va = makeVertRecord(xyz, colors, tr, i0);
-      const vb = makeVertRecord(xyz, colors, tr, i1);
-      const vc = makeVertRecord(xyz, colors, tr, i2);
-      const info = buildTriInfo(va, vb, vc);
-
-      const overlapsZ = info.maxZ >= minZ && info.minZ <= maxZ;
-      const overlapsXY = info.maxX > minX + 1e-5 && info.minX < maxX - 1e-5 && info.maxY > minY + 1e-5 && info.minY < maxY - 1e-5;
-      if (!overlapsZ || !overlapsXY || (predicate && !predicate(info))) {
-        outInd.push(i0, i1, i2);
-        continue;
-      }
-
-      // 完全落在洞口内 -> 删除
-      if (info.minX >= minX - 1e-5 && info.maxX <= maxX + 1e-5 && info.minY >= minY - 1e-5 && info.maxY <= maxY + 1e-5) {
-        removed++;
-        continue;
-      }
-
-      // 精确 2D 矩形差集：拆为 4 块互不重叠的外带（左、右、中下、中上）
-      const triPoly = [va, vb, vc];
-      const leftStrip = clipPolyHalfSpace(triPoly, 'wx', minX, true);
-      const rightStrip = clipPolyHalfSpace(triPoly, 'wx', maxX, false);
-      let midBand = clipPolyHalfSpace(triPoly, 'wx', minX, false);
-      midBand = clipPolyHalfSpace(midBand, 'wx', maxX, true);
-      const botStrip = clipPolyHalfSpace(midBand, 'wy', minY, true);
-      const topStrip = clipPolyHalfSpace(midBand, 'wy', maxY, false);
-
-      let added = 0;
-      added += appendPolyFan(leftStrip, extraXyz, extraColors, baseVertCount, outInd);
-      added += appendPolyFan(rightStrip, extraXyz, extraColors, baseVertCount, outInd);
-      added += appendPolyFan(botStrip, extraXyz, extraColors, baseVertCount, outInd);
-      added += appendPolyFan(topStrip, extraXyz, extraColors, baseVertCount, outInd);
-      if (added > 0) split++;
-      else removed++;
-    }
-    newCuts[tier] = outInd.length;
-    start = end;
-  }
-
-  if (removed === 0 && split === 0) {
-    return { xyz, colors, ind, cuts: rawCuts, removed: 0, split: 0, modified: false };
-  }
-  const built = buildResultBuffers(xyz, colors, extraXyz, extraColors, outInd, newCuts);
-  return { ...built, removed, split, modified: true };
+    const tri = [a, b, c];
+    const mid = clipPolyHalfSpace(clipPolyHalfSpace(tri, 'wx', minX, false), 'wx', maxX, true);
+    return [
+      clipPolyHalfSpace(tri, 'wx', minX, true),
+      clipPolyHalfSpace(tri, 'wx', maxX, false),
+      clipPolyHalfSpace(mid, key, lo, true),
+      clipPolyHalfSpace(mid, key, hi, false),
+    ];
+  });
 }
 
-/**
- * 在垂直外墙（沿 Y≈const 的 X-Z 平面）中做精确 2D 矩形布尔差集开洞（切穿通高立柱/窗框，保留上下左右墙体），
- * 100% 原位保真 6 级 LOD cuts 与离散材质字节 paint[3]。
- */
-export function carveRectHoleInWallXZ(spec, xyz, colors, ind, { minX, maxX, minY, maxY, minZ, maxZ, predicate = null }) {
-  if (!spec || !xyz?.length || !ind?.length) {
-    return { xyz, colors, ind, cuts: spec?.cuts ?? [ind?.length ?? 0], removed: 0, split: 0, modified: false };
-  }
-  const tr = getSpecWorldTransform(spec);
-  const rawCuts = Array.isArray(spec.cuts) && spec.cuts.length ? spec.cuts : [ind.length];
-  const baseVertCount = xyz.length / 3;
-  const extraXyz = [];
-  const extraColors = [];
-  const outInd = [];
-  const newCuts = new Array(rawCuts.length);
-
-  let removed = 0;
-  let split = 0;
-  let start = 0;
-
-  for (let tier = 0; tier < rawCuts.length; tier++) {
-    const end = Math.min(ind.length, rawCuts[tier] ?? ind.length);
-    for (let i = start; i + 2 < end; i += 3) {
-      const i0 = ind[i], i1 = ind[i + 1], i2 = ind[i + 2];
-      if (i0 === i1 || i1 === i2 || i0 === i2) continue;
-      const va = makeVertRecord(xyz, colors, tr, i0);
-      const vb = makeVertRecord(xyz, colors, tr, i1);
-      const vc = makeVertRecord(xyz, colors, tr, i2);
-      const info = buildTriInfo(va, vb, vc);
-
-      const overlapsY = info.maxY >= minY && info.minY <= maxY;
-      const overlapsXZ = info.maxX > minX + 1e-5 && info.minX < maxX - 1e-5 && info.maxZ > minZ + 1e-5 && info.minZ < maxZ - 1e-5;
-      if (!overlapsY || !overlapsXZ || (predicate && !predicate(info))) {
-        outInd.push(i0, i1, i2);
-        continue;
-      }
-
-      if (info.minX >= minX - 1e-5 && info.maxX <= maxX + 1e-5 && info.minZ >= minZ - 1e-5 && info.maxZ <= maxZ + 1e-5) {
-        removed++;
-        continue;
-      }
-
-      const triPoly = [va, vb, vc];
-      const leftStrip = clipPolyHalfSpace(triPoly, 'wx', minX, true);
-      const rightStrip = clipPolyHalfSpace(triPoly, 'wx', maxX, false);
-      let midBand = clipPolyHalfSpace(triPoly, 'wx', minX, false);
-      midBand = clipPolyHalfSpace(midBand, 'wx', maxX, true);
-      const botStrip = clipPolyHalfSpace(midBand, 'wz', minZ, true);
-      const topStrip = clipPolyHalfSpace(midBand, 'wz', maxZ, false);
-
-      let added = 0;
-      added += appendPolyFan(leftStrip, extraXyz, extraColors, baseVertCount, outInd);
-      added += appendPolyFan(rightStrip, extraXyz, extraColors, baseVertCount, outInd);
-      added += appendPolyFan(botStrip, extraXyz, extraColors, baseVertCount, outInd);
-      added += appendPolyFan(topStrip, extraXyz, extraColors, baseVertCount, outInd);
-      if (added > 0) split++;
-      else removed++;
-    }
-    newCuts[tier] = outInd.length;
-    start = end;
-  }
-
-  if (removed === 0 && split === 0) {
-    return { xyz, colors, ind, cuts: rawCuts, removed: 0, split: 0, modified: false };
-  }
-  const built = buildResultBuffers(xyz, colors, extraXyz, extraColors, outInd, newCuts);
-  return { ...built, removed, split, modified: true };
+export function carveRectHoleInSlab(spec, xyz, colors, ind, { minZ = -Infinity, maxZ = Infinity, ...rect }) {
+  return carveRect(spec, xyz, colors, ind, { ...rect, minZ, maxZ }, false);
 }
 
-/**
- * 按世界 2D 半平面（nx * wx + ny * wy >= d）裁剪网格，仅保留内侧（>= d）几何，
- * 原位保留全部 6 级 LOD cuts，且离散材质字节 paint[3] 严禁线性插值。
- */
-export function clipMeshByHalfPlane(spec, xyz, colors, ind, {
-  nx,
-  ny,
-  d,
-  predicate = null,
-} = {}) {
-  if (!xyz || !ind || !ind.length || !Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(d)) {
-    return { xyz, colors, ind, cuts: spec?.cuts ?? [ind?.length ?? 0], removed: 0, split: 0, modified: false };
-  }
-  const tr = getSpecWorldTransform(spec);
-  const srcCuts = Array.isArray(spec?.cuts) && spec.cuts.length ? spec.cuts : [ind.length];
-  const outIndArr = [];
-  const newCuts = new Array(srcCuts.length).fill(0);
-  const extraXyz = [];
-  const extraColors = [];
-  const baseVertCount = xyz.length / 3;
-  let removed = 0;
-  let split = 0;
-  let prevCut = 0;
-  const EPS = 1e-5;
+export function carveRectHoleInWallXZ(spec, xyz, colors, ind, rect) {
+  return carveRect(spec, xyz, colors, ind, rect, true);
+}
 
-  const clipHalfPlanePoly = (poly) => {
-    if (!poly.length) return [];
-    const out = [];
-    const dist = v => nx * v.wx + ny * v.wy - d;
-    for (let i = 0; i < poly.length; i++) {
-      const a = poly[i];
-      const b = poly[(i + 1) % poly.length];
-      const da = dist(a);
-      const db = dist(b);
-      const inA = da >= -EPS;
-      const inB = db >= -EPS;
-      if (inA && inB) {
-        out.push(b);
-      } else if (inA && !inB) {
-        const denom = da - db;
-        const t = Math.abs(denom) > 1e-9 ? da / denom : 0;
-        out.push(lerpVert(a, b, t));
-      } else if (!inA && inB) {
-        const denom = da - db;
-        const t = Math.abs(denom) > 1e-9 ? da / denom : 0;
-        out.push(lerpVert(a, b, t));
-        out.push(b);
-      }
-    }
-    return out;
+// 只保留 nx * wx + ny * wy >= d 的部分。斜切时防止异常 LOD 切点回退。
+export function clipMeshByHalfPlane(spec, xyz, colors, ind, { nx, ny, d, predicate } = {}) {
+  if (!xyz || !ind?.length || ![nx, ny, d].every(Number.isFinite)) return unchanged(spec, xyz, colors, ind);
+  const distance = v => nx * v.wx + ny * v.wy - d;
+  const inside = v => distance(v) >= -EPS;
+  const intersect = (a, b) => {
+    const da = distance(a);
+    const delta = da - distance(b);
+    return Math.abs(delta) > 1e-9 ? da / delta : 0;
   };
-
-  for (let tier = 0; tier < srcCuts.length; tier++) {
-    const endCut = Math.min(ind.length, Math.max(prevCut, srcCuts[tier]));
-    for (let i = prevCut; i + 2 < endCut; i += 3) {
-      const ia = ind[i], ib = ind[i + 1], ic = ind[i + 2];
-      if (ia === ib || ib === ic || ia === ic) continue;
-      const va = makeVertRecord(xyz, colors, tr, ia);
-      const vb = makeVertRecord(xyz, colors, tr, ib);
-      const vc = makeVertRecord(xyz, colors, tr, ic);
-
-      const da = nx * va.wx + ny * va.wy - d;
-      const db = nx * vb.wx + ny * vb.wy - d;
-      const dc = nx * vc.wx + ny * vc.wy - d;
-
-      if (da >= -EPS && db >= -EPS && dc >= -EPS) {
-        outIndArr.push(ia, ib, ic);
-        continue;
-      }
-
-      if (predicate) {
-        const minX = Math.min(va.wx, vb.wx, vc.wx);
-        const maxX = Math.max(va.wx, vb.wx, vc.wx);
-        const minY = Math.min(va.wy, vb.wy, vc.wy);
-        const maxY = Math.max(va.wy, vb.wy, vc.wy);
-        const minZ = Math.min(va.wz, vb.wz, vc.wz);
-        const maxZ = Math.max(va.wz, vb.wz, vc.wz);
-        const info = {
-          minX, maxX, minY, maxY, minZ, maxZ,
-          mx: (va.wx + vb.wx + vc.wx) / 3,
-          my: (va.wy + vb.wy + vc.wy) / 3,
-          mz: (va.wz + vb.wz + vc.wz) / 3,
-          r: va.r, g: va.g, b: va.b, m: va.m,
-        };
-        if (!predicate(info)) {
-          outIndArr.push(ia, ib, ic);
-          continue;
-        }
-      }
-
-      if (da <= EPS && db <= EPS && dc <= EPS) {
-        removed++;
-        continue;
-      }
-
-      const clipped = clipHalfPlanePoly([va, vb, vc]);
-      if (clipped.length < 3) {
-        removed++;
-      } else {
-        split++;
-        appendPolyFan(clipped, extraXyz, extraColors, baseVertCount, outIndArr);
-      }
-    }
-    newCuts[tier] = outIndArr.length;
-    prevCut = endCut;
-  }
-
-  if (removed === 0 && split === 0) {
-    return { xyz, colors, ind, cuts: srcCuts, removed: 0, split: 0, modified: false };
-  }
-  const built = buildResultBuffers(xyz, colors, extraXyz, extraColors, outIndArr, newCuts);
-  return { ...built, removed, split, modified: true };
+  return carveMesh(spec, xyz, colors, ind, (a, b, c) => {
+    if (inside(a) && inside(b) && inside(c)) return null;
+    if (predicate && !predicate({ ...triangleBounds(a, b, c), r: a.r, g: a.g, b: a.b, m: a.m })) return null;
+    if (distance(a) <= EPS && distance(b) <= EPS && distance(c) <= EPS) return [];
+    return [clipPolygon([a, b, c], inside, intersect)];
+  }, true);
 }

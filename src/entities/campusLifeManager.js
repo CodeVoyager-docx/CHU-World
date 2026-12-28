@@ -6,6 +6,7 @@
  * 3. 全校水池游泳（修远湖 / 明远湖 / 东侧园林水面 / 南广场水景 / 乾健游泳馆室内泳池，水面波纹环 + 24 池化水花 + 划水音效 + 岸边上下水判定）
  */
 import * as THREE from 'three';
+import { ensureAudioContext, playEffectTone } from '../audio.js';
 import { closestPointOnPolygon, pointInPolygon, sampleDryDeck } from '../physics/collision.js';
 
 const SHARED_TRASH_GEO = new THREE.BoxGeometry(0.16, 0.14, 0.22);
@@ -212,32 +213,15 @@ export class CampusLifeManager {
   }
 
   _ensureAudio() {
-    if (this._audioCtx) {
-      if (this._audioCtx.state === 'suspended') this._audioCtx.resume().catch(() => {});
-      return this._audioCtx;
-    }
-    const Ctx = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
-    if (!Ctx) return null;
-    try { this._audioCtx = new Ctx(); } catch { return null; }
+    this._audioCtx = ensureAudioContext(this._audioCtx);
     return this._audioCtx;
   }
 
   _playTone(freq = 520, endFreq = 320, dur = 0.16, type = 'sine', vol = 0.06) {
     const ctx = this._ensureAudio();
     if (!ctx || ctx.state !== 'running') return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    if (endFreq && endFreq !== freq) osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + dur);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(vol, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
+    const sweep = endFreq && endFreq !== freq ? [[Math.max(40, endFreq), dur]] : [];
+    playEffectTone(ctx, ctx.currentTime, { type, freq, sweep, volume: vol, peak: 0.015, end: dur });
   }
 
   playTrashSound() {

@@ -2,7 +2,7 @@
  * 2D 校园地图绘制 + MapBaseCache 离屏预渲染底图缓存（大地图秒开 <2ms，60fps 丝滑缩放悬停）。
  * 实时叠加：筛选建筑高亮、4 辆小白通勤车、7MA 站点、可进入建筑标记、防重叠标签与玩家 FOV。
  */
-import { pointInPolygon } from '../physics/collision.js';
+import { findSiteAt } from '../world/campusIndex.js';
 
 export function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
@@ -580,32 +580,8 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
   }
 }
 
-function polygonArea(poly) {
-  const ring = poly?.[0];
-  if (!Array.isArray(ring) || ring.length < 3) return Infinity;
-  let area = 0;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    area += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1];
-  }
-  return Math.abs(area) * 0.5;
-}
-
 export function hitTestSite(model, x, y, toleranceMeters = 5) {
-  let bestPoly = null, bestArea = Infinity;
-  let nearest = null, best = Infinity;
-  for (const site of model.sites ?? []) {
-    if (site.polygon && pointInPolygon(x, y, site.polygon)) {
-      const area = polygonArea(site.polygon);
-      if (area < bestArea) {
-        bestArea = area;
-        bestPoly = site;
-      }
-    }
-    const d = Math.hypot(site.x - x, site.y - y);
-    if (d < best) { best = d; nearest = site; }
-  }
-  if (bestPoly) return bestPoly;
-  return best <= toleranceMeters ? nearest : null;
+  return findSiteAt(model.sites ?? [], x, y, toleranceMeters);
 }
 
 export function renderSiteCard(site, options = {}) {

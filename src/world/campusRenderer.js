@@ -194,6 +194,89 @@ function wateringPlant(spec) {
   return null;
 }
 
+// 保留原索引长度和每级 LOD 分界。渲染与 BVH 使用同一份退化后的索引。
+function filterBuildingFaces(spec, xyz, colors, ind) {
+  const { g, name = '' } = spec;
+  const c = spec.c ?? [0, 0, 0];
+  let offset = c;
+  let remove;
+  if (g === 'inside' && /^教室模块/.test(name)) {
+    // 教室门板使用未平移的模块坐标。
+    offset = [0, 0, 0];
+    remove = f => f.x >= 4 && f.x <= 4.30 && f.z <= 0.42 && f.maxY - f.minY <= 1.45
+      && Math.abs(f.y) >= 3.92 && Math.abs(f.y) <= 5;
+  } else if (name === 'WH1 · 外墙与屋面') {
+    // 北门封板和踢脚必须整面落在门框内，避免误删雨棚。
+    remove = f => ((f.mat === 9 && (f.rgb === 0x514f50 || f.rgb === 0x999b99))
+      || (f.mat === 7 && f.rgb === 0x475362))
+      && f.minX >= -507.45 && f.maxX <= -500.90 && f.minY >= -77.08 && f.maxY <= -76.68
+      && f.minZ >= 0.30 && f.maxZ <= (f.rgb === 0x999b99 ? 0.72 : 3.85);
+  } else if (g === 'inside' && /一九五一 5 号楼 · 首层室内/.test(name)) {
+    // 旋转前的建筑局部坐标。灯管只按楼梯投影裁剪，不能跟货架一起删除。
+    remove = ({ x, y, z, rgb }) => {
+      const tube = (rgb === 0xfff7ee || rgb === 0xf0ede4) && z >= 3.9 && z <= 4.22;
+      return tube ? 0.9129 * x - 0.4082 * y >= 1.5
+        : x >= 14.5 && x <= 22.2 && y >= 27.5 && y <= 39.2 && z >= 0.25 && z <= 4.50;
+    };
+  } else if (name === 'WX2 · 外墙与屋面' || /^WX2 · [1-5]F · 交通与共享空间$/.test(name)
+      || (g === 'floor' && /^WX4 · [1-4]F · 交通与共享空间$/.test(name))) {
+    const t = spec.t?.[0];
+    offset = c.map((v, i) => (t?.[i] ?? 0) + v * (t?.[i + 4] ?? 1));
+    if (name === 'WX2 · 外墙与屋面') {
+      // 长护栏整段移除，由 buildWX2Patches 在楼梯口两侧补回。
+      remove = f => (f.rgb === 0xd8d3c6 || f.rgb === 0x687176)
+        && f.minZ >= 3.9 && f.maxZ <= 19.5 && f.maxY >= 83.22 && f.minY <= 88.68
+        && ((f.maxX >= -261.15 && f.minX <= -260.60) || (f.maxX >= -212.50 && f.minX <= -211.95));
+    } else {
+      const floor = [0.31, 4.42, 8.53, 12.63, 16.74][Number(name.match(/([1-5])F/)[1]) - 1];
+      const isSlab = rgb => rgb === 0xe6e4db || rgb === 0xeeede8;
+      if (name.startsWith('WX4')) {
+        // 修远四走廊的沙发、底座、茶几及绿植。
+        remove = f => !f.degenerate && !isSlab(f.rgb) && f.x >= -175.85 && f.x <= -172.45
+          && f.y >= 144.95 && f.y <= 147.88 && f.z >= floor - 0.01 && f.z <= floor + 1.50;
+      } else {
+        // 修远二新增灰楼梯、楼层牌和电梯，保留脚下楼板。
+        remove = ({ x, y, z, rgb }) => !(isSlab(rgb) && z <= floor + 0.08) && (
+          (x >= -267.05 && x <= -262.45 && y >= 83.80 && y <= 90.25)
+          || (x >= -267.25 && x <= -266.55 && y >= 83.62 && y <= 83.90)
+          || (x >= -264.45 && x <= -262.10 && y >= 92.52 && y <= 93.15));
+      }
+    }
+  } else if (g === 'floor') {
+    const dorm21 = /^鸿渐园 21 号公寓 [AB] 座 · 首层$/.test(name);
+    if (!dorm21 && !/^(朝晖园 16|鸿渐园 (17|18|19|20)|北门 23).*· 首层$/.test(name)) return ind;
+    remove = f => (f.mat === 8 && f.rgb === 0xfff7ee && f.minZ >= 3.88 && f.maxZ <= (dorm21 ? 4.10 : 4.12))
+      || (dorm21 && (f.rgb === 0xe0c394 || f.rgb === 0x906043)
+        && f.minZ >= 3.80 && f.maxZ <= 4.18 && Math.abs(f.y) <= 3.6);
+  } else {
+    return ind;
+  }
+
+  const [ox, oy, oz] = offset;
+  const face = {};
+  let out = ind;
+  for (let i = 0; i + 2 < ind.length; i += 3) {
+    const a = ind[i] * 3, b = ind[i + 1] * 3, d = ind[i + 2] * 3;
+    const p = ind[i] * 4;
+    face.rgb = (colors[p] << 16) | (colors[p + 1] << 8) | colors[p + 2];
+    face.mat = colors[p + 3];
+    face.degenerate = a === b || b === d || a === d;
+    face.x = (xyz[a] + xyz[b] + xyz[d]) / 3 + ox;
+    face.y = (xyz[a + 1] + xyz[b + 1] + xyz[d + 1]) / 3 + oy;
+    face.z = (xyz[a + 2] + xyz[b + 2] + xyz[d + 2]) / 3 + oz;
+    face.minX = Math.min(xyz[a], xyz[b], xyz[d]) + ox;
+    face.maxX = Math.max(xyz[a], xyz[b], xyz[d]) + ox;
+    face.minY = Math.min(xyz[a + 1], xyz[b + 1], xyz[d + 1]) + oy;
+    face.maxY = Math.max(xyz[a + 1], xyz[b + 1], xyz[d + 1]) + oy;
+    face.minZ = Math.min(xyz[a + 2], xyz[b + 2], xyz[d + 2]) + oz;
+    face.maxZ = Math.max(xyz[a + 2], xyz[b + 2], xyz[d + 2]) + oz;
+    if (!remove(face)) continue;
+    if (out === ind) out = ind.slice();
+    out[i + 1] = out[i + 2] = out[i];
+  }
+  return out;
+}
+
 function buildGateBed(spec, xyz, colors, ind) {
   const red = spec.name.endsWith('red');
   const pos = Array.from(xyz);
@@ -856,7 +939,7 @@ export class CampusRenderer {
         gl_PointSize=clamp(uPointScale*58.0/max(8.0,-mv.z),2.0,13.0);
       }
     `;
-    const fragment = `
+    const ledPalette = `
       precision highp float;
       varying float vPhase;
       uniform float uTime,uActive;
@@ -866,7 +949,8 @@ export class CampusRenderer {
         c=mix(c,orchid,smoothstep(.44,.62,h));
         c=mix(c,blue,smoothstep(.72,.9,h));
         return mix(c,ice,smoothstep(.9,1.,h));
-      }
+      }`;
+    const fragment = `${ledPalette}
       void main(){
         float wave=.58+.42*sin((vPhase*3.8-uTime*.85)*6.2831853);
         vec3 c=palette(fract(vPhase*2.6+uTime*.105));
@@ -876,17 +960,7 @@ export class CampusRenderer {
         gl_FragColor=vec4(c*(1.15+.65*wave),a);
       }
     `;
-    const lineFragment = `
-      precision highp float;
-      varying float vPhase;
-      uniform float uTime,uActive;
-      vec3 palette(float h){
-        vec3 ice=vec3(.19,.88,1.), gold=vec3(1.,.88,.47), orchid=vec3(.93,.40,1.), blue=vec3(.28,.5,1.);
-        vec3 c=mix(ice,gold,smoothstep(.16,.34,h));
-        c=mix(c,orchid,smoothstep(.44,.62,h));
-        c=mix(c,blue,smoothstep(.72,.9,h));
-        return mix(c,ice,smoothstep(.9,1.,h));
-      }
+    const lineFragment = `${ledPalette}
       void main(){
         float wave=.4+.6*sin((vPhase*5.-uTime*1.25)*6.2831853);
         vec3 c=palette(fract(vPhase*3.2+uTime*.14));
@@ -896,29 +970,23 @@ export class CampusRenderer {
     const uniforms = { uTime: { value: 0 }, uActive: { value: 0 }, uPointScale: { value: 1 } };
     this.ledUniforms = uniforms;
 
-    const pointGeo = new THREE.BufferGeometry();
-    pointGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    pointGeo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
-    const points = new THREE.Points(pointGeo, new THREE.ShaderMaterial({
-      uniforms, vertexShader: vertex, fragmentShader: fragment,
-      transparent: true, depthWrite: false, depthTest: true,
-      blending: THREE.AdditiveBlending, fog: false,
-    }));
-    points.frustumCulled = false;
-    points.renderOrder = 30;
-
-    const lineGeo = new THREE.BufferGeometry();
-    lineGeo.setAttribute('position', new THREE.BufferAttribute(linePositions, 3));
+    const makeLeds = (Mesh, positions, phase, fragmentShader, order) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute('aPhase', new THREE.BufferAttribute(phase, 1));
+      const mesh = new Mesh(geometry, new THREE.ShaderMaterial({
+        uniforms, vertexShader: vertex, fragmentShader,
+        transparent: true, depthWrite: false, depthTest: true,
+        blending: THREE.AdditiveBlending, fog: false,
+      }));
+      mesh.frustumCulled = false;
+      mesh.renderOrder = order;
+      return mesh;
+    };
+    const points = makeLeds(THREE.Points, positions, phases, fragment, 30);
     const linePhases = new Float32Array(rows.length * 2);
     for (let i = 0; i < rows.length; i++) linePhases[i * 2] = linePhases[i * 2 + 1] = phases[i];
-    lineGeo.setAttribute('aPhase', new THREE.BufferAttribute(linePhases, 1));
-    const lines = new THREE.LineSegments(lineGeo, new THREE.ShaderMaterial({
-      uniforms, vertexShader: vertex, fragmentShader: lineFragment,
-      transparent: true, depthWrite: false, depthTest: true,
-      blending: THREE.AdditiveBlending, fog: false,
-    }));
-    lines.frustumCulled = false;
-    lines.renderOrder = 29;
+    const lines = makeLeds(THREE.LineSegments, linePositions, linePhases, lineFragment, 29);
     this.ledGroup = new THREE.Group();
     this.ledGroup.name = '霓远桥动态流光 LED';
     this.ledGroup.add(lines, points);
@@ -1365,205 +1433,7 @@ export class CampusRenderer {
       if (spec.name?.startsWith('树蕙园 ·') || spec.name?.startsWith('天行健餐厅 ·')) {
         applyCarve(carveCanteenStructures(spec, xyz, colors, ind));
       }
-      // 关键修复（图五）：同步剔除修远二区（WX2）1F–5F 西侧楼梯口 x=-263.1 挡路竖栏杆端头（y∈[83.8, 85.4]），视觉与碰撞一致！
-      // P2-24：裁剪教室模块烘焙在走廊侧静态网格中的闭合木门板，采用退化三角形原地替换彻底保持 ind.length 与 spec.cuts 精确不变！
-      if (spec.g === 'inside' && /^教室模块/.test(spec.name || '')) {
-        const out = ind.slice();
-        let removed = 0;
-        for (let i = 0; i + 2 < out.length; i += 3) {
-          const i0 = out[i] * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
-          const lmx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3;
-          const lmy = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3;
-          const lmz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3;
-          const dySpan = Math.max(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]) - Math.min(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]);
-          if (lmx >= 4.00 && lmx <= 4.30 && lmz <= 0.42 && dySpan <= 1.45 && ((lmy >= -5.00 && lmy <= -3.92) || (lmy >= 3.92 && lmy <= 5.00))) {
-            out[i + 1] = out[i];
-            out[i + 2] = out[i];
-            removed++;
-          }
-        }
-        if (removed) ind = out;
-      }
-      // 鸿远一区北门。只退化门厅内侧封板和踢脚，不移动玻璃雨棚或改变 LOD 分界。
-      if (spec.name === 'WH1 · 外墙与屋面') {
-        ind = ind.slice();
-        const [cx, cy, cz] = spec.c;
-        for (let i = 0; i < ind.length; i += 3) {
-          const p = ind[i] * 4;
-          const rgb = (colors[p] << 16) | (colors[p + 1] << 8) | colors[p + 2];
-          const mat = colors[p + 3];
-          if (!(mat === 9 && (rgb === 0x514f50 || rgb === 0x999b99)) && !(mat === 7 && rgb === 0x475362)) continue;
-          let j = i;
-          for (; j < i + 3; j++) {
-            const v = ind[j] * 3;
-            const x = xyz[v] + cx, y = xyz[v + 1] + cy, z = xyz[v + 2] + cz;
-            if (x < -507.45 || x > -500.90 || y < -77.08 || y > -76.68 ||
-                z < 0.30 || z > (rgb === 0x999b99 ? 0.72 : 3.85)) break;
-          }
-          if (j === i + 3) ind[i + 1] = ind[i + 2] = ind[i];
-        }
-      }
-      // 图四：精确裁剪 1951 5号楼（街口便利店）嵌入楼梯及周边通道的货架/隔断三角面
-      // 关键修复：使用建筑局部坐标（xyz + c），彻底消除 0.4398 rad 旋转偏移导致货架未删干净！
-      if (spec.g === 'inside' && /一九五一 5 号楼 · 首层室内/.test(spec.name || '')) {
-        const c0 = spec.c ?? [0, 0, 0];
-        const out = ind.slice();
-        let removed = 0;
-        for (let i = 0; i + 2 < out.length; i += 3) {
-          const i0 = out[i] * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
-          const lx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3 + c0[0];
-          const ly = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + c0[1];
-          const lz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3 + c0[2];
-          const p = out[i] * 4;
-          const rgb = (colors[p] << 16) | (colors[p + 1] << 8) | colors[p + 2];
-          const tube = (rgb === 0xfff7ee || rgb === 0xf0ede4) && lz >= 3.9 && lz <= 4.22;
-          // 原货架范围也覆盖了第二盏店内灯的一部分，灯具只按垂直投影判断。
-          const remove = tube ? 0.9129 * lx - 0.4082 * ly >= 1.5
-            : lx >= 14.5 && lx <= 22.2 && ly >= 27.5 && ly <= 39.2 && lz >= 0.25 && lz <= 4.50;
-          if (remove) {
-            out[i + 1] = out[i];
-            out[i + 2] = out[i];
-            removed++;
-          }
-        }
-        if (removed) ind = out;
-      }
-      // 图二：彻底删除修远二（WX2）1F–5F 新增灰楼梯、楼层牌与电梯（保留平直走廊楼板）
-      if (/^WX2 · [1-5]F · 交通与共享空间$/.test(spec.name || '')) {
-        const c0 = spec.c ?? [0, 0, 0];
-        const t0 = spec.t?.[0] ?? [0, 0, 0, 0, 1, 1, 1];
-        const ox = (t0[0] ?? 0) + c0[0] * (t0[4] ?? 1);
-        const oy = (t0[1] ?? 0) + c0[1] * (t0[5] ?? 1);
-        const oz = (t0[2] ?? 0) + c0[2] * (t0[6] ?? 1);
-        const flMatch = spec.name.match(/([1-5])F/);
-        const flNum = flMatch ? Number(flMatch[1]) : 1;
-        const floorTopZ = [0.31, 4.42, 8.53, 12.63, 16.74][Math.max(0, Math.min(4, flNum - 1))];
-        const out = ind.slice();
-        let removed = 0;
-        for (let i = 0; i + 2 < out.length; i += 3) {
-          const a = out[i];
-          const i0 = a * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
-          const mx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3 + ox;
-          const my = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + oy;
-          const mz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3 + oz;
-          const r = colors[a * 4], g = colors[a * 4 + 1], b = colors[a * 4 + 2];
-          const isSlab = (r === 230 && g === 228 && b === 219) || (r === 238 && g === 237 && b === 232);
-          if (isSlab && mz <= floorTopZ + 0.08) continue;
-          const inGreyStair = mx >= -267.05 && mx <= -262.45 && my >= 83.80 && my <= 90.25;
-          const inFloorPlaque = mx >= -267.25 && mx <= -266.55 && my >= 83.62 && my <= 83.90;
-          const inElevator = mx >= -264.45 && mx <= -262.10 && my >= 92.52 && my <= 93.15;
-          if (inGreyStair || inFloorPlaque || inElevator) {
-            out[i + 1] = out[i];
-            out[i + 2] = out[i];
-            removed++;
-          }
-        }
-        if (removed) ind = out;
-      }
-      // 图三（关键）：拆除修远二（WX2）西翼与东翼自带楼梯 2F–5F 走廊侧整根连续挡路矮墙 + 三横杆护栏
-      // （原横杆跨 y=[79.19, 92.71] 为单根长条三角面，此处整条清除后由 buildWX2Patches 在两侧 [79.20,83.22] 与 [88.68,92.70] 精准重建，留空中间楼梯口！）
-      if (spec.name === 'WX2 · 外墙与屋面') {
-        const c0 = spec.c ?? [0, 0, 0];
-        const t0 = spec.t?.[0] ?? [0, 0, 0, 0, 1, 1, 1];
-        const ox = (t0[0] ?? 0) + c0[0] * (t0[4] ?? 1);
-        const oy = (t0[1] ?? 0) + c0[1] * (t0[5] ?? 1);
-        const oz = (t0[2] ?? 0) + c0[2] * (t0[6] ?? 1);
-        const out = ind.slice();
-        let removed = 0;
-        for (let i = 0; i + 2 < out.length; i += 3) {
-          const a = out[i];
-          const i0 = a * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
-          const r = colors[a * 4], g = colors[a * 4 + 1], b = colors[a * 4 + 2];
-          if (!((r === 216 && g === 211 && b === 198) || (r === 104 && g === 113 && b === 118))) continue;
-          const x0 = Math.min(xyz[i0], xyz[i1], xyz[i2]) + ox;
-          const x1 = Math.max(xyz[i0], xyz[i1], xyz[i2]) + ox;
-          const y0 = Math.min(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]) + oy;
-          const y1 = Math.max(xyz[i0 + 1], xyz[i1 + 1], xyz[i2 + 1]) + oy;
-          const z0 = Math.min(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + oz;
-          const z1 = Math.max(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + oz;
-          if (z0 < 3.9 || z1 > 19.5) continue;
-          if (y1 < 83.22 || y0 > 88.68) continue;
-          const inWestBarrier = x1 >= -261.15 && x0 <= -260.60;
-          const inEastBarrier = x1 >= -212.50 && x0 <= -211.95;
-          if (inWestBarrier || inEastBarrier) {
-            out[i + 1] = out[i];
-            out[i + 2] = out[i];
-            removed++;
-          }
-        }
-        if (removed) ind = out;
-      }
-      // Round 7/8 Bugfix (#13)：彻底删除修远四（WX4 · [1-4]F · 交通与共享空间）走廊入门连体沙发、底座、茶几及附带绿植
-      // （替代原 U-24 半边顶点平移导致的底座拉丝穿模），严格保留浅米色楼板地砖与建筑结构立柱，视觉与 BVH 同步清零！
-      if (spec.g === 'floor' && /^WX4 · [1-4]F · 交通与共享空间$/.test(spec.name || '')) {
-        const c0 = spec.c ?? [0, 0, 0];
-        const t0 = spec.t?.[0] ?? [0, 0, 0, 0, 1, 1, 1];
-        const ox = (t0[0] ?? 0) + c0[0] * (t0[4] ?? 1);
-        const oy = (t0[1] ?? 0) + c0[1] * (t0[5] ?? 1);
-        const oz = (t0[2] ?? 0) + c0[2] * (t0[6] ?? 1);
-        const flMatch = spec.name.match(/([1-4])F/);
-        const flNum = flMatch ? Number(flMatch[1]) : 1;
-        const floorTopZ = [0.31, 4.42, 8.53, 12.63][Math.max(0, Math.min(3, flNum - 1))];
-        const out = ind.slice();
-        let removed = 0;
-        for (let i = 0; i + 2 < out.length; i += 3) {
-          const a = out[i], b = out[i + 1], d = out[i + 2];
-          if (a === b || b === d || a === d) continue;
-          const r = colors[a * 4], g = colors[a * 4 + 1], bl = colors[a * 4 + 2];
-          // 100% 保护浅米色楼板地砖
-          if ((r === 230 && g === 228 && bl === 219) || (r === 238 && g === 237 && bl === 232)) continue;
-          const i0 = a * 3, i1 = b * 3, i2 = d * 3;
-          const mx = (xyz[i0] + xyz[i1] + xyz[i2]) / 3 + ox;
-          const my = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + oy;
-          const mz = (xyz[i0 + 2] + xyz[i1 + 2] + xyz[i2 + 2]) / 3 + oz;
-          if (mx >= -175.85 && mx <= -172.45 && my >= 144.95 && my <= 147.88 && mz >= floorTopZ - 0.01 && mz <= floorTopZ + 1.50) {
-            out[i + 1] = a;
-            out[i + 2] = a;
-            removed++;
-          }
-        }
-        if (removed) ind = out;
-      }
-      // 图五：删除鸿渐园 21A/21B 等宿舍首层横穿楼梯口的木色/深棕横梁与白色发光灯带
-      if (spec.g === 'floor' && /^鸿渐园 21 号公寓 [AB] 座 · 首层$/.test(spec.name || '')) {
-        const c0 = spec.c ?? [0, 0, 0];
-        const out = ind.slice();
-        let removed = 0;
-        for (let i = 0; i + 2 < out.length; i += 3) {
-          const a = out[i];
-          const i0 = a * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
-          const r = colors[a * 4], g = colors[a * 4 + 1], b = colors[a * 4 + 2], m = colors[a * 4 + 3];
-          const lz0 = Math.min(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + c0[2];
-          const lz1 = Math.max(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + c0[2];
-          const ly = (xyz[i0 + 1] + xyz[i1 + 1] + xyz[i2 + 1]) / 3 + c0[1];
-          const isWoodBeam = ((r === 224 && g === 195 && b === 148) || (r === 144 && g === 96 && b === 67)) && lz0 >= 3.80 && lz1 <= 4.18 && Math.abs(ly) <= 3.6;
-          const isCeilingLed = (m === 8 && r === 255 && g === 247 && b === 238) && lz0 >= 3.88 && lz1 <= 4.10;
-          if (isWoodBeam || isCeilingLed) {
-            out[i + 1] = out[i];
-            out[i + 2] = out[i];
-            removed++;
-          }
-        }
-        if (removed) ind = out;
-      } else if (spec.g === 'floor' && /^(朝晖园 16|鸿渐园 (17|18|19|20)|北门 23).*· 首层$/.test(spec.name || '')) {
-        const c0 = spec.c ?? [0, 0, 0];
-        const out = ind.slice();
-        let removed = 0;
-        for (let i = 0; i + 2 < out.length; i += 3) {
-          const a = out[i];
-          const i0 = a * 3, i1 = out[i + 1] * 3, i2 = out[i + 2] * 3;
-          const r = colors[a * 4], g = colors[a * 4 + 1], b = colors[a * 4 + 2], m = colors[a * 4 + 3];
-          if (!(m === 8 && r === 255 && g === 247 && b === 238)) continue;
-          const lz0 = Math.min(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + c0[2];
-          const lz1 = Math.max(xyz[i0 + 2], xyz[i1 + 2], xyz[i2 + 2]) + c0[2];
-          if (lz0 >= 3.88 && lz1 <= 4.12) {
-            out[i + 1] = out[i];
-            out[i + 2] = out[i];
-            removed++;
-          }
-        }
-        if (removed) ind = out;
-      }
+      ind = filterBuildingFaces(spec, xyz, colors, ind);
       if (spec.g === 'flower' && spec.name?.startsWith('花坛简形 · ')) {
         [spec, xyz, colors, ind] = buildGateBed(spec, xyz, colors, ind);
       }
@@ -1652,6 +1522,15 @@ export class CampusRenderer {
     }
 
     const material = this._surfaceMaterial(colors, spec.g);
+    const makeGeometry = (index, count) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', positionAttr);
+      geometry.setAttribute('paint', paintAttr);
+      if (normalAttr) geometry.setAttribute('normal', normalAttr);
+      geometry.setIndex(index);
+      if (count !== undefined) geometry.setDrawRange(0, count);
+      return geometry;
+    };
 
     // 2. 捕获原版高精「双折门小白」校车模板，不渲染静止实例（交由 ShuttleManager 统一调度）
     if (spec.g === 'bus') {
@@ -1663,12 +1542,7 @@ export class CampusRenderer {
           indexAttr.setUsage(THREE.StaticDrawUsage);
         }
       }
-      const tplGeo = new THREE.BufferGeometry();
-      tplGeo.setAttribute('position', positionAttr);
-      tplGeo.setAttribute('paint', paintAttr);
-      if (normalAttr) tplGeo.setAttribute('normal', normalAttr);
-      tplGeo.setIndex(indexAttr);
-      tplGeo.setDrawRange(0, cutsArr[5] ?? ind.length);
+      const tplGeo = makeGeometry(indexAttr, cutsArr[5] ?? ind.length);
       const tpl = {
         key: spec.name,
         name: spec.name,
@@ -1691,12 +1565,7 @@ export class CampusRenderer {
     let liveTemplate = null;
     if (isBike || isCar) {
       const drawCount = cutsArr[5] ?? ind.length;
-      const tplGeo = new THREE.BufferGeometry();
-      tplGeo.setAttribute('position', positionAttr);
-      tplGeo.setAttribute('paint', paintAttr);
-      if (normalAttr) tplGeo.setAttribute('normal', normalAttr);
-      tplGeo.setIndex(indexAttr);
-      tplGeo.setDrawRange(0, drawCount);
+      const tplGeo = makeGeometry(indexAttr, drawCount);
 
       // U-20：按局部坐标将烘焙单车（含 7MA/助力单车）拆分为车身与前轮/车把子几何体，用于静止打方向前轮偏转
       let rearGeometry = null;
@@ -1717,17 +1586,8 @@ export class CampusRenderer {
           else rearArr.push(a, b, d);
         }
         if (frontArr.length >= 6 && rearArr.length >= 6) {
-          rearGeometry = new THREE.BufferGeometry();
-          rearGeometry.setAttribute('position', positionAttr);
-          rearGeometry.setAttribute('paint', paintAttr);
-          if (normalAttr) rearGeometry.setAttribute('normal', normalAttr);
-          rearGeometry.setIndex(new THREE.BufferAttribute(new ind.constructor(rearArr), 1));
-
-          frontGeometry = new THREE.BufferGeometry();
-          frontGeometry.setAttribute('position', positionAttr);
-          frontGeometry.setAttribute('paint', paintAttr);
-          if (normalAttr) frontGeometry.setAttribute('normal', normalAttr);
-          frontGeometry.setIndex(new THREE.BufferAttribute(new ind.constructor(frontArr), 1));
+          rearGeometry = makeGeometry(new THREE.BufferAttribute(new ind.constructor(rearArr), 1));
+          frontGeometry = makeGeometry(new THREE.BufferAttribute(new ind.constructor(frontArr), 1));
         }
       }
 
@@ -1922,12 +1782,7 @@ export class CampusRenderer {
       let radius = 0;
       for (const e of entries) radius = Math.max(radius, Math.hypot(e.x - cx, e.y - cy, e.z - cz) + e.radius);
 
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', positionAttr);
-      geometry.setAttribute('paint', paintAttr);
-      if (normalAttr) geometry.setAttribute('normal', normalAttr);
-      geometry.setIndex(indexAttr);
-      geometry.setDrawRange(0, cutsArr[minNonZeroLod] ?? 0);
+      const geometry = makeGeometry(indexAttr, cutsArr[minNonZeroLod] ?? 0);
 
       const matrices = new Float32Array(n * 16);
       for (let i = 0; i < n; i++) matrices.set(entries[i].m.elements, i * 16);
@@ -1945,39 +1800,26 @@ export class CampusRenderer {
       this.scene.add(mesh);
 
       // 注册全校可骑原版单车与可开原版汽车句柄
-      if (isBike && liveTemplate) {
+      if (liveTemplate) {
+        const registry = this.vehicleRegistry;
+        const vehicles = isBike ? registry.bikes : registry.cars;
+        const details = isBike ? {
+          kind: 'bike',
+          isEbike: Boolean(liveTemplate.isEbike),
+          name: liveTemplate.isEbike ? '校园电动单车' : '7MA 共享单车',
+          isBlue: !liveTemplate.isEbike,
+          isAssist: liveTemplate.isAssistBike,
+        } : {
+          kind: 'car',
+          name: spec.name.startsWith('城市越野车') ? '校园越野车'
+            : spec.name.startsWith('两厢车') ? '校园两厢车' : '校园轿车',
+        };
         for (let i = 0; i < n; i++) {
           const e = entries[i];
-          const idx = this.vehicleRegistry.originalBikeCount++;
-          this.vehicleRegistry.bikes.push({
-            id: `bike-${idx}`,
-            kind: 'bike',
-            isEbike: Boolean(liveTemplate.isEbike),
-            name: liveTemplate.isEbike ? '校园电动单车' : '7MA 共享单车',
-            isBlue: !liveTemplate.isEbike,
-            isAssist: liveTemplate.isAssistBike,
-            templateKey: spec.name,
-            x: e.baseX,
-            y: e.baseY,
-            z: e.baseZ,
-            heading: e.heading,
-            scale: e.scale,
-            mesh,
-            slotIndex: i,
-            homeMatrix: new Float32Array(e.m.elements),
-            occupied: false,
-          });
-        }
-      } else if (isCar && liveTemplate) {
-        for (let i = 0; i < n; i++) {
-          const e = entries[i];
-          const idx = this.vehicleRegistry.originalCarCount++;
-          const label = spec.name.startsWith('城市越野车') ? '校园越野车'
-            : spec.name.startsWith('两厢车') ? '校园两厢车' : '校园轿车';
-          this.vehicleRegistry.cars.push({
-            id: `car-${idx}`,
-            kind: 'car',
-            name: label,
+          const idx = isBike ? registry.originalBikeCount++ : registry.originalCarCount++;
+          vehicles.push({
+            id: details.kind + '-' + idx,
+            ...details,
             templateKey: spec.name,
             x: e.baseX,
             y: e.baseY,
@@ -1995,12 +1837,7 @@ export class CampusRenderer {
       let paneMesh = null;
       let paneGeo = null;
       if (panes && paneMat) {
-        paneGeo = new THREE.BufferGeometry();
-        paneGeo.setAttribute('position', positionAttr);
-        paneGeo.setAttribute('paint', paintAttr);
-        if (normalAttr) paneGeo.setAttribute('normal', normalAttr);
-        paneGeo.setIndex(panes.attr);
-        paneGeo.setDrawRange(0, panes.cuts[minNonZeroLod] ?? 0);
+        paneGeo = makeGeometry(panes.attr, panes.cuts[minNonZeroLod] ?? 0);
         paneMesh = new THREE.InstancedMesh(paneGeo, paneMat, n);
         paneMesh.frustumCulled = false;
         paneMesh.matrixAutoUpdate = false;

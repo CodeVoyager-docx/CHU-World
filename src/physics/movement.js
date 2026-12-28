@@ -399,12 +399,14 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
   }
 
   let groundZ;
-  let floorBelowForFlight = null;
+  const canAutoFly = !options.forbidAutoFlight && isAirborne && !state.flying
+    && state.airborneTime >= PHYSICS.AUTO_FLIGHT_AIR_TIME;
+  const takeoff = Number.isFinite(state.takeoffZ) ? state.takeoffZ : prevZ;
+  let enterFlight = false;
   if (typeof options.indoorFloorSampler === 'function') {
     const curFloorZ = Number.isFinite(options.floorZ) ? options.floorZ : 0;
     const sampled = options.indoorFloorSampler(state.x, state.y, state.z, prevZ);
     const prevSampled = options.indoorFloorSampler(prevX, prevY, prevZ, prevZ);
-    floorBelowForFlight = Number.isFinite(sampled) ? sampled : null;
     // 1) 仅当站在本层低矮家具/书车上（z <= curFloorZ + 1.15）且前方是本层平地（|sampled - curFloorZ| <= 0.32）才允许直接走下，
     //    严禁在宿舍/教学楼楼梯上行至半层以上时误触发，彻底封堵贴楼梯栏杆一侧直接踩空跌落（#10）！
     const steppingOffPropToFloor = Number.isFinite(sampled)
@@ -424,27 +426,15 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
     } else {
       groundZ = Number.isFinite(sampled) ? sampled : (isAirborne ? 0 : curFloorZ);
     }
-    // 空中悬空超过 AUTO_FLIGHT_AIR_TIME 秒且越过楼层/楼梯护栏进入悬空区域 -> 自动进入飞行模式（U-14 禁飞室内禁用自动起飞）
-    if (!options.forbidAutoFlight && isAirborne && !state.flying && !steppingOffPropToFloor && state.airborneTime >= PHYSICS.AUTO_FLIGHT_AIR_TIME && (state.jumpCount > 0 || state.vz < -2.5)) {
-      const takeoff = Number.isFinite(state.takeoffZ) ? state.takeoffZ : prevZ;
-      const droppedIntoVoid = (!Number.isFinite(floorBelowForFlight) && state.z > 1.35)
-        || (Number.isFinite(floorBelowForFlight) && takeoff - floorBelowForFlight > 1.25 && state.z > floorBelowForFlight + 1.0);
-      if (droppedIntoVoid) {
-        state.flying = true;
-        state.flightEntered = true;
-        state.onGround = false;
-        state.airborneTime = 0;
-        state.vz = Math.max(0, state.vz * 0.25);
-        state.actualSpeed = Math.hypot(state.vx, state.vy);
-        state.run = running && moving;
-        return state;
-      }
+    if (canAutoFly && !steppingOffPropToFloor && (state.jumpCount > 0 || state.vz < -2.5)) {
+      enterFlight = Number.isFinite(sampled)
+        ? takeoff - sampled > 1.25 && state.z > sampled + 1.0
+        : state.z > 1.35;
     }
   } else if (Number.isFinite(options.floorZ)) {
     groundZ = options.floorZ;
   } else {
     groundZ = groundHeight(elevation, state.x, state.y, state.z, prevZ);
-    floorBelowForFlight = groundZ;
     // 仅保护低台阶和护栏。屋顶边缘允许走落，由下方通用重力与滞空计时接管。
     if (state.onGround && !input.jumpPressed && state.z > 1.25 && state.z < 3.8 && groundZ < state.z - 0.95) {
       state.x = prevX;
@@ -452,19 +442,20 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
       state.vx = 0;
       state.vy = 0;
       groundZ = state.z;
-    } else if (!options.forbidAutoFlight && isAirborne && !state.flying && state.airborneTime >= PHYSICS.AUTO_FLIGHT_AIR_TIME) {
-      const takeoff = Number.isFinite(state.takeoffZ) ? state.takeoffZ : prevZ;
-      if (takeoff - groundZ > 1.25 && state.z > groundZ + 1.0) {
-        state.flying = true;
-        state.flightEntered = true;
-        state.onGround = false;
-        state.airborneTime = 0;
-        state.vz = Math.max(0, state.vz * 0.25);
-        state.actualSpeed = Math.hypot(state.vx, state.vy);
-        state.run = running && moving;
-        return state;
-      }
+    } else {
+      enterFlight = canAutoFly && takeoff - groundZ > 1.25 && state.z > groundZ + 1.0;
     }
+  }
+
+  if (enterFlight) {
+    state.flying = true;
+    state.flightEntered = true;
+    state.onGround = false;
+    state.airborneTime = 0;
+    state.vz = Math.max(0, state.vz * 0.25);
+    state.actualSpeed = Math.hypot(state.vx, state.vy);
+    state.run = running && moving;
+    return state;
   }
 
   if (state.onGround) {

@@ -2014,53 +2014,34 @@ export class NpcManager {
     if (this._indoorMode) return null;
     let best = null;
     let bestScore = Infinity;
-
-    for (let i = 0; i < this.cyclists.length; i++) {
-      const npc = this.cyclists[i];
-      if (npc.behavior !== 'cycle' || npc.hijacked) continue;
-      if (Math.abs((npc.z ?? 0) - pz) > 2.2) continue;
-      const d = Math.hypot(npc.x - px, npc.y - py);
-      if (d <= bikeRange && d < bestScore) {
-        bestScore = d;
-        best = {
-          npc,
-          kind: 'bike',
-          isEbike: Boolean(npc.isEbike),
-          name: npc.vehicleName || (npc.isEbike ? '校园电动单车' : '7MA 共享单车'),
-          catalogSpec: npc.catalogSpec ?? null,
-          x: npc.x,
-          y: npc.y,
-          z: npc.z ?? 0,
-          heading: npc.heading ?? 0,
-          distance: d,
-          isHijack: true,
-        };
+    const scan = (pool, behavior, range, maxDz, weight) => {
+      for (const npc of pool) {
+        if (npc.behavior !== behavior || npc.hijacked || Math.abs((npc.z ?? 0) - pz) > maxDz) continue;
+        const distance = Math.hypot(npc.x - px, npc.y - py);
+        const score = distance * weight;
+        if (distance <= range && score < bestScore) {
+          bestScore = score;
+          best = { npc, distance };
+        }
       }
-    }
-
-    for (let i = 0; i < this.carDrivers.length; i++) {
-      const npc = this.carDrivers[i];
-      if (npc.behavior !== 'drive_car' || npc.hijacked) continue;
-      if (Math.abs((npc.z ?? 0) - pz) > 2.4) continue;
-      const d = Math.hypot(npc.x - px, npc.y - py);
-      if (d <= carRange && d * 0.92 < bestScore) {
-        bestScore = d * 0.92;
-        best = {
-          npc,
-          kind: 'car',
-          isEbike: false,
-          name: npc.vehicleName || '校园轿车',
-          catalogSpec: npc.catalogSpec ?? null,
-          x: npc.x,
-          y: npc.y,
-          z: npc.z ?? 0,
-          heading: npc.heading ?? 0,
-          distance: d,
-          isHijack: true,
-        };
-      }
-    }
-    return best;
+    };
+    scan(this.cyclists, 'cycle', bikeRange, 2.2, 1);
+    scan(this.carDrivers, 'drive_car', carRange, 2.4, 0.92);
+    if (!best) return null;
+    const { npc, distance } = best;
+    const car = npc.behavior === 'drive_car';
+    const isEbike = !car && Boolean(npc.isEbike);
+    return {
+      npc,
+      kind: car ? 'car' : 'bike',
+      isEbike,
+      name: npc.vehicleName || (car ? '校园轿车' : isEbike ? '校园电动单车' : '7MA 共享单车'),
+      catalogSpec: npc.catalogSpec ?? null,
+      x: npc.x, y: npc.y, z: npc.z ?? 0,
+      heading: npc.heading ?? 0,
+      distance,
+      isHijack: true,
+    };
   }
 
   /** GTA 抢车阶段 1：将骑车/开车 NPC 与载具分离，演出期间保留原车壳/单车可见实现 0ms 无缝接力（修复刚抢车消失几秒 Bug）。 */
@@ -2270,6 +2251,28 @@ export class NpcManager {
     npc.bubbleTimer = 5.4;
   }
 
+  _updateDisplacedDriver(npc, dt, playerPos, followRoute) {
+    let speed = 0;
+    if (followRoute && npc.behavior === 'walk' && npc.route?.length >= 2) {
+      speed = this._advanceRoute(npc, dt, false);
+    } else if (npc.behavior === 'yanked' || npc.behavior === 'reclaiming'
+        || npc.behavior === 'chase_hijacker' || npc.behavior === 'exhausted') {
+      speed = this._stepHijackVictim(npc, dt, playerPos);
+    }
+    if (npc.behavior === 'yanked' || npc.behavior === 'reclaiming') return;
+    npc.z = this.elevation?.sample(npc.x, npc.y, npc.z) ?? 0;
+    npc.character.root.position.set(npc.x, npc.y, npc.z);
+    npc.character.root.rotation.z = -npc.heading;
+    npc.character.animate(dt, {
+      speed,
+      moving: speed > 0.14,
+      running: npc.behavior === 'chase_hijacker',
+      onGround: true,
+      activityPose: npc.behavior === 'exhausted' ? 'exhausted' : null,
+      walkRefSpeed: 1.5,
+    });
+  }
+
   _stepHijackVictim(npc, dt, playerPos) {
     if (npc.behavior === 'yanked' || npc.behavior === 'reclaiming') {
       npc.character.root.position.set(npc.x, npc.y, npc.z);
@@ -2408,25 +2411,7 @@ export class NpcManager {
         npc.character.root.visible = inRange;
         if (npc.carMesh) npc.carMesh.setVisible(this._shouldShowNpcCar(npc, inRange));
         if (!inRange) continue;
-        let spd = 0;
-        if (npc.behavior === 'walk' && npc.route?.length >= 2) {
-          spd = this._advanceRoute(npc, dt, false);
-        } else if (npc.behavior === 'yanked' || npc.behavior === 'reclaiming' || npc.behavior === 'chase_hijacker' || npc.behavior === 'exhausted') {
-          spd = this._stepHijackVictim(npc, dt, playerPos);
-        }
-        if (npc.behavior !== 'yanked' && npc.behavior !== 'reclaiming') {
-          npc.z = this.elevation?.sample(npc.x, npc.y, npc.z) ?? 0;
-          npc.character.root.position.set(npc.x, npc.y, npc.z);
-          npc.character.root.rotation.z = -npc.heading;
-          npc.character.animate(dt, {
-            speed: spd,
-            moving: spd > 0.14,
-            running: npc.behavior === 'chase_hijacker',
-            onGround: true,
-            activityPose: npc.behavior === 'exhausted' ? 'exhausted' : null,
-            walkRefSpeed: 1.5,
-          });
-        }
+        this._updateDisplacedDriver(npc, dt, playerPos, true);
         if (enabled && npc.bubbleTimer > 0 && distPlayer < 32) {
           candidates.push({ npc, dist: distPlayer });
         }
@@ -2572,23 +2557,7 @@ export class NpcManager {
       npc.character.root.visible = visible;
       if (!visible) continue;
 
-      let spd = 0;
-      if (npc.behavior === 'yanked' || npc.behavior === 'reclaiming' || npc.behavior === 'chase_hijacker' || npc.behavior === 'exhausted') {
-        spd = this._stepHijackVictim(npc, dt, playerPos);
-      }
-      if (npc.behavior !== 'yanked' && npc.behavior !== 'reclaiming') {
-        npc.z = this.elevation?.sample(npc.x, npc.y, npc.z) ?? 0;
-        npc.character.root.position.set(npc.x, npc.y, npc.z);
-        npc.character.root.rotation.z = -npc.heading;
-        npc.character.animate(dt, {
-          speed: spd,
-          moving: spd > 0.14,
-          running: npc.behavior === 'chase_hijacker',
-          onGround: true,
-          activityPose: npc.behavior === 'exhausted' ? 'exhausted' : null,
-          walkRefSpeed: 1.5,
-        });
-      }
+      this._updateDisplacedDriver(npc, dt, playerPos, false);
       if (enabled && npc.bubbleTimer > 0 && distPlayer < 26) {
         candidates.push({ npc, dist: distPlayer });
       }

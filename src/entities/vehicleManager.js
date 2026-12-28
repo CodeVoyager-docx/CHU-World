@@ -6,6 +6,7 @@
  * - WebAudio 扫码解锁音、自行车清脆车铃、汽车轻鸣喇叭
  */
 import * as THREE from 'three';
+import { ensureAudioContext, playEffectTone } from '../audio.js';
 import { BIKE_FOOTPRINTS, CAR_FOOTPRINTS } from '../physics/movement.js';
 import {
   ARCHETYPE_DIMS,
@@ -143,32 +144,16 @@ export class VehicleManager {
   }
 
   _ensureAudio() {
-    if (this.audioContext) {
-      if (this.audioContext.state === 'suspended') this.audioContext.resume().catch(() => {});
-      return this.audioContext;
-    }
-    const Ctx = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
-    if (!Ctx) return null;
-    try { this.audioContext = new Ctx(); } catch { return null; }
+    this.audioContext = ensureAudioContext(this.audioContext);
     return this.audioContext;
   }
 
   playUnlockSound() {
     const ctx = this._ensureAudio();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, now);
-    osc.frequency.exponentialRampToValueAtTime(1040, now + 0.11);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.11, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.24);
+    playEffectTone(ctx, ctx.currentTime, {
+      freq: 660, sweep: [[1040, 0.11]], volume: 0.11, peak: 0.02, end: 0.22, stop: 0.24,
+    });
   }
 
   playBell() {
@@ -176,17 +161,7 @@ export class VehicleManager {
     if (!ctx) return;
     const now = ctx.currentTime;
     for (const [offset, freq] of [[0, 1980], [0.11, 2140]]) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now + offset);
-      gain.gain.setValueAtTime(0.001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + offset + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.36);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.38);
+      playEffectTone(ctx, now + offset, { type: 'triangle', freq, volume: 0.14, peak: 0.012, end: 0.36, stop: 0.38 });
     }
   }
 
@@ -195,21 +170,9 @@ export class VehicleManager {
     if (!ctx) return;
     const now = ctx.currentTime;
     for (const freq of [392, 494]) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 1100;
-      osc.frequency.setValueAtTime(freq, now);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.06, now + 0.03);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.3);
+      playEffectTone(ctx, now, {
+        type: 'sawtooth', freq, lowpass: 1100, volume: 0.06, peak: 0.03, end: 0.28, stop: 0.3,
+      });
     }
   }
 
@@ -218,135 +181,53 @@ export class VehicleManager {
     if (!ctx) return;
     const now = ctx.currentTime;
     for (const offset of [0, 0.14]) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'square';
-      const filter = ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 1800;
-      osc.frequency.setValueAtTime(1120, now + offset);
-      gain.gain.setValueAtTime(0.001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.045, now + offset + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.095);
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + offset);
-      osc.stop(now + offset + 0.11);
+      playEffectTone(ctx, now + offset, {
+        type: 'square', freq: 1120, lowpass: 1800, volume: 0.045, peak: 0.015, end: 0.095, stop: 0.11,
+      });
     }
   }
 
   playBumpSound(strength = 0.5) {
     const ctx = this._ensureAudio();
     if (!ctx) return;
-    const now = ctx.currentTime;
     const s = Math.max(0.15, Math.min(1, strength));
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(125 + s * 40, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.12);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.08 * s, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.15);
+    playEffectTone(ctx, ctx.currentTime, {
+      freq: 125 + s * 40, sweep: [[48, 0.12]], volume: 0.08 * s, peak: 0.012, end: 0.14, stop: 0.15,
+    });
   }
 
   playTeleportSound() {
     const ctx = this._ensureAudio();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(320, now);
-    osc.frequency.exponentialRampToValueAtTime(880, now + 0.35);
-    osc.frequency.exponentialRampToValueAtTime(520, now + 0.72);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.06, now + 0.08);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.78);
+    playEffectTone(ctx, ctx.currentTime, {
+      freq: 320, sweep: [[880, 0.35], [520, 0.72]], volume: 0.06, peak: 0.08, end: 0.75, stop: 0.78,
+    });
   }
 
-  /** Round 5 (R5-EX4)：小轿车门锁弹开 / 甩手关门音效。 */
   playCarDoorSound(opening = true) {
     const ctx = this._ensureAudio();
     if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    if (opening) {
-      // 清脆金属门锁卡扣弹出声
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(620, now);
-      osc.frequency.exponentialRampToValueAtTime(240, now + 0.08);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.11, now + 0.01);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.11);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.12);
-    } else {
-      // 厚重车门砰声闭合
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(145, now);
-      osc.frequency.exponentialRampToValueAtTime(38, now + 0.16);
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.exponentialRampToValueAtTime(0.20, now + 0.012);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now);
-      osc.stop(now + 0.20);
-    }
+    playEffectTone(ctx, ctx.currentTime, opening
+      ? { type: 'triangle', freq: 620, sweep: [[240, 0.08]], volume: 0.11, peak: 0.01, end: 0.11, stop: 0.12 }
+      : { freq: 145, sweep: [[38, 0.16]], volume: 0.20, peak: 0.012, end: 0.18, stop: 0.20 });
   }
 
-  /** Round 4：对标 GTA 的多层次抢车合成音效（急刹胎噪 + 拉拽闷响 + 急促双响警报/车铃 + 起步引擎低鸣）。 */
   playHijackSound(vehicleKind = 'car') {
     const ctx = this._ensureAudio();
     if (!ctx) return;
     const now = ctx.currentTime;
-
-    // 1. 拉车门/推人下车重低音冲击
-    const thud = ctx.createOscillator();
-    const thudGain = ctx.createGain();
-    thud.type = 'triangle';
-    thud.frequency.setValueAtTime(165, now);
-    thud.frequency.exponentialRampToValueAtTime(42, now + 0.19);
-    thudGain.gain.setValueAtTime(0.001, now);
-    thudGain.gain.exponentialRampToValueAtTime(0.18, now + 0.015);
-    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-    thud.connect(thudGain);
-    thudGain.connect(ctx.destination);
-    thud.start(now);
-    thud.stop(now + 0.24);
-
+    playEffectTone(ctx, now, {
+      type: 'triangle', freq: 165, sweep: [[42, 0.19]], volume: 0.18, peak: 0.015, end: 0.22, stop: 0.24,
+    });
     if (vehicleKind === 'bike') {
-      // 单车/电动车：链条金属顿挫 + 急促双响车铃
       this.playBell();
-      const clank = ctx.createOscillator();
-      const clankGain = ctx.createGain();
-      clank.type = 'sawtooth';
-      clank.frequency.setValueAtTime(420, now + 0.05);
-      clank.frequency.exponentialRampToValueAtTime(180, now + 0.20);
-      clankGain.gain.setValueAtTime(0.001, now + 0.05);
-      clankGain.gain.exponentialRampToValueAtTime(0.07, now + 0.07);
-      clankGain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      clank.connect(clankGain);
-      clankGain.connect(ctx.destination);
-      clank.start(now + 0.05);
-      clank.stop(now + 0.24);
+      playEffectTone(ctx, now, {
+        type: 'sawtooth', freq: 420, sweep: [[180, 0.20]], start: 0.05, volume: 0.07, peak: 0.07, end: 0.22, stop: 0.24,
+      });
       return;
     }
 
-    // 2. 汽车/小白急刹胎噪（短促滤波白噪扫频）
+    // 汽车/小白急刹胎噪（短促滤波白噪扫频）
     try {
       const sampleLen = Math.max(1, Math.floor(ctx.sampleRate * 0.22));
       const noiseBuf = ctx.createBuffer(1, sampleLen, ctx.sampleRate);
@@ -368,73 +249,31 @@ export class VehicleManager {
       noise.start(now);
     } catch { /* ignore */ }
 
-    // 3. 急促双响警报喇叭
+    // 警报喇叭和引擎起步声。
     for (const off of [0.14, 0.30]) {
-      const horn = ctx.createOscillator();
-      const hGain = ctx.createGain();
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 1250;
-      horn.type = 'sawtooth';
-      horn.frequency.setValueAtTime(vehicleKind === 'shuttle' ? 310 : 440, now + off);
-      hGain.gain.setValueAtTime(0.001, now + off);
-      hGain.gain.exponentialRampToValueAtTime(0.065, now + off + 0.02);
-      hGain.gain.exponentialRampToValueAtTime(0.001, now + off + 0.11);
-      horn.connect(lp);
-      lp.connect(hGain);
-      hGain.connect(ctx.destination);
-      horn.start(now + off);
-      horn.stop(now + off + 0.13);
+      playEffectTone(ctx, now + off, {
+        type: 'sawtooth', freq: vehicleKind === 'shuttle' ? 310 : 440, lowpass: 1250,
+        volume: 0.065, peak: 0.02, end: 0.11, stop: 0.13,
+      });
     }
-
-    // 4. 引擎起步轰鸣
-    const rev = ctx.createOscillator();
-    const revGain = ctx.createGain();
-    rev.type = 'sawtooth';
-    rev.frequency.setValueAtTime(72, now + 0.36);
-    rev.frequency.exponentialRampToValueAtTime(168, now + 0.68);
-    revGain.gain.setValueAtTime(0.001, now + 0.36);
-    revGain.gain.exponentialRampToValueAtTime(0.055, now + 0.44);
-    revGain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
-    rev.connect(revGain);
-    revGain.connect(ctx.destination);
-    rev.start(now + 0.36);
-    rev.stop(now + 0.74);
+    playEffectTone(ctx, now, {
+      type: 'sawtooth', freq: 72, sweep: [[168, 0.68]], start: 0.36, volume: 0.055, peak: 0.44, end: 0.72, stop: 0.74,
+    });
   }
 
-  /** Round 6 (R6-EX1)：NPC 追上反抢回车辆时的专属音效（急刹/猛拽闷响 + 警示短鸣 + 重新起步轰鸣）。 */
   playReclaimSound(vehicleKind = 'bike') {
     const ctx = this._ensureAudio();
     if (!ctx || ctx.state !== 'running') return;
     const now = ctx.currentTime;
-    // 1. 猛拉拽下车的低频冲击
-    const thud = ctx.createOscillator();
-    const tGain = ctx.createGain();
-    thud.type = 'triangle';
-    thud.frequency.setValueAtTime(190, now);
-    thud.frequency.exponentialRampToValueAtTime(52, now + 0.22);
-    tGain.gain.setValueAtTime(0.001, now);
-    tGain.gain.exponentialRampToValueAtTime(0.18, now + 0.015);
-    tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
-    thud.connect(tGain);
-    tGain.connect(ctx.destination);
-    thud.start(now);
-    thud.stop(now + 0.26);
-
-    // 2. 车主抢回后的胜利/警示三连短鸣
+    playEffectTone(ctx, now, {
+      type: 'triangle', freq: 190, sweep: [[52, 0.22]], volume: 0.18, peak: 0.015, end: 0.24, stop: 0.26,
+    });
     const baseFreq = vehicleKind === 'shuttle' ? 350 : vehicleKind === 'car' ? 490 : 720;
     for (const [idx, off] of [0.12, 0.24, 0.36].entries()) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = vehicleKind === 'bike' ? 'sine' : 'sawtooth';
-      osc.frequency.setValueAtTime(baseFreq * (idx === 2 ? 1.18 : 1.0), now + off);
-      gain.gain.setValueAtTime(0.001, now + off);
-      gain.gain.exponentialRampToValueAtTime(0.055, now + off + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + off + 0.09);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(now + off);
-      osc.stop(now + off + 0.10);
+      playEffectTone(ctx, now + off, {
+        type: vehicleKind === 'bike' ? 'sine' : 'sawtooth',
+        freq: baseFreq * (idx === 2 ? 1.18 : 1.0), volume: 0.055, peak: 0.015, end: 0.09, stop: 0.10,
+      });
     }
   }
 
@@ -514,47 +353,32 @@ export class VehicleManager {
     let bestScore = Infinity;
     const checkZ = Number.isFinite(pz);
 
-    for (const rec of this.parkedLive) {
-      if (checkZ && Math.abs((rec.z ?? 0) - pz) > maxDz) continue;
-      const limit = rec.kind === 'car' ? carRange : bikeRange;
-      const d = Math.hypot(rec.x - px, rec.y - py);
-      if (d <= limit && d < bestScore) {
-        bestScore = d;
-        best = { source: 'live', record: rec, kind: rec.kind, isEbike: Boolean(rec.isEbike), name: rec.name, x: rec.x, y: rec.y, z: rec.z, distance: d };
+    // 相同距离沿用遍历顺序。只有静态汽车享受 0.92 的距离权重。
+    const scan = (records, staticKind = null, coasting = false) => {
+      for (const rec of records) {
+        if (staticKind && rec.occupied) continue;
+        if (checkZ && Math.abs((rec.z ?? 0) - pz) > maxDz) continue;
+        if (coasting && Math.abs(rec.coastSpeed ?? 0) > 2.2) continue;
+        const kind = staticKind ?? rec.kind;
+        const limit = kind === 'car' ? carRange : bikeRange;
+        const distance = Math.hypot(rec.x - px, rec.y - py);
+        const score = staticKind === 'car' ? distance * 0.92 : distance;
+        if (distance <= limit && score < bestScore) {
+          bestScore = score;
+          best = staticKind ? { source: 'static', handle: rec, kind } : { source: 'live', record: rec, kind };
+          if (staticKind !== 'car') best.isEbike = Boolean(rec.isEbike);
+          best.name = rec.name;
+          best.x = rec.x;
+          best.y = rec.y;
+          best.z = rec.z;
+          best.distance = distance;
+        }
       }
-    }
-
-    for (const rec of this.coastingLive) {
-      if (checkZ && Math.abs((rec.z ?? 0) - pz) > maxDz) continue;
-      if (Math.abs(rec.coastSpeed ?? 0) > 2.2) continue;
-      const limit = rec.kind === 'car' ? carRange : bikeRange;
-      const d = Math.hypot(rec.x - px, rec.y - py);
-      if (d <= limit && d < bestScore) {
-        bestScore = d;
-        best = { source: 'live', record: rec, kind: rec.kind, isEbike: Boolean(rec.isEbike), name: rec.name, x: rec.x, y: rec.y, z: rec.z, distance: d };
-      }
-    }
-
-    for (const h of this.registry.bikes) {
-      if (h.occupied) continue;
-      if (checkZ && Math.abs((h.z ?? 0) - pz) > maxDz) continue;
-      const d = Math.hypot(h.x - px, h.y - py);
-      if (d <= bikeRange && d < bestScore) {
-        bestScore = d;
-        best = { source: 'static', handle: h, kind: 'bike', isEbike: Boolean(h.isEbike), name: h.name, x: h.x, y: h.y, z: h.z, distance: d };
-      }
-    }
-
-    for (const h of this.registry.cars) {
-      if (h.occupied) continue;
-      if (checkZ && Math.abs((h.z ?? 0) - pz) > maxDz) continue;
-      const d = Math.hypot(h.x - px, h.y - py);
-      if (d <= carRange && d * 0.92 < bestScore) {
-        bestScore = d * 0.92;
-        best = { source: 'static', handle: h, kind: 'car', name: h.name, x: h.x, y: h.y, z: h.z, distance: d };
-      }
-    }
-
+    };
+    scan(this.parkedLive);
+    scan(this.coastingLive, null, true);
+    scan(this.registry.bikes, 'bike');
+    scan(this.registry.cars, 'car');
     return best;
   }
 

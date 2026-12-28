@@ -202,6 +202,17 @@ function updateCrowdDetour(npc, dt, { pedestrians, rng = Math.random }) {
   }
 }
 
+function blockedMove(npc, dt) {
+  npc._blockedTime = (npc._blockedTime ?? 0) + dt;
+  const reroute = npc._blockedTime > 1.5;
+  if (reroute) {
+    npc._detourSide = -(npc._detourSide ?? 1);
+    npc._detourTimer = 1.6;
+    npc._blockedTime = 0;
+  }
+  return { moved: false, speed: 0, blocked: true, reroute, arrived: false };
+}
+
 /**
  * 室外统一真实体积防穿墙步进（#5 / U-12 / P2-31）：
  * - 全量检查建筑（>=0.85m 净距防贴外墙立柱）、水域（>=1.0m 净距）、下沉天井、草坪；
@@ -276,14 +287,7 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
         arrived: Math.hypot(targetX - npc.x, targetY - npc.y) <= 0.35,
       };
     }
-    npc._blockedTime = (npc._blockedTime ?? 0) + dt;
-    if (npc._blockedTime > 1.5) {
-      npc._detourSide = -(npc._detourSide ?? 1);
-      npc._detourTimer = 1.6;
-      npc._blockedTime = 0;
-      return { moved: false, speed: 0, blocked: true, reroute: true, arrived: false };
-    }
-    return { moved: false, speed: 0, blocked: true, reroute: false, arrived: false };
+    return blockedMove(npc, dt);
   }
 
   const isDriver = npc.behavior === 'drive_car';
@@ -369,29 +373,11 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
       }
     }
 
-    if (!resolvedOk) {
-      npc._blockedTime = (npc._blockedTime ?? 0) + dt;
-      if (npc._blockedTime > 1.5) {
-        npc._detourSide = -(npc._detourSide ?? 1);
-        npc._detourTimer = 1.6;
-        npc._blockedTime = 0;
-        return { moved: false, speed: 0, blocked: true, reroute: true, arrived: false };
-      }
-      return { moved: false, speed: 0, blocked: true, reroute: false, arrived: false };
-    }
+    if (!resolvedOk) return blockedMove(npc, dt);
   }
 
   const movedDist = Math.hypot(finalX - npc.x, finalY - npc.y);
-  if (movedDist < stepDist * 0.12) {
-    npc._blockedTime = (npc._blockedTime ?? 0) + dt;
-    if (npc._blockedTime > 1.5) {
-      npc._detourSide = -(npc._detourSide ?? 1);
-      npc._detourTimer = 1.6;
-      npc._blockedTime = 0;
-      return { moved: false, speed: 0, blocked: true, reroute: true, arrived: false };
-    }
-    return { moved: false, speed: 0, blocked: true, reroute: false, arrived: false };
-  }
+  if (movedDist < stepDist * 0.12) return blockedMove(npc, dt);
 
   const moveHeading = Math.atan2(finalX - npc.x, finalY - npc.y);
   npc.x = finalX;

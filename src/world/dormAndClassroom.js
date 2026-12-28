@@ -6,6 +6,7 @@
  *    支持专注自习计时器、内置 WebAudio 轻柔 Lo-Fi 听歌放松、迷你听网课进度
  */
 import * as THREE from 'three';
+import { ensureAudioContext, playEffectTone } from '../audio.js';
 import { createStylizedCharacter } from '../entities/stylizedCharacter.js';
 import { roomPoint } from './campusIndex.js';
 
@@ -57,16 +58,6 @@ const SHARED_DOOR_HANDLE_GEO = new THREE.BoxGeometry(0.05, 0.14, 0.16);
 const SHARED_DOOR_LEAF_MAT = new THREE.MeshStandardMaterial({ color: 0xc8a373, roughness: 0.6 });
 const SHARED_DOOR_HANDLE_MAT = new THREE.MeshStandardMaterial({ color: 0x9aa4b2, metalness: 0.72, roughness: 0.3 });
 const SHARED_BALL_GEO = new THREE.SphereGeometry(0.145, 16, 12);
-const SHARED_BED_FRAME_GEO = new THREE.BoxGeometry(0.96, 1.96, 0.36);
-const SHARED_BED_MATTRESS_GEO = new THREE.BoxGeometry(0.90, 1.88, 0.14);
-const SHARED_BED_PILLOW_GEO = new THREE.BoxGeometry(0.56, 0.32, 0.12);
-const SHARED_LAPTOP_BASE_GEO = new THREE.BoxGeometry(0.42, 0.28, 0.036);
-const SHARED_LAPTOP_LID_GEO = new THREE.BoxGeometry(0.40, 0.03, 0.26);
-const SHARED_BED_FRAME_MAT = new THREE.MeshStandardMaterial({ color: 0x8d6748, roughness: 0.72 });
-const SHARED_BED_QUILT_MAT = new THREE.MeshStandardMaterial({ color: 0xdbeafe, roughness: 0.85 });
-const SHARED_BED_PILLOW_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
-const SHARED_LAPTOP_DARK_MAT = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 });
-
 let cachedBasketballMat = null;
 function getSharedBasketballMat() {
   if (cachedBasketballMat) return cachedBasketballMat;
@@ -86,43 +77,12 @@ function getSharedBasketballMat() {
   return cachedBasketballMat;
 }
 
-let cachedLaptopScreenMat = null;
-function getSharedLaptopScreenMat() {
-  if (cachedLaptopScreenMat) return cachedLaptopScreenMat;
-  const tex = makeCanvasTex(256, 160, (ctx, w, h) => {
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(0, 0, w, h);
-    ctx.fillStyle = '#22c55e';
-    ctx.fillRect(40, 74, 86, 14);
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(126, 74, 16, 14);
-    ctx.fillStyle = '#fb923c';
-    ctx.beginPath(); ctx.arc(182, 81, 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#e2e8f0';
-    ctx.font = '700 20px monospace';
-    ctx.fillText('SNAKE · CHU', 46, 44);
-  });
-  cachedLaptopScreenMat = new THREE.MeshBasicMaterial({ map: tex ?? null, color: tex ? 0xffffff : 0x38bdf8 });
-  SHARED_DORM_ASSETS.add(cachedLaptopScreenMat);
-  if (tex) SHARED_DORM_ASSETS.add(tex);
-  return cachedLaptopScreenMat;
-}
-
 const SHARED_DORM_ASSETS = new Set([
   SHARED_DOOR_LEAF_GEO,
   SHARED_DOOR_HANDLE_GEO,
   SHARED_DOOR_LEAF_MAT,
   SHARED_DOOR_HANDLE_MAT,
   SHARED_BALL_GEO,
-  SHARED_BED_FRAME_GEO,
-  SHARED_BED_MATTRESS_GEO,
-  SHARED_BED_PILLOW_GEO,
-  SHARED_LAPTOP_BASE_GEO,
-  SHARED_LAPTOP_LID_GEO,
-  SHARED_BED_FRAME_MAT,
-  SHARED_BED_QUILT_MAT,
-  SHARED_BED_PILLOW_MAT,
-  SHARED_LAPTOP_DARK_MAT,
 ]);
 
 const LOFI_PLAYLIST = Object.freeze([
@@ -321,13 +281,7 @@ export class DormAndClassroomManager {
   }
 
   _ensureAudio() {
-    if (this._audioCtx) {
-      if (this._audioCtx.state === 'suspended') this._audioCtx.resume().catch(() => {});
-      return this._audioCtx;
-    }
-    const Ctx = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
-    if (!Ctx) return null;
-    try { this._audioCtx = new Ctx(); } catch { return null; }
+    this._audioCtx = ensureAudioContext(this._audioCtx);
     return this._audioCtx;
   }
 
@@ -336,18 +290,7 @@ export class DormAndClassroomManager {
     if (!ctx) return;
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     if (ctx.state !== 'running') return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(vol, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
+    playEffectTone(ctx, ctx.currentTime, { type, freq, volume: vol, peak: 0.02, end: dur });
   }
 
   playElevatorDing() {

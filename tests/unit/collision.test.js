@@ -36,6 +36,22 @@ describe('2D 圆—多边形碰撞与滑墙', () => {
     expect(col.nx).toBeCloseTo(-1, 5);
   });
 
+  it('长步行隔步检测 BVH 并检查末步，实体载具对每个碰撞圆逐步检测', () => {
+    const world = makeWorld();
+    world.bvh = { ready: true };
+    const checks = [];
+    world.resolvePoint = (x, y, radius, types, z, options) => {
+      checks.push([options.useBvh, options.ignoreActors]);
+      return { x, y, hit: false };
+    };
+    world.moveCircle(0, 0, 0.9, 0, 0.5);
+    expect(checks).toEqual([[true, true], [false, true], [true, true], [true, false]]);
+    checks.length = 0;
+    const wheels = [{ r: 0.5, offset: -1 }, { r: 0.5, offset: 1 }];
+    world.moveMultiCircle(0, 0, 0.9, 0, 0, wheels, [], 0, { solidActors: true });
+    expect(checks).toEqual(Array(8).fill([true, false]));
+  });
+
   it('斜向撞墙时沿墙切向滑动，不会穿入建筑', () => {
     const world = makeWorld();
     const res = world.moveCircle(-1, 5, 2, 1, 0.5);

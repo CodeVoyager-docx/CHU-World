@@ -32,171 +32,76 @@ export class HijackOrchestrator {
     return this.active?.mode ?? null;
   }
 
-  /**
-   * 启动一次 GTA 抢车演出（玩家抢 NPC 的车）。
-   */
-  start({
-    vehicleKind = 'bike',
-    vehicleName = '车辆',
-    vehiclePos,
-    playerStart,
-    victimNpc = null,
-    payload = null,
-    onImpact = null,
-    onDoorOpen = null,
-    onDoorClose = null,
-    onDoorAngle = null,
-    onComplete = null,
-  } = {}) {
-    if (!vehiclePos || this.active) return null;
+  start(options = {}) {
+    return this._start(options, false);
+  }
+
+  // 车主夺回空车时不锁定玩家，载人时演出持续到玩家落地。
+  startReclaim(options = {}) {
+    return this._start(options, true);
+  }
+
+  _start(options, reclaim) {
+    const {
+      vehicleKind = 'bike', vehicleName = '车辆', vehiclePos, playerStart,
+      occupied = true, playerEjectSpot, driverFit = null, payload = null,
+      onImpact = null, onDoorOpen = null, onDoorClose = null, onDoorAngle = null, onComplete = null,
+    } = options;
+    const victimNpc = reclaim ? options.npc : (options.victimNpc ?? null);
+    if (!vehiclePos || this.active || (reclaim && !victimNpc)) return null;
+
+    const { x, y } = vehiclePos;
+    const z = vehiclePos.z ?? 0;
     const heading = Number(vehiclePos.heading) || 0;
     const isCar = vehicleKind === 'car';
-    // 驾驶位在车辆左侧（局部 -X）：世界左方向 = (-cos(h), +sin(h))，车头前向 = (sin(h), cos(h))
+    const shuttle = vehicleKind === 'shuttle';
     const leftX = -Math.cos(heading);
     const leftY = Math.sin(heading);
-    const fwdX = Math.sin(heading);
-    const fwdY = Math.cos(heading);
+    // 以驾驶位左侧和车头方向为局部坐标轴。
+    const point = (left, forward = 0, height = z) => ({
+      x: x + leftX * left + leftY * forward,
+      y: y + leftY * left - leftX * forward,
+      z: height,
+    });
 
-    const doorOffset = vehicleKind === 'shuttle' ? 1.55 : isCar ? 1.44 : 0.78;
-    const doorFwd = isCar ? -0.18 : 0;
-    const leanOffset = isCar ? 1.06 : doorOffset;
-    const ejectDist = vehicleKind === 'shuttle' ? 2.85 : isCar ? 3.05 : 1.75;
-
-    const doorSpot = {
-      x: vehiclePos.x + leftX * doorOffset + fwdX * doorFwd,
-      y: vehiclePos.y + leftY * doorOffset + fwdY * doorFwd,
-      z: vehiclePos.z ?? 0,
-    };
-    const leanSpot = {
-      x: vehiclePos.x + leftX * leanOffset + fwdX * 0.04,
-      y: vehiclePos.y + leftY * leanOffset + fwdY * 0.04,
-      z: vehiclePos.z ?? 0,
-    };
-    const ejectSpot = {
-      x: vehiclePos.x + leftX * ejectDist - fwdX * (isCar ? 0.82 : 0.55),
-      y: vehiclePos.y + leftY * ejectDist - fwdY * (isCar ? 0.82 : 0.55),
-      z: vehiclePos.z ?? 0,
-    };
-    const seatSpot = {
-      x: vehiclePos.x + leftX * (isCar ? 0.36 : 0) + fwdX * (isCar ? 0.08 : 0),
-      y: vehiclePos.y + leftY * (isCar ? 0.36 : 0) + fwdY * (isCar ? 0.08 : 0),
-      z: vehiclePos.z ?? 0,
-    };
+    const doorOffset = shuttle ? 1.55 : isCar ? 1.44 : (reclaim ? 0.82 : 0.78);
+    const doorSpot = point(doorOffset, isCar ? (reclaim ? -0.14 : -0.18) : 0);
+    let seatSpot, ejectSpot, duration, mode;
+    if (reclaim) {
+      mode = occupied ? 'reclaim_player' : 'reclaim_empty';
+      duration = !occupied ? RECLAIM_EMPTY_DURATION : (isCar ? CAR_RECLAIM_DURATION : RECLAIM_DURATION);
+      seatSpot = isCar && driverFit
+        ? point(-driverFit.seatX, driverFit.seatY, z + driverFit.seatZ)
+        : point(isCar ? 0.34 : 0);
+      ejectSpot = playerEjectSpot ?? point(shuttle ? 2.85 : isCar ? 3.15 : 1.95, isCar ? -0.72 : -0.45);
+    } else {
+      mode = 'hijack';
+      duration = isCar ? CAR_HIJACK_DURATION : HIJACK_DURATION;
+      seatSpot = isCar ? point(0.36, 0.08) : point(0);
+      ejectSpot = point(shuttle ? 2.85 : isCar ? 3.05 : 1.75, isCar ? -0.82 : -0.55);
+    }
 
     this.active = {
-      mode: 'hijack',
-      locksPlayer: true,
+      mode,
+      ...(reclaim && { occupied: Boolean(occupied), driverFit }),
+      locksPlayer: !reclaim || Boolean(occupied),
       vehicleKind,
       vehicleName,
       isCar,
-      vehiclePos: { x: vehiclePos.x, y: vehiclePos.y, z: vehiclePos.z ?? 0, heading },
-      playerStart: { x: playerStart?.x ?? doorSpot.x, y: playerStart?.y ?? doorSpot.y, z: playerStart?.z ?? (vehiclePos.z ?? 0) },
+      vehiclePos: { x, y, z, heading },
+      playerStart: reclaim ? { ...seatSpot } : {
+        x: playerStart?.x ?? doorSpot.x,
+        y: playerStart?.y ?? doorSpot.y,
+        z: playerStart?.z ?? z,
+      },
       doorSpot,
-      leanSpot,
+      leanSpot: reclaim ? doorSpot : point(isCar ? 1.06 : doorOffset, 0.04),
       seatSpot,
       ejectSpot,
       leftX,
       leftY,
       victimNpc,
-      victimStart: victimNpc ? { x: victimNpc.x, y: victimNpc.y, z: victimNpc.z ?? (vehiclePos.z ?? 0) } : null,
-      payload,
-      elapsed: 0,
-      duration: isCar ? CAR_HIJACK_DURATION : HIJACK_DURATION,
-      doorAngle: 0,
-      doorOpenTriggered: false,
-      doorCloseTriggered: false,
-      impactTriggered: false,
-      onImpact,
-      onDoorOpen,
-      onDoorClose,
-      onDoorAngle,
-      onComplete,
-    };
-
-    if (!isCar && typeof onImpact === 'function') {
-      this.active.impactTriggered = true;
-      onImpact(this.active);
-    }
-    return this.active;
-  }
-
-  /**
-   * Round 6 (R6-EX1)：受害 NPC 追上被抢车辆后触发反向夺回演出。
-   * - occupied=true：NPC 冲到车门将玩家强行拽下车摔退并自己上车开走（锁定玩家至落地）
-   * - occupied=false：玩家已弃车，NPC 冲到空车旁迅速重新骑/开走（不锁定玩家自由移动）
-   */
-  startReclaim({
-    vehicleKind = 'bike',
-    vehicleName = '车辆',
-    vehiclePos,
-    npc,
-    occupied = true,
-    playerEjectSpot = null,
-    driverFit = null,
-    payload = null,
-    onImpact = null,
-    onDoorOpen = null,
-    onDoorClose = null,
-    onDoorAngle = null,
-    onComplete = null,
-  } = {}) {
-    if (!vehiclePos || !npc || this.active) return null;
-    const heading = Number(vehiclePos.heading) || 0;
-    const isCar = vehicleKind === 'car';
-    const leftX = -Math.cos(heading);
-    const leftY = Math.sin(heading);
-    const fwdX = Math.sin(heading);
-    const fwdY = Math.cos(heading);
-    const rightX = Math.cos(heading);
-    const rightY = -Math.sin(heading);
-
-    const doorOffset = vehicleKind === 'shuttle' ? 1.55 : isCar ? 1.44 : 0.82;
-    const ejectDist = vehicleKind === 'shuttle' ? 2.85 : isCar ? 3.15 : 1.95;
-
-    const doorSpot = {
-      x: vehiclePos.x + leftX * doorOffset - fwdX * (isCar ? 0.14 : 0),
-      y: vehiclePos.y + leftY * doorOffset - fwdY * (isCar ? 0.14 : 0),
-      z: vehiclePos.z ?? 0,
-    };
-    const seatSpot = isCar && driverFit
-      ? {
-          x: vehiclePos.x + driverFit.seatX * rightX + driverFit.seatY * fwdX,
-          y: vehiclePos.y + driverFit.seatX * rightY + driverFit.seatY * fwdY,
-          z: (vehiclePos.z ?? 0) + driverFit.seatZ,
-        }
-      : {
-          x: vehiclePos.x + leftX * (isCar ? 0.34 : 0),
-          y: vehiclePos.y + leftY * (isCar ? 0.34 : 0),
-          z: vehiclePos.z ?? 0,
-        };
-    const ejectSpot = playerEjectSpot ?? {
-      x: vehiclePos.x + leftX * ejectDist - fwdX * (isCar ? 0.72 : 0.45),
-      y: vehiclePos.y + leftY * ejectDist - fwdY * (isCar ? 0.72 : 0.45),
-      z: vehiclePos.z ?? 0,
-    };
-
-    const duration = !occupied
-      ? RECLAIM_EMPTY_DURATION
-      : (isCar ? CAR_RECLAIM_DURATION : RECLAIM_DURATION);
-
-    this.active = {
-      mode: occupied ? 'reclaim_player' : 'reclaim_empty',
-      occupied: Boolean(occupied),
-      locksPlayer: Boolean(occupied),
-      vehicleKind,
-      vehicleName,
-      isCar,
-      driverFit: driverFit ?? null,
-      vehiclePos: { x: vehiclePos.x, y: vehiclePos.y, z: vehiclePos.z ?? 0, heading },
-      playerStart: { ...seatSpot },
-      doorSpot,
-      leanSpot: doorSpot,
-      seatSpot,
-      ejectSpot,
-      leftX,
-      leftY,
-      victimNpc: npc,
-      victimStart: { x: npc.x, y: npc.y, z: npc.z ?? (vehiclePos.z ?? 0) },
+      victimStart: victimNpc ? { x: victimNpc.x, y: victimNpc.y, z: victimNpc.z ?? z } : null,
       payload,
       elapsed: 0,
       duration,
@@ -210,7 +115,6 @@ export class HijackOrchestrator {
       onDoorAngle,
       onComplete,
     };
-
     if (!isCar && typeof onImpact === 'function') {
       this.active.impactTriggered = true;
       onImpact(this.active);
