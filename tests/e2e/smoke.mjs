@@ -93,7 +93,19 @@ async function focusCanvas() {
 async function holdKeys(keys, ms, sampleBeforeRelease = false) {
   await focusCanvas();
   for (const k of keys) await page.keyboard.down(k);
-  await sleep(ms);
+  // 与 tick 一致，低帧率下每帧最多推进 50ms，保持行走距离断言不变。
+  await page.evaluate(duration => new Promise((resolve, reject) => {
+    const deadline = setTimeout(() => reject(Error('移动测试等待渲染帧超时')), 15000);
+    let last = performance.now();
+    function frame(now) {
+      duration -= Math.max(0, Math.min(50, now - last));
+      last = now;
+      if (duration > 0) return requestAnimationFrame(frame);
+      clearTimeout(deadline);
+      resolve();
+    }
+    requestAnimationFrame(frame);
+  }), ms);
   const st = sampleBeforeRelease ? await getState() : null;
   for (const k of [...keys].reverse()) await page.keyboard.up(k);
   await sleep(80);
@@ -423,6 +435,10 @@ async function run() {
   const sprintMid = await getState();
   await sleep(1600);
   const sprintLate = await getState();
+  // 模拟输入法吞掉 keyup，W 持续按住，仅靠指针事件修正冲刺状态。
+  await page.evaluate(() => document.dispatchEvent(new PointerEvent('pointermove', { shiftKey: false })));
+  await waitState(s => s.vehicle === 'bike' && !s.boosting, { timeout: 3000, label: '松开 Shift 后取消冲刺' });
+  check(await page.locator('#vh-boost-badge').isHidden(), '冲刺徽章未隐藏');
   await page.keyboard.up('KeyW');
   await page.keyboard.up('ShiftLeft');
   check(sprintMid.boosting === true && sprintMid.speedKmh > 42, '7MA Shift 冲刺速度未达爽快漫游标准', JSON.stringify({ kmh: sprintMid.speedKmh, boosting: sprintMid.boosting, start: sprintStart.position, position: sprintMid.position, velocity: sprintMid.velocity }));

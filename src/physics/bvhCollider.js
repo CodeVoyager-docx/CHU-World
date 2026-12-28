@@ -163,7 +163,7 @@ export class BvhWorldCollider {
     if (!xyz?.length || !ind?.length || !instanceMatrices?.length) return;
     const g = spec.g;
     // U-15：解除外圈围墙（outside 校园界面）碰撞阻挡，保留其视觉地标供任意方向自由出校
-    const isProvingTrack = g === 'sport' && /汽车试验场|试车场/.test(spec.name || '');
+    const isProvingTrack = g === 'sport' && /双向变坡高速环道/.test(spec.name || '');
     const isLakeRailing = g === 'park' && /明远湖 · 绿岸、水面与莲叶/.test(spec.name || '');
     const isLakeSurface = g === 'park' && /绿岸、水面与莲叶/.test(spec.name || '');
     const is1951OutdoorProp = g === 'prop' && /一九五一 · 折板灯箱|户外桌椅/.test(spec.name || '');
@@ -196,7 +196,7 @@ export class BvhWorldCollider {
     const minWallArea2 = (minWallArea * 2) * (minWallArea * 2);
     const railingArea2 = (0.003 * 2) * (0.003 * 2);
 
-    const wallOut = (isWallGroup && this._triCount < this.maxTriangles) ? [] : null;
+    const wallOut = (!isProvingTrack && isWallGroup && this._triCount < this.maxTriangles) ? [] : null;
     const floorOut = ((isFloorGroup || isClassroomInside) && this._floorTriCount < this.maxFloorTriangles) ? [] : null;
     const indoorOut = (isInsideGroup && this._indoorTriCount < this.maxIndoorTriangles) ? [] : null;
     const webOut = ((isWebTargetGroup || isHighHeroTarget) && this._webTriCount < MAX_WEB_TRIANGLES) ? [] : null;
@@ -390,7 +390,7 @@ export class BvhWorldCollider {
         }
 
         // 竖向结构墙体（覆盖 1F~12F 全部外墙、隔墙与中庭护栏；鸿渐园/生活荟、明远湖细护栏、1951 户外桌椅及全校楼梯栏杆精细收录）
-        const maxWallAbsNzn = isProvingTrack ? 0.32 : 0.65;
+        const maxWallAbsNzn = 0.65;
         // [209] 上层檐口与女儿墙不阻挡屋面通行，保留楼下玻璃墙及门洞碰撞。
         if (isDorm23Lobby && mz >= 4.65) continue;
         const inRailingHeight = maxZ >= 0.25 && minZ <= 2.15;
@@ -427,6 +427,8 @@ export class BvhWorldCollider {
     }
     if (floorOut && floorOut.length >= 9) {
       const chunk = new Float32Array(floorOut);
+      // 单独采样环道，避免将相邻建筑和桥面当成起跳坡顶。
+      if (isProvingTrack) this.track = this._buildSingleTree([chunk]);
       this._floorChunks.push(chunk);
       this._floorTriCount += chunk.length / 9;
     }
@@ -1022,6 +1024,12 @@ export class BvhWorldCollider {
     };
   }
 
+  trackHeight(x, y) {
+    if (!this.track) return null;
+    this._ray.set(this._triPoint.set(x, y, 7), this._delta.set(0, 0, -1));
+    return this.track.bvh.raycastFirst(this._ray, THREE.DoubleSide, 0, 7)?.point.z ?? null;
+  }
+
   /**
    * 室内/室外铺装与楼梯可行走表面高程采样（5 点射线防止踏步缝隙漏踩）。
    */
@@ -1247,6 +1255,8 @@ export class BvhWorldCollider {
   dispose() {
     this.geometry?.dispose?.();
     this.floorGeometry?.dispose?.();
+    this.track?.geometry.dispose();
+    this.track = null;
     this.indoorWallGeometry?.dispose?.();
     this.guardGeometry?.dispose?.();
     this.webTargetGeometry?.dispose?.();

@@ -9,7 +9,15 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+function inProvingZone(x, y) {
+  return x >= -725 && x <= 412 && y >= 178 && y <= 436;
+}
+
 export class ElevationField {
+  trackHeight(x, y) {
+    return inProvingZone(x, y) ? this.floorBvh?.trackHeight?.(x, y) ?? null : null;
+  }
+
   constructor(metaOrData = null) {
     const data = metaOrData?.data ?? metaOrData ?? {};
     this.bridgePaths = data.info?.TECH1?.bridgeWalk ?? [];
@@ -265,9 +273,8 @@ export class ElevationField {
     if (best === 0 && !hasNegativeStair) {
       if (this.floorBvh?.floorReady && zRef >= -0.3) {
         const inSunkenZone = x >= -1218 && x <= -1150 && y >= 88 && y <= 128;
-        const inProvingZone = x >= -680 && x <= 120 && y >= 160 && y <= 440;
         const onRoofHeight = zRef >= 3.0;
-        const upTol = onRoofHeight ? 0.78 : (inSunkenZone ? 0.45 : (inProvingZone ? Math.max(0.95, stepUp) : 0.55));
+        const upTol = onRoofHeight ? 0.78 : (inSunkenZone ? 0.45 : (inProvingZone(x, y) ? Math.max(0.95, stepUp) : 0.55));
         const downTol = onRoofHeight ? 2.8 : (inSunkenZone ? 7.5 : 2.6);
         const sampled = this.floorBvh.sampleWalkableFloor(x, y, zRef, { maxStepUp: upTol, maxStepDown: downTol });
         if (Number.isFinite(sampled) && sampled >= (inSunkenZone ? -6.2 : -0.05) && sampled <= 115.0) {

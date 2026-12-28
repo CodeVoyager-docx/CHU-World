@@ -13,7 +13,8 @@ import { createElevationField } from './world/elevation.js';
 import { createCampusIndex } from './world/campusIndex.js';
 import { IndoorManager } from './world/indoorManager.js';
 import {
-  CAR_FOOTPRINTS, createBikeState, createCarState, createPlayerState, getStanceHeight, PHYSICS, stepBike, stepCar, stepSwim, stepWalk,
+  BIKE_FOOTPRINTS, CAR_FOOTPRINTS, SHUTTLE_FOOTPRINTS, rescueVehicle, vehicleBlocked,
+  createBikeState, createCarState, createPlayerState, getStanceHeight, PHYSICS, stepBike, stepCar, stepSwim, stepWalk,
 } from './physics/movement.js';
 import { OUTFIT_CONFIGS, PlayerAvatar } from './entities/stylizedCharacter.js';
 import { SpiderWebSystem } from './entities/spiderWebSystem.js';
@@ -398,6 +399,7 @@ function syncCursorUi() {
 
 function setCursorVisible(visible, { announce = false } = {}) {
   if (isTouchPrimaryDevice()) return;
+  controller?.resetCabinLook();
   cursorVisible = Boolean(visible);
   if (!cursorVisible && pointerDrag) {
     try { canvas?.releasePointerCapture(pointerDrag.pointerId); } catch { /* ignore */ }
@@ -470,16 +472,23 @@ function canTeleportNow() {
 }
 
 function syncShiftFromEvent(e) {
-  if (!e) return;
-  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-    if (e.type === 'keydown') shiftHeld = true;
-    else if (e.type === 'keyup') shiftHeld = false;
-  } else if (typeof e.shiftKey === 'boolean') {
-    shiftHeld = e.shiftKey;
+  const shift = e.code === 'ShiftLeft' || e.code === 'ShiftRight';
+  if (shift && e.type === 'keydown') {
+    shiftHeld = true;
+    return;
   }
+  if (shift) keys.delete(e.code);
+  if (e.shiftKey === false || (shift && !keys.has('ShiftLeft') && !keys.has('ShiftRight'))) {
+    if (shift || shiftHeld) doubleTapSprint = false;
+    keys.delete('ShiftLeft');
+    keys.delete('ShiftRight');
+    shiftHeld = false;
+  } else if (e.shiftKey) shiftHeld = true;
 }
 
 function clearInputState() {
+  controller?.resetCabinLook();
+  controller?.cancelRampStuntCam();
   keys.clear();
   jumpQueued = false;
   doubleTapSprint = false;
@@ -617,6 +626,8 @@ function exitFlightState({ resetVelocity = true } = {}) {
 
 /** P2-05：所有上车入口的统一前置清理（起身、关对话、清姿态、退飞行与取消蛛丝）。 */
 function prepareForVehicleMount() {
+  doubleTapSprint = false;
+  lastTap = null;
   closeNpcDialog();
   standUpFromSeat({ announce: false });
   resetStance();
@@ -887,6 +898,7 @@ function toggleFirstPerson() {
   } else {
     view = controller.toggleFirstPerson();
   }
+  controller.cancelRampStuntCam();
   app.viewMode = view;
   hud.setFirstPerson(view);
   hud.toast(view === 'first' ? '第一人称视角 · 按 V 切回' : (app.mode === 'indoor-roam' ? '室内斜俯视视角' : '第三人称视角'), { duration: 1500 });
@@ -928,8 +940,8 @@ function syncDriver(state, bike = false) {
   player.heading = state.heading;
   player.vx = Math.sin(state.heading) * state.speed;
   player.vy = Math.cos(state.heading) * state.speed;
-  player.vz = bike ? state.vz : 0;
-  player.onGround = bike ? state.onGround : true;
+  player.vz = state.vz;
+  player.onGround = state.onGround;
   if (bike) player.jumpCount = state.jumpCount;
   player.actualSpeed = Math.abs(state.speed);
 }
@@ -939,6 +951,7 @@ function updateCarHud() {
     speedKmh: app.carState.speedKmh,
     title: vehicleManager.activeVehicle?.name ?? '校园汽车',
     boosting: app.carState.boosting,
+    stunt: app.carState.stuntInvincible, airborne: app.carState.airborne, cabin: controller.viewMode === 'first',
     isCar: true,
     invincible: Boolean(app.carInvincible),
     sub: '<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> 喇叭 · <kbd>X</kbd> 无敌',
@@ -1151,6 +1164,7 @@ function handleNpcReclaimVehicle(victimNpc, vehInfo) {
   };
   const vehName = vehInfo.name || victimNpc.hijackVehicleName || '车辆';
 
+  if (occupied && drivingState()?.stuntInvincible) return false;
   if (occupied) {
     clearInputState();
     closeNpcDialog();
@@ -1237,51 +1251,29 @@ function handleNpcReclaimVehicle(victimNpc, vehInfo) {
   return true;
 }
 
-/** Round 9 (#9)：检查汽车前后三圆脚印是否与任意建筑、水域、静态障碍或 3D BVH 墙体重叠。 */
-function isCarFootprintBlocked(carState) {
-  if (!carState || !collision) return false;
-  const sinH = Math.sin(carState.heading ?? 0);
-  const cosH = Math.cos(carState.heading ?? 0);
-  for (let i = 0; i < CAR_FOOTPRINTS.length; i++) {
-    const fp = CAR_FOOTPRINTS[i];
-    const fx = carState.x + sinH * fp.offset;
-    const fy = carState.y + cosH * fp.offset;
-    if (collision.containsBuilding?.(fx, fy) || collision.containsWater?.(fx, fy)) return true;
-    const probe = collision.resolvePoint?.(fx, fy, fp.r, ['building', 'water'], 0, {
-      useBvh: true,
-      useFullBuildings: true,
-      ignoreActors: true,
-      height: 1.6,
-    });
-    if (probe?.hit) return true;
-  }
-  return false;
+function drivingState() {
+  if (app.vehicleKind === 'bike') return app.bikeState;
+  return app.vehicleKind === 'car' || app.drivingShuttle ? app.carState : null;
 }
 
-/** Round 7/8 Bugfix (#14) & Round 9 (#9)：汽车无敌穿墙模式切换（快捷键 X 或点击右下角按钮；关闭时立即全面复位高程、安全脱困并同步恢复建筑与人物碰撞）。 */
+function rescueStuckVehicle() {
+  const state = drivingState();
+  if (!state?.vehicleStuck || anyModalOpen()) return;
+  const footprints = app.drivingShuttle ? SHUTTLE_FOOTPRINTS
+    : app.vehicleKind === 'bike' ? BIKE_FOOTPRINTS : CAR_FOOTPRINTS;
+  rescueVehicle(state, collision, elevation, footprints);
+  clearInputState();
+  hud.toast('车辆已复位至安全地面');
+}
 function toggleCarInvincible({ force = null, announce = true } = {}) {
   const next = force === null ? !app.carInvincible : Boolean(force);
   if (next && app.vehicleKind !== 'car') return false;
   if (app.carInvincible === next) return app.carInvincible;
   app.carInvincible = next;
   let unstuck = false;
-  if (!next && app.vehicleKind === 'car' && app.carState && collision) {
-    const needsUnstuck = isCarFootprintBlocked(app.carState)
-      || !collision.isSafe?.(app.carState.x, app.carState.y, 1.35, { allowOutsideBoundary: true });
-    if (needsUnstuck) {
-      const safe = collision.findNearestSafeGround?.(app.carState.x, app.carState.y, 2.35, { allowOutsideBoundary: true });
-      if (safe) {
-        app.carState.x = safe.x;
-        app.carState.y = safe.y;
-        app.carState.z = elevation?.sample?.(safe.x, safe.y, 0) ?? 0;
-        app.carState.speed = 0;
-        app.carState.speedKmh = 0;
-        unstuck = true;
-      }
-    } else {
-      // 无论此前是否驶过建筑/高台，关闭无敌立刻按地面基准 0 校准高程，杜绝悬空跳过地面碰撞
-      app.carState.z = elevation?.sample?.(app.carState.x, app.carState.y, 0) ?? 0;
-    }
+  if (!next && app.vehicleKind === 'car' && collision && !app.carState.stuntInvincible) {
+    unstuck = vehicleBlocked(app.carState, collision);
+    if (unstuck) rescueVehicle(app.carState, collision, elevation, CAR_FOOTPRINTS);
     app.carState.wallHit = false;
     app.carState.boundaryHit = false;
     app.carState.waterHit = false;
@@ -1308,6 +1300,10 @@ function toggleCarInvincible({ force = null, announce = true } = {}) {
 }
 
 function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
+  controller.cancelRampStuntCam();
+  controller.resetCabinLook();
+  doubleTapSprint = false;
+  lastTap = null;
   const prevKind = app.vehicleKind;
   if (!prevKind) {
     app.lastExitAttempt = { ts: performance.now(), ok: false, prevKind: null, reason: 'not_in_vehicle', distFromVehicle: 0, coasting: false };
@@ -1326,6 +1322,12 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
       if (app.drivingShuttle) {
         const bus = app.drivingShuttle;
         shuttleManager.setBusFirstPersonHidden(bus, false);
+        const hazard = !app.carState.onGround || app.carState.stuntInvincible ||
+          vehicleBlocked(app.carState, collision, SHUTTLE_FOOTPRINTS);
+        if (hazard) {
+          rescueVehicle(app.carState, collision, elevation, SHUTTLE_FOOTPRINTS);
+          shuttleManager.syncHijackedBus(bus, app.carState);
+        }
         const carrySpeed = immediateReturn ? 0 : (app.carState?.speed ?? 0);
         const steerAngle = app.carState?.steer ?? 0;
         const res = shuttleManager.releaseHijackedBus(bus, { carrySpeed, steerAngle });
@@ -1336,7 +1338,8 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
           app.player.y = res.exitPos.y;
           app.player.z = res.exitPos.z;
         }
-        exitToast = coasting
+        if (hazard) shuttleManager.returnHijackedBus(bus, false);
+        exitToast = hazard ? '已安全下车，小白已返回环线' : coasting
           ? `已从${bus.name}跳车！车辆惯性滑行中，停稳后 30 秒自动归位`
           : `已从${bus.name}下车 · 远离或 30 秒后自动归位恢复环线`;
       } else {
@@ -1356,10 +1359,8 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
       const vehState = prevKind === 'bike' ? app.bikeState : app.carState;
       const vehBefore = vehicleManager.activeVehicle ? { x: vehicleManager.activeVehicle.x, y: vehicleManager.activeVehicle.y } : null;
       // Round 7/8 Bugfix (#14)：无敌穿墙状态下若在建筑/水域内部下车，强制归位车辆并把玩家平稳放到最近安全干地防卡死
-      const exitingInHazard = prevKind === 'car' && app.carInvincible && vehState && Boolean(
-        collision?.containsBuilding?.(vehState.x, vehState.y)
-        || collision?.containsWater?.(vehState.x, vehState.y),
-      );
+      const exitingInHazard = !vehState.onGround || vehState.stuntInvincible
+        || (prevKind === 'car' && app.carInvincible && vehicleBlocked(vehState, collision));
       const effImmediate = immediateReturn || exitingInHazard;
       if (vehState) vehicleManager.syncActive(vehState);
       const carrySpeed = effImmediate ? 0 : (vehState?.speed ?? 0);
@@ -1385,7 +1386,7 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
         app.player.z = exited.exitPos.z;
       }
       exitToast = exitingInHazard
-        ? '已下车并关闭无敌模式 · 已自动移至安全地面'
+        ? '已安全下车并回收载具'
         : coasting
           ? (prevKind === 'car' ? '高速跳车！车辆惯性滑行减速中，停稳后自动归位' : '高速下车！单车滑行减速中，停稳后自动归位')
           : (prevKind === 'car' ? '已停车熄火 · 远离后自动归位' : '已落锁停放 · 远离或 15 秒后自动归位');
@@ -2329,7 +2330,7 @@ function onKeyDown(e) {
   // IME 免疫：画布聚焦无弹窗时忽略 e.isComposing / Process，按物理键码稳定响应移动与 Shift
   switch (e.code) {
     case 'KeyW': case 'KeyA': case 'KeyS': case 'KeyD':
-      if (!e.repeat) handleDoubleTap(e.code);
+      if (!e.repeat && !app.vehicleKind) handleDoubleTap(e.code);
       keys.add(e.code);
       e.preventDefault();
       break;
@@ -2413,6 +2414,10 @@ function onKeyDown(e) {
       break;
     case 'KeyR':
       if (!e.repeat) {
+        if (drivingState()?.vehicleStuck) {
+          rescueStuckVehicle();
+          break;
+        }
         if (app.vehicleKind === 'bike') {
           if (vehicleManager.activeVehicle?.isEbike) vehicleManager.playEbikeHorn();
           else vehicleManager.playBell();
@@ -2453,7 +2458,7 @@ function getControlInput() {
   let strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + joy.x;
   const len = Math.hypot(forward, strafe);
   if (len > 1) { forward /= len; strafe /= len; }
-  const run = shiftHeld || keys.has('ShiftLeft') || keys.has('ShiftRight') || doubleTapSprint;
+  const run = shiftHeld || (!app.vehicleKind && doubleTapSprint);
   const turn = ((keys.has('KeyE') || keys.has('ArrowRight')) ? 1 : 0) - ((keys.has('KeyQ') || keys.has('ArrowLeft')) ? 1 : 0);
   const lookY = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
   const isFlying = Boolean(app.player?.flying);
@@ -2486,6 +2491,7 @@ function bindCanvasEvents() {
     if (e.button !== 0 || !app.ready || anyModalOpen() || app.teleportAnim) return;
     e.preventDefault();
     try { canvas.focus({ preventScroll: true }); } catch { /* ignore */ }
+    if (controller.cabin) controller.cabinDragging = true;
     // 已锁定或正在请求锁定时，绝不再 setPointerCapture。
     if (pointerLook.isPointerLocked()) {
       pointerLook.pressLeft();
@@ -2505,7 +2511,6 @@ function bindCanvasEvents() {
 
   // 触屏单指拖拽 / 召唤指针态左键拖拽切换视角
   canvas.addEventListener('pointermove', e => {
-    syncShiftFromEvent(e);
     if (pointerLook.isPointerLocked() || !pointerDrag || pointerDrag.pointerId !== e.pointerId) return;
     const dx = e.clientX - pointerDrag.lastX;
     const dy = e.clientY - pointerDrag.lastY;
@@ -2525,6 +2530,7 @@ function bindCanvasEvents() {
   document.addEventListener('auxclick', blockHiddenBrowserAction);
 
   const endDrag = e => {
+    if (e.type === 'pointercancel' || !(e.buttons & 1)) controller.cabinDragging = false;
     if (hiddenCaptureId !== null && hiddenCaptureId === e.pointerId) {
       hiddenCaptureId = null;
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -2535,13 +2541,17 @@ function bindCanvasEvents() {
     try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     controller.endDrag();
   };
-  canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+  document.addEventListener('pointermove', syncShiftFromEvent, true);
+  document.addEventListener('mousemove', syncShiftFromEvent, true);
+  document.getElementById('vehicle-rescue').addEventListener('click', rescueStuckVehicle);
 
   canvas.addEventListener('wheel', e => {
     if (!app.ready || anyModalOpen()) return;
     e.preventDefault();
     controller.handleWheel(e.deltaY);
+    if (app.viewMode !== controller.viewMode) controller.cancelRampStuntCam();
     // P2-20：滚轮拉近自动切入第一人称时立即同步底部快捷栏与右下角室内卡片文案
     if (app.viewMode !== controller.viewMode) {
       app.viewMode = controller.viewMode;
@@ -2583,7 +2593,14 @@ function handleImpactFeedback(now, strength, hitActors) {
   }
   if (hitActors?.length) {
     for (const h of hitActors) {
-      if (h?.actor) npcManager?.onPlayerBump?.(h.actor);
+      if (h?.side) {
+        npcManager.onCarKnockNpc(h.actor, app.carState, h.side);
+        effects.spawnKnockImpact(h.actor.x, h.actor.y, h.actor.z + 0.6);
+        controller.addBump(0.3);
+        vehicleManager.playNpcKnockSound(Math.min(1, Math.abs(app.carState.speed) / 20));
+      } else if (h?.actor && drivingState() !== app.carState) {
+        npcManager?.onPlayerBump?.(h.actor);
+      }
     }
   }
 }
@@ -2659,14 +2676,18 @@ function tick(now, initial = false) {
   const input = getControlInput();
   let speedNow = 0;
   let vehicleHeading = undefined;
+  const driven = drivingState();
+  const vehicleDt = controller.stuntTime > 0 ? dt * 0.65 : dt;
 
   if (app.vehicleKind === 'shuttle') {
     if (app.drivingShuttle) {
       // Round 4 & Round 9 (#1/#2/#3)：抢走后的小白车默认开启无敌穿墙穿人模式，到站接送零弹飞，HUD 分行清晰显示
-      stepCar(app.carState, { forward: input.forward, steer: input.strafe, run: input.run, isShuttle: true, invincible: true }, dt, collision, elevation);
+      stepCar(app.carState, { forward: input.forward, steer: input.strafe, run: input.run, isShuttle: true, invincible: true }, vehicleDt, collision, elevation);
+      handleImpactFeedback(now, 0, app.carState.hitActors);
       syncDriver(app.carState);
-      shuttleManager.syncHijackedBus(app.drivingShuttle, app.carState);
-      const stopSvc = shuttleManager.updatePlayerDriverStopService(app.drivingShuttle, dt);
+      shuttleManager.syncHijackedBus(app.drivingShuttle, app.carState, dt);
+      const stopSvc = app.carState.onGround && !app.carState.stuntInvincible
+        ? shuttleManager.updatePlayerDriverStopService(app.drivingShuttle, dt) : null;
       speedNow = app.player.actualSpeed;
       vehicleHeading = app.carState.heading;
       const paxCount = app.drivingShuttle.passengers?.length ?? 0;
@@ -2677,6 +2698,7 @@ function tick(now, initial = false) {
         speedKmh: app.carState.speedKmh,
         title: `${app.drivingShuttle.name} · 代班司机（${paxCount}/6 人）`,
         boosting: app.carState.boosting,
+        stunt: app.carState.stuntInvincible, airborne: app.carState.airborne, cabin: controller.viewMode === 'first',
         sub: `${stopHint} · ⚡ 无敌穿墙<br><kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> 喇叭`,
       });
     } else {
@@ -2699,7 +2721,7 @@ function tick(now, initial = false) {
     stepBike(app.bikeState, {
       forward: input.forward, steer: input.strafe, run: input.run, jumpPressed: input.jumpPressed, isEbike,
       maxSpeedKmh: vehicleManager.activeVehicle?.maxSpeedKmh,
-    }, dt, collision, elevation);
+    }, vehicleDt, collision, elevation);
     if (app.bikeState.jumped) effects.spawnJumpBurst(app.bikeState.x, app.bikeState.y, app.bikeState.z + 0.1, 0x83f4ff, false);
     handleImpactFeedback(now, app.bikeState.impactStrength, app.bikeState.hitActors);
     syncDriver(app.bikeState, true);
@@ -2710,6 +2732,7 @@ function tick(now, initial = false) {
       speedKmh: app.bikeState.speedKmh,
       title: vehicleManager.activeVehicle?.name ?? (isEbike ? '校园电动单车' : '7MA 共享单车'),
       boosting: app.bikeState.boosting,
+      stunt: app.bikeState.stuntInvincible, airborne: app.bikeState.airborne,
       sub: `<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 冲刺 · <kbd>R</kbd> ${isEbike ? '喇叭' : '铃'}`,
     });
   } else if (app.vehicleKind === 'car') {
@@ -2717,10 +2740,8 @@ function tick(now, initial = false) {
       forward: input.forward, steer: input.strafe, run: input.run,
       maxSpeedKmh: vehicleManager.activeVehicle?.maxSpeedKmh,
       invincible: Boolean(app.carInvincible),
-    }, dt, collision, elevation);
-    if (!app.carInvincible) {
-      handleImpactFeedback(now, app.carState.impactStrength, app.carState.hitActors);
-    }
+    }, vehicleDt, collision, elevation);
+    handleImpactFeedback(now, app.carState.impactStrength, app.carState.hitActors);
     syncDriver(app.carState);
     vehicleManager.syncActive(app.carState);
     speedNow = app.player.actualSpeed;
@@ -3004,18 +3025,6 @@ function tick(now, initial = false) {
     const activeBus = app.drivingShuttle ?? shuttleManager.ridingBus;
     if (activeBus) shuttleManager.setBusFirstPersonHidden(activeBus, inFirstVehicle);
   }
-  cockpitRig?.update?.({
-    visible: inFirstVehicle,
-    kind: app.vehicleKind,
-    x: app.player.x,
-    y: app.player.y,
-    z: app.player.z,
-    heading: vehicleHeading ?? app.player.heading,
-    steer: app.vehicleKind === 'bike' ? app.bikeState.steer : app.carState.steer,
-    bodyColor: app.vehicleKind === 'car'
-      ? (vehicleManager.activeVehicle?.catalogSpec?.bodyColor ?? 0x2b6cb0)
-      : 0xeef4fa,
-  });
 
   const groundZ = app.mode === 'indoor-roam' && app.indoor
     ? app.player.z
@@ -3028,12 +3037,13 @@ function tick(now, initial = false) {
       const seat = app.drivingShuttle ? SHUTTLE_DRIVER_SEAT : SHUTTLE_PASSENGER_SEATS[0];
       const sp = computeShuttleSeatWorldPose(activeBus, seat);
       if (avatar?.root) avatar.root.scale.setScalar(sp.scale);
-      avatar.setTransform(sp.x, sp.y, sp.z, sp.heading, false, 0);
+      avatar.setTransform(sp.x, sp.y, sp.z, sp.heading, false, 0, activeBus.pitch ?? 0);
       avatar.setShadow(sp.x, sp.y, sp.z, 99);
     }
   } else {
     if (avatar?.root && avatar.root.scale.x !== 1) avatar.root.scale.setScalar(1.0);
-    avatar.setTransform(app.player.x, app.player.y, app.player.z, app.player.heading, isRidingBike, isRidingBike ? app.bikeState.lean : 0);
+    avatar.setTransform(app.player.x, app.player.y, app.player.z, app.player.heading, isRidingBike,
+      isRidingBike ? app.bikeState.lean : 0, isRidingBike ? app.bikeState.pitch : 0);
     avatar.setShadow(app.player.x, app.player.y, groundZ, app.player.swimming ? 99 : Math.max(0, app.player.z - groundZ));
   }
   avatar.update(dt, {
@@ -3061,7 +3071,12 @@ function tick(now, initial = false) {
     ? { x: app.player.x, y: app.player.y, z: (app.swimPool.waterZ ?? -0.18) - 1.14, heading: app.player.heading }
     : app.player;
 
+  if (driven?.launched && controller.viewMode === 'third' && !anyModalOpen()) controller.stuntTime = 1.1;
+  const wasCabin = controller.cabin;
   controller.update(dt, {
+    vehiclePitch: driven?.pitch,
+    drivingShuttle: Boolean(app.drivingShuttle),
+    stuntAirborne: driven?.stuntInvincible && !driven.onGround,
     playerPos: camPlayerPos,
     vehicle: app.vehicleKind,
     vehicleHeading,
@@ -3074,6 +3089,23 @@ function tick(now, initial = false) {
     spiderFlight: Boolean(app.spiderMode && !app.vehicleKind),
     input,
   });
+  cockpitRig?.update?.({
+    visible: inFirstVehicle,
+    eye: controller._firstEye,
+    pitch: Math.max(-0.48, Math.min(0.42, driven?.pitch ?? 0)),
+    lean: driven?.lean ?? 0,
+    kind: app.vehicleKind,
+    x: app.player.x,
+    y: app.player.y,
+    z: app.player.z,
+    heading: vehicleHeading ?? app.player.heading,
+    steer: app.vehicleKind === 'bike' ? app.bikeState.steer : app.carState.steer,
+    bodyColor: app.vehicleKind === 'car'
+      ? (vehicleManager.activeVehicle?.catalogSpec?.bodyColor ?? 0x2b6cb0)
+      : 0xeef4fa,
+  });
+  if (controller.cabin && !wasCabin) hud.toast('第一人称驾驶 · 默认跟随车头，按住鼠标左键拖动环视');
+  document.getElementById('vehicle-rescue').hidden = !driven?.vehicleStuck || app.photoHidden || anyModalOpen();
   if (app.viewMode !== controller.viewMode) {
     app.viewMode = controller.viewMode;
     hud.setFirstPerson(app.viewMode);
@@ -3169,7 +3201,7 @@ function frame(now) {
 function getPublicState() {
   const pos = app.vehicleKind === 'bike' ? app.bikeState : app.vehicleKind === 'car' ? app.carState : app.player;
   const speedKmh = app.vehicleKind === 'shuttle'
-    ? (shuttleManager?.getRidingStatus()?.speedKmh ?? 0)
+    ? (app.drivingShuttle ? app.carState.speedKmh : shuttleManager?.getRidingStatus()?.speedKmh ?? 0)
     : app.vehicleKind === 'bike'
       ? Math.abs(app.bikeState.speed) * 3.6
       : app.vehicleKind === 'car'
@@ -3182,6 +3214,8 @@ function getPublicState() {
     mode: app.mode,
     viewMode: controller?.viewMode ?? app.viewMode,
     vehicle: app.vehicleKind,
+    stuntInvincible: Boolean(drivingState()?.stuntInvincible),
+    vehicleStuck: Boolean(drivingState()?.vehicleStuck),
     ridingBike: app.vehicleKind === 'bike',
     isEbike: Boolean(app.vehicleKind === 'bike' && vehicleManager?.activeVehicle?.isEbike),
     canTeleport: canTeleportNow(),
@@ -3195,7 +3229,7 @@ function getPublicState() {
     onGround: app.vehicleKind === 'bike' ? app.bikeState.onGround : app.player.onGround,
     jumpCount: app.vehicleKind === 'bike' ? app.bikeState.jumpCount : app.player.jumpCount,
     speedKmh,
-    boosting: Boolean(app.vehicleKind === 'bike' ? app.bikeState.boosting : app.vehicleKind === 'car' ? app.carState.boosting : false),
+    boosting: Boolean(drivingState()?.boosting),
     interactPrompt: currentInteract?.label ?? '',
     activeDialog: activeDialogNpc ? { id: activeDialogNpc.id, name: activeDialogNpc.name, role: activeDialogNpc.role } : null,
     clockMinutes: clock?.minutes ?? SHUTTLE_SCHEDULE.DEFAULT_MINUTES,

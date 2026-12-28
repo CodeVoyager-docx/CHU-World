@@ -67,6 +67,7 @@ export class TeleportEffectManager {
     this.scene = scene;
     this.effects = [];
     this._beamPool = [];
+    this._impactPool = [];
 
     // 共享几何体（实例销毁时释放，光柱生命周期内复用）
     this._outerGeo = new THREE.CylinderGeometry(0.68, 0.82, 12, 24, 1, true);
@@ -231,6 +232,22 @@ export class TeleportEffectManager {
     return effect;
   }
 
+  spawnKnockImpact(x, y, z) {
+    const e = this._impactPool.pop();
+    if (!e) {
+      const burst = this.spawnJumpBurst(x, y, z, 0xffc76d, true);
+      burst.impact = true;
+      burst.initial = burst.positions.slice();
+      return;
+    }
+    e.positions.set(e.initial);
+    for (const v of e.velocities) v[2] = 0.8 + Math.random() * 1.3;
+    e.group.position.set(x, y, z + 0.08);
+    e.group.visible = true;
+    e.elapsed = 0;
+    this.effects.push(e);
+  }
+
   update(dt) {
     let maxLightIntensity = 0;
     let lightX = 0;
@@ -296,6 +313,9 @@ export class TeleportEffectManager {
           } else {
             this._disposeBeamRig(e);
           }
+        } else if (e.impact && this._impactPool.length < 8) {
+          e.group.visible = false;
+          this._impactPool.push(e);
         } else {
           this.scene?.remove?.(e.group);
           e.geo.dispose();
@@ -319,6 +339,8 @@ export class TeleportEffectManager {
   }
 
   dispose() {
+    this.effects.push(...this._impactPool);
+    this._impactPool.length = 0;
     for (const e of this.effects) {
       if (e.kind === 'beam') this._disposeBeamRig(e);
       else {

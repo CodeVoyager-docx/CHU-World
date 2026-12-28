@@ -41,6 +41,7 @@ import {
   SHUTTLE_COS_ALIGHT_LINES,
   SHUTTLE_COS_BOARD_LINES,
   createNpcPersistentProfile,
+  CAR_KNOCK_LINES,
   getBumpLine,
   getNpcDialogue,
   getSquadChain,
@@ -1836,7 +1837,7 @@ export class NpcManager {
     const cands = [];
     for (let i = 0; i < this.npcs.length; i++) {
       const n = this.npcs[i];
-      if (!n || n.hijacked || n.seated || n.bikeMesh || n.behavior === 'cycle') continue;
+      if (!n || n.knockback || n.hijacked || n.seated || n.bikeMesh || n.behavior === 'cycle') continue;
       if (n.behavior === 'boarding_shuttle' || n.behavior === 'riding_shuttle') continue;
       if (n.behavior === 'yanked' || n.behavior === 'chase_hijacker' || n.behavior === 'exhausted' || n.behavior === 'reclaiming') continue;
       if (n.role === 'warden' || n.role === 'barista' || n.role === 'driver') continue;
@@ -1996,6 +1997,36 @@ export class NpcManager {
       }
     }
     return true;
+  }
+
+  onCarKnockNpc(npc, car, side) {
+    const angle = car.heading + side * (car.speed < 0 ? 2.05 : 1.09);
+    const distance = Math.min(4.2, 2.4 + Math.abs(car.speed) * 0.09);
+    npc.knockback = { dx: Math.sin(angle) * distance, dy: Math.cos(angle) * distance, time: 0 };
+    npc.yieldState = null;
+    npc.line = CAR_KNOCK_LINES[Math.floor(this.rng() * CAR_KNOCK_LINES.length)];
+    npc.bubbleTimer = 3.2;
+    npc.bumpCooldown = 4.5;
+  }
+
+  _stepKnock(npc, dt) {
+    const k = npc.knockback;
+    const prev = Math.min(1, k.time / 0.55);
+    k.time += dt;
+    const t = Math.min(1, k.time / 0.55);
+    if (prev < 1) {
+      const delta = (t - prev) * (2 - t - prev);
+      const next = this.collision.moveCircle(npc.x, npc.y, k.dx * delta, k.dy * delta, npc.radius ?? 0.32,
+        ['building', 'water'], npc.z, { useFullBuildings: true, ignoreActors: true });
+      if (!this.collision.containsWater(next.x, next.y) && !this.collision.containsBuilding(next.x, next.y)) {
+        npc.x = next.x;
+        npc.y = next.y;
+      }
+    }
+    npc.z = (this.elevation?.sample(npc.x, npc.y, npc.z) ?? 0) + Math.sin(t * Math.PI) * 0.36;
+    npc.character.root.position.set(npc.x, npc.y, npc.z);
+    npc.character.animate(dt, { activityPose: 'knocked_aside', knockTime: k.time, onGround: t === 1 });
+    if (k.time >= 1.65) npc.knockback = null;
   }
 
   /** 玩家轻碰 NPC 时侧身让路并弹出礼貌气泡（乘/上小白乘客直接忽略防误弹撞人台词）。 */
@@ -2709,6 +2740,12 @@ export class NpcManager {
       npc.character.root.visible = showFullMesh;
       if (npc.bikeMesh) npc.bikeMesh.setVisible(this._shouldShowNpcBike(npc, lodTier <= 1));
 
+      // 先推进短暂受撞动作，远离相机也必须落地并恢复原作息。
+      if (npc.knockback) {
+        this._stepKnock(npc, dt);
+        if (enabled && camera && distPlayer < 30) candidates.push({ npc, dist: distPlayer });
+        continue;
+      }
       if (lodTier === 3) {
         lodCulled++;
         if (npc.behavior === 'follow' && npc.squadLeader) {
