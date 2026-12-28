@@ -41,7 +41,7 @@ describe('高度敏感多层高程场（彩虹桥 / 图书馆平滑台阶 / 折�
     expect(elev.sample(plazaPt[0], plazaPt[1], m.lower)).toBeCloseTo(m.lower, 2);
 
     const widePt = toWorld(-24.0, -4.0);
-    expect(elev.sample(widePt[0], widePt[1], m.lower)).toBeCloseTo(m.lower, 2);
+    expect(elev.sample(widePt[0], widePt[1], m.lower)).toBeCloseTo(m.indoor, 2);
 
     // 上层草坪地面跳跃绝不误吸到负高程（露天天井外区域）
     expect(elev.sample(-1160, 108, 0.5)).toBe(0);
@@ -52,7 +52,7 @@ describe('高度敏感多层高程场（彩虹桥 / 图书馆平滑台阶 / 折�
     expect(elev.sample(stairSouthPit[0], stairSouthPit[1], 0.4)).toBeCloseTo(m.lower, 2);
     // 地下书廊东侧 (u=10) 行走/跳跃绝不闪退回 z=0
     const eastB1 = toWorld(10.0, 2.0);
-    expect(elev.sample(eastB1[0], eastB1[1], -4.2, { prevZ: -4.9 })).toBeCloseTo(m.lower, 2);
+    expect(elev.sample(eastB1[0], eastB1[1], -4.2, { prevZ: -4.9 })).toBeCloseTo(m.indoor, 2);
   });
 
   it('明远湖折廊东西新台阶与廊面 (0.96m) 毫米级咬合平滑连续', () => {

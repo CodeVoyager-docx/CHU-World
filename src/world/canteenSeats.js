@@ -125,6 +125,7 @@ function pushTableSeats(out, siteId, floorLevel, tx, ty, fz, rotZ, seatH, tableH
       tableZ: fz + tableH,
       prepX: px,
       prepY: py,
+      exitX: px, exitY: py,
       occupiedBy: null,
     });
   }

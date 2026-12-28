@@ -204,8 +204,11 @@ function filterBuildingFaces(spec, xyz, colors, ind) {
   if (g === 'inside' && /^教室模块/.test(name)) {
     // 教室门板使用未平移的模块坐标。
     offset = [0, 0, 0];
-    remove = f => f.x >= 4 && f.x <= 4.30 && f.z <= 0.42 && f.maxY - f.minY <= 1.45
-      && Math.abs(f.y) >= 3.92 && Math.abs(f.y) <= 5;
+    // 开启的门扇以模块原点为基准，三个顶点必须全部在盒内。退化索引同时传给 BVH。
+    remove = f => (f.x >= 4 && f.x <= 4.30 && f.z <= 0.42 && f.maxY - f.minY <= 1.45
+      && Math.abs(f.y) >= 3.92 && Math.abs(f.y) <= 5)
+      || (!spec.keepFrontLeaf && f.minX + c[0] >= 3.19 && f.maxX + c[0] <= 4.225
+        && f.minY + c[1] >= -5.04 && f.maxY + c[1] <= -4.70 && f.minZ + c[2] >= -0.01 && f.maxZ + c[2] <= 2.245);
   } else if (name === 'WH1 · 外墙与屋面') {
     // 北门封板和踢脚必须整面落在门框内，避免误删雨棚。
     remove = f => ((f.mat === 9 && (f.rgb === 0x514f50 || f.rgb === 0x999b99))
@@ -1416,6 +1419,22 @@ export class CampusRenderer {
     if (isStaticPerson) {
       this.specCount++;
       return;
+    }
+
+    // 一部分非教学楼共用同一模块，只有真实房间数据命中的实例才会生成动态门。
+    if (!sharedBody && spec.g === 'inside' && !spec.keepFrontLeaf && /^教室模块/.test(spec.name || '')) {
+      this._teachingRooms ??= (this.data.rooms ?? []).filter(r => /^(W[MXH]|WT)/.test(r[0]));
+      const teaching = [], others = [];
+      for (const t of spec.t ?? []) {
+        const dynamic = this._teachingRooms.some(r => Math.abs(r[3] - t[0]) < 0.1
+          && Math.hypot(r[3] - t[0], r[4] - t[1], r[5] - t[2]) < 0.1);
+        (dynamic ? teaching : others).push(t);
+      }
+      if (!teaching.length) spec = { ...spec, keepFrontLeaf: true };
+      else if (others.length) {
+        this._addSpec({ ...spec, t: others, keepFrontLeaf: true }, xyz, colors, ind);
+        spec = { ...spec, t: teaching };
+      }
     }
 
     if (!sharedBody) {
