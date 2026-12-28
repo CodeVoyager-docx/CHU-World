@@ -10,7 +10,8 @@
  * - 支持玩家-NPC 柔性分离碰撞与多轮对话卡片互动
  */
 import * as THREE from 'three';
-import { LUCKIN, luckinPoint, SHUTTLE_STOPS } from '../world/constants.js';
+import { LIBRARY_DESKS, LUCKIN, luckinPoint, SHUTTLE_STOPS } from '../world/constants.js';
+import { isInSunkenPitWorld, sunkenUvToWorld } from '../world/sunkenMarket.js';
 import { roomPoint } from '../world/campusIndex.js';
 import {
   OUTFIT_CONFIGS,
@@ -165,24 +166,6 @@ function diningTopicForSite(siteId) {
   if (siteId === 'FOOD3') return 'dining_caiqin';
   if (siteId === 'FOOD4') return 'dining_tianxingjian';
   return 'dining';
-}
-
-/** 21A/21B 露天天井与主阶梯洞禁行判别（防止上层 NPC 悬空站在生活荟上方）。 */
-function isInSunkenPitWorld(px, py) {
-  const lx = px + 1167;
-  const ly = py - 106;
-  const c = Math.cos(0.029), s = Math.sin(0.029);
-  const u = c * lx - s * ly;
-  const v = s * lx + c * ly;
-  const inMainPit = u >= -43.0 && u <= -29.5 && v >= -10.0 && v <= 16.5;
-  const inStairWell = u >= -31.5 && u <= -15.5 && v >= 7.0 && v <= 16.5;
-  return inMainPit || inStairWell;
-}
-
-const SC_COS = Math.cos(0.029);
-const SC_SIN = Math.sin(0.029);
-function sunkenUvToWorld(u, v) {
-  return [-1167 + SC_COS * u + SC_SIN * v, 106 - SC_SIN * u + SC_COS * v];
 }
 
 const ACTION_LABELS = {
@@ -1466,17 +1449,10 @@ export class NpcManager {
     // 坐着的同学在 自习 / 玩手机 / 趴桌打盹 / 小声讨论 之间自然轮转！
     if (siteId === 'LIB') {
       const deskProps = ['openBook', 'laptop', 'tablet'];
-      const deskCoords = [
-        [-39, 83.8, 0.24], [-34, 84.9, 0.21], [-29, 85.9, 0.17], [-24, 86.7, 0.14],
-        [-19, 87.3, 0.11], [-14, 87.7, 0.07], [11, 87.5, -0.09], [16, 86.9, -0.13],
-        [21, 86.2, -0.16], [26, 85.3, -0.19], [31, 84.3, -0.23],
-      ];
-      deskCoords.forEach(([dx, dy, ang], i) => {
-        if (i % 2 === 1) return; // 保留 5 张完全空的自习桌（索引 1,3,5,7,9）
-        const backX = Math.sin(ang) * 0.72;
-        const backY = -Math.cos(ang) * 0.72;
-        const sx = dx + backX;
-        const sy = dy + backY;
+      const deskCoords = floor?.level === 2 ? LIBRARY_DESKS : [];
+      deskCoords.forEach(({ point, angle: ang }, i) => {
+        if (i % 2 === 1) return;
+        const { x: sx, y: sy } = point(-0.96);
         const dp = deskProps[(i / 2) % deskProps.length];
         const npc = this._spawnNpc({
           x: sx, y: sy, zOverride: fz, heading: -ang,

@@ -5,6 +5,7 @@
  * 3) 全场景落座系统（图书馆 2F 真实书桌椅位 / 21A&21B 宿舍书桌 / 明远创客咖啡）
  *    支持专注自习计时器、内置 WebAudio 轻柔 Lo-Fi 听歌放松、迷你听网课进度
  */
+import { LIBRARY_DESKS } from './constants.js';
 import * as THREE from 'three';
 import { ensureAudioContext, playEffectTone } from '../audio.js';
 import { createStylizedCharacter } from '../entities/stylizedCharacter.js';
@@ -816,45 +817,19 @@ export class DormAndClassroomManager {
     this._activeLevel = floor?.level ?? 1;
     const fz = floor?.z ?? 0;
 
-    if (siteId === 'LIB') {
-      // 逸夫图书馆 2F 全部 11 张阅览桌：偶数桌已有同学，玩家自动落座对面椅位；奇数桌完全空闲，直接落座正位！
-      const allDesks = [
-        [-39, 83.8, 0.24], [-34, 84.9, 0.21], [-29, 85.9, 0.17], [-24, 86.7, 0.14],
-        [-19, 87.3, 0.11], [-14, 87.7, 0.07], [11, 87.5, -0.09], [16, 86.9, -0.13],
-        [21, 86.2, -0.16], [26, 85.3, -0.19], [31, 84.3, -0.23],
-      ];
-      allDesks.forEach(([dx, dy, ang], i) => {
-        const npcOnFront = i % 2 === 0;
-        const offX = Math.sin(ang) * 0.72;
-        const offY = -Math.cos(ang) * 0.72;
-        if (npcOnFront) {
-          // 坐在该同学的对面（绝不抢位置叠在一起！）
-          this._seats.push({
-            id: `lib-seat-opp-${i + 1}`,
-            x: dx - offX,
-            y: dy - offY,
-            z: fz,
-            heading: -ang + Math.PI,
-            deskLocalZ: 0.80,
-            deskForward: 0.50,
-            deskLateralOffset: 0,
-            oppositeOfNpc: true,
-            label: '对面空位（与同学同桌自习 / 听歌 / 网课）',
-          });
-        } else {
-          this._seats.push({
-            id: `lib-seat-free-${i + 1}`,
-            x: dx + offX,
-            y: dy + offY,
-            z: fz,
-            heading: -ang,
-            deskLocalZ: 0.80,
-            deskForward: 0.50,
-            deskLateralOffset: 0,
-            oppositeOfNpc: false,
-            label: '空自习座（自习 / 听歌 / 网课）',
-          });
-        }
+    if (siteId === 'LIB' && this._activeLevel === 2) {
+      LIBRARY_DESKS.forEach(({ cx, cy, angle, cosY, sinY, point }, i) => {
+        const opposite = i % 2 === 0, side = opposite ? 1 : -1;
+        const exit = point(side * 1.56);
+        this._dormBlockers.push({ cx, cy, cosY, sinY, z0: fz, z1: fz + 0.98, halfW: 1.065, halfT: 1.19, isSolidBox: true });
+        this._seats.push({
+          id: `lib-seat-${opposite ? 'opp' : 'free'}-${i + 1}`,
+          ...point(side * 0.96), z: fz, exitX: exit.x, exitY: exit.y,
+          heading: -angle + (opposite ? Math.PI : 0),
+          deskLocalZ: 0.80, deskForward: 0.50, deskLateralOffset: 0,
+          oppositeOfNpc: opposite,
+          label: opposite ? '对面空位（与同学同桌自习 / 听歌 / 网课）' : '空自习座（自习 / 听歌 / 网课）',
+        });
       });
     } else if (siteId === 'MAKER_CAFE') {
       // P2-26 & Round 7/8 Bugfix (#2)：创客咖啡桌面实测世界高 0.79m（seat.z=0.10 -> deskLocalZ=0.695 严丝合缝贴桌零悬空）
@@ -918,11 +893,13 @@ export class DormAndClassroomManager {
             }
           }
         }
+        this._dormBlockers.push({ cx: tx, cy: ty, cosY: 1, sinY: 0, z0: fz, z1: fz + 0.78, halfW: 0.75, halfT: 0.425, isSolidBox: true });
         if (idx < 4) {
           this._seats.push({
             id: `${siteId.toLowerCase()}-2f-seat-${idx + 1}`,
             x: tx - 0.42,
             y: ty - 0.66,
+            exitX: tx - 0.42, exitY: ty - 1.14,
             z: fz,
             heading: 0,
             deskLocalZ: 0.785,
@@ -938,6 +915,7 @@ export class DormAndClassroomManager {
         this._activeGroup = grp;
       }
     }
+    this._syncDoorBlockers();
   }
 
   /** 精细化搭建 21A（男生宿舍）/ 21B（女生宿舍）1F 门厅与 2F–12F 竖井对齐电梯及合规格房间书桌（P2-23 / P3-10）。 */

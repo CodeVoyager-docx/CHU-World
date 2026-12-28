@@ -521,6 +521,11 @@ function standUpFromSeat({ announce = false } = {}) {
     hud?.setFirstPersonMusicOverlay?.(false);
     return;
   }
+  const { exitX, exitY } = app.seated.seat;
+  if (Number.isFinite(exitX) && Number.isFinite(exitY)) {
+    app.player.x = exitX;
+    app.player.y = exitY;
+  }
   app.seated = null;
   avatar?.setSeatProps?.({ deskProp: null, hasHeadphones: false, mode: null });
   dormClassroom?.music?.stop?.();
@@ -1798,7 +1803,8 @@ function teleportTo({ x, y, yaw, label = '安全落点', siteId = null, instant 
     return false;
   }
 
-  const targetZ = elevation.sample(safe.x, safe.y, 0);
+  const targetZ = elevation.placementZ(safe.x, safe.y);
+  if (elevation.libraryStairElevation(safe.x, safe.y) != null) facingYaw = 0;
   const from = { x: app.player.x, y: app.player.y, z: app.player.z };
   const to = { x: safe.x, y: safe.y, z: targetZ };
   const dist = Math.hypot(to.x - from.x, to.y - from.y);

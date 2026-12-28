@@ -48,6 +48,9 @@ export const FLOOR_2F_POLYGONS = Object.freeze({
 // Round 9 Stage 2 (#4)：北门 23 号公寓 1F 统一纳入双座共享门厅 [209]（x∈[579.85, 591.85], y∈[335.365, 366.625]），
 // 踏入东侧玻璃大门（x=591.85, y≈350.90）即无缝切换第一人称，跨出大门即切回第三人称！
 export const FLOOR_1F_POLYGONS = Object.freeze({
+  // 21A 原始西北角延伸到商业街，首层只认真实楼体。北门位于楼体局部 x=1.87。
+  D21A: toPolygon([[-1228.5, 69.1], [-1124, 66.5], [-1123.5, 84.75], [-1228, 87.36]]),
+  D21B: toPolygon([[-1210.59, 127.83], [-1125.14, 125.35], [-1124.61, 143.65], [-1210.05, 146.12]]),
   D23A: toPolygon([
     [533.865, 317.035],
     [602.415, 317.035],
@@ -165,6 +168,8 @@ export class IndoorManager {
         outYaw: inYaw + Math.PI,
         halfW,
         enterHalfW: extra.enterHalfW ?? halfW,
+        exemptHalfW: extra.exemptHalfW,
+        exemptHalfD: extra.exemptHalfD,
         outsideTol: extra.outsideTol ?? 0.25,
         insideTol: extra.insideTol ?? 0.95,
         halfD: extra.halfD ?? 1.55,
@@ -212,10 +217,12 @@ export class IndoorManager {
       });
     } else if (site.id === 'D21A') {
       // 鸿渐园 21 号公寓 A 座（男生宿舍）：仅保留真实北向玻璃正门（带「21号学生公寓 A 座」牌匾与闸机），彻底清除南/西/东实墙假门！
-      addDoor('main', '21A 北正门', true, -1175.8, 88.4, 0.27, Math.PI, 3.6, {
-        inX: -1175.8, inY: 85.2, inZ: 0.27,
-        spawnX: -1175.8, spawnY: 81.8,
-        returnX: -1175.8, returnY: 91.2,
+      addDoor('main', '21A 北正门', true, -1173.9, 87.7, 0.27, Math.PI, 0.86, {
+        inX: -1173.9, inY: 84.76, inZ: 0.27,
+        lineX: -1173.9, lineY: 86.23, enterHalfW: 0.78, outsideTol: 0.05,
+        exemptHalfW: 0.78, exemptHalfD: 1.0, seamlessInPlace: true,
+        spawnX: -1173.9, spawnY: 81.8,
+        returnX: -1173.9, returnY: 91.2,
         halfD: 2.2, exitHalfD: 2.1,
         entryLevel: 1,
       });
@@ -244,8 +251,12 @@ export class IndoorManager {
       });
     } else if (site.id === 'D21B') {
       // 鸿渐园 21 号公寓 B 座（女生宿舍）：仅保留真实南向玻璃正门（朝向中间下沉广场），彻底清除空白外墙假门！
-      addDoor('main', '21B 南正门', true, -1168.1, 124.8, 0.27, 0, 3.6, {
-        inX: -1168.1, inY: 127.8, inZ: 0.27,
+      addDoor('main', '21B 南正门', true, -1167.9, 125.0, 0.27, 0, 0.9, {
+        inX: -1167.9, inY: 127.9, inZ: 0.27,
+        lineX: -1167.9, lineY: 126.45,
+        enterHalfW: 0.8, outsideTol: 0.05, insideTol: 0.95,
+        exemptHalfW: 0.8, exemptHalfD: 1.0,
+        seamlessInPlace: true,
         spawnX: -1168.1, spawnY: 131.2,
         returnX: -1168.1, returnY: 121.8,
         halfD: 2.2, exitHalfD: 2.1,
@@ -484,8 +495,8 @@ export class IndoorManager {
       const inY = Math.cos(d.inYaw);
       const rx = Math.cos(d.inYaw);
       const ry = -Math.sin(d.inYaw);
-      const hw = d.halfW + 0.6;
-      const hd = 2.0;
+      const hw = d.exemptHalfW ?? d.halfW + 0.6;
+      const hd = d.exemptHalfD ?? 2.0;
       const cx = (d.outX + d.inX) * 0.5;
       const cy = (d.outY + d.inY) * 0.5;
       const ex = Math.abs(rx) * hw + Math.abs(inX) * hd;
@@ -643,7 +654,7 @@ export class IndoorManager {
 
       const is1951Shop = /^B12020056(49|50|52|53)$|^HS2$/.test(siteId);
       const shop2fPoly = FLOOR_2F_POLYGONS[siteId] ?? [[[384, 273], [452, 273], [452, 382], [384, 382]]];
-      const d23LobbyPoly = FLOOR_1F_POLYGONS[siteId] ?? null;
+      const d23LobbyPoly = /^D23[AB]$/.test(siteId) ? FLOOR_1F_POLYGONS[siteId] : null;
       for (const lvl of access.levels) {
         const view = this.index.getIndoorView(siteId, { level: lvl, room: 1 });
         const floorZ = view ? Math.max(-4.5, (view.eye?.[2] ?? 1.8) - 1.52) : 0;
@@ -674,7 +685,7 @@ export class IndoorManager {
           y: siteId === 'D21A' ? 76.9 : 135.7,
           z: 0.27,
           yaw: siteId === 'D21A' ? Math.PI : 0,
-          walkPolygon: site.polygon,
+          walkPolygon: FLOOR_1F_POLYGONS[siteId],
           walkInset: 0.38,
           isHall: true,
         });
@@ -684,7 +695,7 @@ export class IndoorManager {
       const extraStops = (this.index.stopsBySite?.get(siteId) ?? site.stops ?? []).filter(s => s.inside);
       for (const s of extraStops) {
         const lvl = Number.isFinite(Number(s.level)) ? Number(s.level) : 1;
-        if (isDorm21 && lvl < 0) continue; // 严禁再把地下书廊/生活荟挂回 21A/21B 宿舍楼层表！
+        if (isDorm21 && lvl <= 1) continue; // 保留实测首层门厅，地下商业街不挂到宿舍。
         const isGroundHall = /中庭|门厅|大厅|共享研讨|书廊/.test(s.name || '');
         if (!isGroundHall && byLevel.has(lvl)) continue;
         const floorZ = Math.max(-4.5, (s.eye[2] ?? 1.8) - 1.52);
