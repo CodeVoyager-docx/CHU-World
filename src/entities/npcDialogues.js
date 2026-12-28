@@ -340,12 +340,43 @@ const TIME_LINES = {
   ],
 };
 
-export const CAR_KNOCK_LINES = [
-  '哎哟！校内开慢点呀！',
-  '差点把我的高数作业撞飞了！',
-  '看路啊，我刚买的煎饼！',
-  '还好我体测折返跑练得勤！',
-];
+// 依次为喊疼、责备、惊吓和抱怨。身份和地点在撞击瞬间确定。
+export const CAR_KNOCK_LINES = {
+  freshman_stem: ['哎哟，我的腿！还要体测呢！', '同学，校园里慢点开！', '吓得我把课表都忘了！', '我的高数卷子飞了！'],
+  senior_grad: ['嘶，还得跑招聘会呢！','毕业照还没拍，注意点！','差一点就撞上了！','我的简历都撒了！'],
+  postgrad_lab: ['哎哟，我的胳膊！','路口记得减速啊！','吓我一跳，数据还没存！','我还得回去做实验呢！'],
+  professor: ['哎哟，腰闪了。','这就是校园为什么要限速。','同学，刚才太危险了。','我还有课要上啊。'],
+  intl_student: ['Ouch！我的膝盖！','Slow down, please！','Oh my god！吓死我了！','我的书都掉了！'],
+  couple_student: ['好疼！手都磕到了。','请让一让行人！','小心！快躲开！','散个步也不容易。'],
+  foodie_squad: ['哎哟，脚疼！','赶饭点也不能抢道啊！','我的奶茶！','这下煎饼全凉了。'],
+  athlete_runner: ['膝盖好疼！','你比我跑得还急啊！','还好练过折返跑！','今天这组白练了。'],
+  commuter_cyclist: ['脚踝扭到了！','借道先减速！','差点没躲开！','我还得去取车呢。'],
+  cafe_barista: ['手腕好疼！','当心热饮啊！','吓得我手一抖！','咖啡要重做了。'],
+  dorm_warden: ['哎哟，腰疼！','同学，看着点路！','这也太险了！','门口还有人等我呢。'],
+  shuttle_driver: ['哎哟，腿疼！','请注意行人！','刚才太悬了！','赶时间也要慢点。'],
+};
+const PLACES = { lake:'湖边路滑。', teaching:'刚下课，人多。', dorm21:'宿舍门口慢点。', library:'图书馆前慢点。', sports:'这儿有人跑步。', bridge:'桥上路窄。', commercial:'商街人多。', cafe:'小心咖啡。' };
+
+export function knockLine(npc, topic, strong, repeat, rough, recent, rng) {
+  const lines = CAR_KNOCK_LINES[npc.personaType] ?? CAR_KNOCK_LINES.freshman_stem;
+  const place = topic.startsWith('dining') ? '饭点人多。' : PLACES[topic] ?? '';
+  const prefix = rough ? ['我靠！','有病吧！','眼瞎啊！'][Math.floor(rng() * 3)] : '';
+  const pool = repeat ? ['又来？！你是故意的吧！','怎么又撞我！','还来？快刹车！']
+    : (strong && rng() < 0.8 ? [lines[0], lines[2]] : lines);
+  const choices = pool.flatMap(s => [prefix + s, prefix + s + place]);
+  const used = npc.knockLines ??= new Set();
+  let fresh = choices.filter(s => !used.has(s) && !recent.includes(s));
+  if (!fresh.length) fresh = choices.filter(s => !used.has(s));
+  if (!fresh.length) {
+    used.clear();
+    fresh = choices.filter(s => s !== recent.at(-1));
+  }
+  const line = (fresh.length ? fresh : choices)[Math.floor(rng() * (fresh.length || choices.length))];
+  used.add(line);
+  recent.push(line);
+  if (recent.length > 24) recent.shift();
+  return line;
+}
 
 const BUMP_LINES = {
   student: ['哎呀小心点～', '哈哈没事没事，走路看路呀。', '不好意思没注意到你！', '同学赶课慢点冲～'],

@@ -119,8 +119,9 @@ it('撞人去重、无敌不减速，受撞者落地恢复且不穿墙', () => {
     const car = createCarState();
     car.speed = 10;
     stepCar(car, { forward: 1, invincible }, 0.05, world);
-    expect(car.hitActors.filter(h => h.side)).toHaveLength(1);
-    expect(car.speed).toBeCloseTo(invincible ? 10.675 : 10.675 * 0.88);
+    expect(car.hitActors.filter(h => h.side)).toHaveLength(invincible ? 0 : 1);
+    expect(car.knockedActors).toHaveLength(invincible ? 1 : 0);
+    expect(car.speed).toBeCloseTo(invincible ? 10.675 : 10.675 * 0.9);
   }
   world.setDynamicActorsProvider(() => [
     { ...actor, seated: true }, { ...actor, behavior: 'boarding_shuttle' }, { ...actor, hijacked: true },
@@ -131,13 +132,26 @@ it('撞人去重、无敌不减速，受撞者落地恢复且不穿墙', () => {
   stepCar(bus, { forward: 1, isShuttle: true }, 0.05, world);
   expect(bus.hitActors).toEqual([]);
   world.addCollider('building', [[1.8, 0], [4, 0], [4, 6], [1.8, 6]]);
-  const mgr = Object.assign(Object.create(NpcManager.prototype), { collision: world, rng: () => 0 });
-  mgr.onCarKnockNpc(actor, { heading: 0, speed: 18 }, 1);
-  for (let i = 0; actor.knockback && i < 34; i++) mgr._stepKnock(actor, 0.05);
-  expect(actor.knockback).toBeNull();
-  expect(actor.x).toBeGreaterThan(0);
-  expect(actor.x).toBeLessThan(1.8);
-  expect(actor.z).toBeCloseTo(0);
+  const mgr = Object.assign(Object.create(NpcManager.prototype), {
+    collision: world, _reacting: new Set(), _knockRng: () => 0.25, _reactionBag: [true], _recentKnockLines: [],
+  });
+  actor.heading = 0;
+  actor.character.root.rotation = {};
+  actor.character.setLookYaw = () => {};
+  const vehicle = { heading: 0, speed: 18 };
+  mgr.onCarKnockNpc(actor, vehicle, 1);
+  expect(mgr.onCarKnockNpc(actor, vehicle, 1)).toBe(false);
+  const phases = new Set();
+  for (let i = 0; actor.knockReact && i < 260; i++) {
+    phases.add(actor.knockReact.phase);
+    mgr._stepKnock(actor, 0.05, vehicle);
+    expect(actor.x).toBeLessThan(1.8);
+    expect(actor.z).toBeCloseTo(0);
+  }
+  expect([...phases]).toEqual(['fly','getup','react','return']);
+  expect(actor.knockReact).toBeNull();
+  expect([actor.x,actor.y,actor.heading]).toEqual([0,1,0]);
+  expect(Array.from({length:1000},()=>mgr._drawKnockReaction()).filter(Boolean)).toHaveLength(600);
 });
 
 it('空中保护只在整车脱离障碍后退出，持续顶墙 3 秒提示复位', () => {

@@ -235,6 +235,7 @@ export class TeleportEffectManager {
   spawnKnockImpact(x, y, z) {
     const e = this._impactPool.pop();
     if (!e) {
+      if (this.effects.filter(fx => fx.impact).length >= 6) return;
       const burst = this.spawnJumpBurst(x, y, z, 0xffc76d, true);
       burst.impact = true;
       burst.initial = burst.positions.slice();
@@ -313,7 +314,7 @@ export class TeleportEffectManager {
           } else {
             this._disposeBeamRig(e);
           }
-        } else if (e.impact && this._impactPool.length < 8) {
+        } else if (e.impact && this._impactPool.length < 6) {
           e.group.visible = false;
           this._impactPool.push(e);
         } else {

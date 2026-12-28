@@ -42,7 +42,7 @@ import {
   SHUTTLE_COS_ALIGHT_LINES,
   SHUTTLE_COS_BOARD_LINES,
   createNpcPersistentProfile,
-  CAR_KNOCK_LINES,
+  knockLine,
   getBumpLine,
   getNpcDialogue,
   getSquadChain,
@@ -246,6 +246,10 @@ export class NpcManager {
     this._indoorNavGrid = null;
     this._indoorFloorZ = 0;
     this.rng = mulberry32(20261223);
+    this._reacting = new Set();
+    this._knockRng = mulberry32(20261229);
+    this._reactionBag = [];
+    this._recentKnockLines = [];
     this.npcs = [];
     this.cyclists = [];
     this.carDrivers = [];
@@ -357,6 +361,7 @@ export class NpcManager {
    * 绑定至目标片区真实路网图的合法边（绝不留数百米外旧路线撞墙！）。
    */
   _onSchedulePhaseChange(phase) {
+    for (const npc of this._reacting) this._finishKnock(npc);
     const zoneAnchors = {
       teaching:   [{ x: -232, y: 34 }, { x: -252, y: 68 }, { x: -162, y: -32 }, { x: -495, y: -62 }],
       canteen:    [{ x: 472, y: 36 }, { x: -502, y: 42 }, { x: -895, y: 74 }, { x: 382, y: 382 }],
@@ -1366,6 +1371,7 @@ export class NpcManager {
 
   /** 进入室内后按楼层生成自然贴合真实座椅/走廊的活态人群（08:30–20:35 给 50% 教室安排上课师生，其余时间教室为空！）。 */
   setIndoorScene(siteId, floor, site = null, rooms = [], { entry } = {}) {
+    for (const npc of this._reacting) this._finishKnock(npc);
     this.clearIndoorScene();
     this._indoorMode = true;
     this._currentIndoorArgs = { siteId, floor, site, rooms };
@@ -1764,6 +1770,7 @@ export class NpcManager {
   }
 
   setOutdoorVisible(visible) {
+    if (!visible) for (const npc of this._reacting) this._finishKnock(npc);
     this._keptOutdoor.length = 0;
     this._spatialHash.clear();
     this._outdoorVisible = Boolean(visible);
@@ -1806,7 +1813,7 @@ export class NpcManager {
     const cands = [];
     for (let i = 0; i < this.npcs.length; i++) {
       const n = this.npcs[i];
-      if (!n || n.knockback || n.hijacked || n.seated || n.bikeMesh || n.behavior === 'cycle') continue;
+      if (!n || n.hijacked || n.seated || n.bikeMesh || n.behavior === 'cycle') continue;
       if (n.behavior === 'boarding_shuttle' || n.behavior === 'riding_shuttle') continue;
       if (n.behavior === 'yanked' || n.behavior === 'chase_hijacker' || n.behavior === 'exhausted' || n.behavior === 'reclaiming') continue;
       if (n.role === 'warden' || n.role === 'barista' || n.role === 'driver') continue;
@@ -1818,6 +1825,7 @@ export class NpcManager {
     const chosen = [];
     for (let i = 0; i < Math.min(maxCount, cands.length); i++) {
       const npc = cands[i].npc;
+      this._finishKnock(npc);
       npc._prevBehaviorBeforeShuttle = npc.behavior;
       npc.behavior = 'boarding_shuttle';
       npc.boardingBus = bus;
@@ -1852,7 +1860,7 @@ export class NpcManager {
 
   /** Round 9 (#3)：判断 NPC 是否处于小白乘车/上车或抢车演出态（绝不可当作外部碰撞体弹飞车辆或触发撞人台词）。 */
   _shouldSkipDynamicObstacle(n) {
-    return !n
+    return !n || n.knockReact?.phase === 'fly'
       || n.behavior === 'riding_shuttle'
       || n.behavior === 'boarding_shuttle'
       || n.behavior === 'yanked'
@@ -1968,39 +1976,102 @@ export class NpcManager {
     return true;
   }
 
-  onCarKnockNpc(npc, car, side) {
-    const angle = car.heading + side * (car.speed < 0 ? 2.05 : 1.09);
-    const distance = Math.min(4.2, 2.4 + Math.abs(car.speed) * 0.09);
-    npc.knockback = { dx: Math.sin(angle) * distance, dy: Math.cos(angle) * distance, time: 0 };
-    npc.yieldState = null;
-    npc.line = CAR_KNOCK_LINES[Math.floor(this.rng() * CAR_KNOCK_LINES.length)];
-    npc.bubbleTimer = 3.2;
-    npc.bumpCooldown = 4.5;
-  }
-
-  _stepKnock(npc, dt) {
-    const k = npc.knockback;
-    const prev = Math.min(1, k.time / 0.55);
-    k.time += dt;
-    const t = Math.min(1, k.time / 0.55);
-    if (prev < 1) {
-      const delta = (t - prev) * (2 - t - prev);
-      const next = this.collision.moveCircle(npc.x, npc.y, k.dx * delta, k.dy * delta, npc.radius ?? 0.32,
-        ['building', 'water'], npc.z, { useFullBuildings: true, ignoreActors: true });
-      if (!this.collision.containsWater(next.x, next.y) && !this.collision.containsBuilding(next.x, next.y)) {
-        npc.x = next.x;
-        npc.y = next.y;
+  _drawKnockReaction() {
+    if (!this._reactionBag.length) {
+      const bag = this._reactionBag = [true, true, true, false, false];
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(this._knockRng() * (i + 1));
+        [bag[i], bag[j]] = [bag[j], bag[i]];
       }
     }
-    npc.z = (this.elevation?.sample(npc.x, npc.y, npc.z) ?? 0) + Math.sin(t * Math.PI) * 0.36;
+    return this._reactionBag.pop();
+  }
+
+  onCarKnockNpc(npc, vehicle, side, bike = false) {
+    const prev = npc.knockReact;
+    if (prev?.time < 1.2 || (!prev && this._reacting.size >= 12)) return false;
+    const speed = Math.abs(vehicle.speed);
+    const angle = vehicle.heading + side * (vehicle.speed < 0 ? 2.05 : 1.09);
+    if (speed < 2.2) {
+      this._moveKnocked(npc, Math.sin(angle) * 0.12, Math.cos(angle) * 0.12);
+      return false;
+    }
+    const distance = bike ? Math.min(1.6, 0.8 + speed * 0.065) : Math.min(4.2, 2.4 + speed * 0.09);
+    const speak = Boolean(prev) || this._drawKnockReaction();
+    const origin = prev?.origin ?? { x: npc.x, y: npc.y, z: npc.z, heading: npc.heading, line: npc.line };
+    npc.knockReact = {
+      origin, phase: 'fly', time: 0, dx: Math.sin(angle) * distance, dy: Math.cos(angle) * distance,
+      reactUntil: 1.65 + (speak ? 3 + this._knockRng() : 0),
+      line: speak ? knockLine(npc, classifyDialogueTopic(npc.x, npc.y), speed >= 12, prev,
+        this.roughLanguage, this._recentKnockLines, this._knockRng) : null,
+    };
+    this._reacting.add(npc);
+    npc.character.triggerWave?.(0);
+    if (npc.squadLeader) npc.squadLeader.waitForMember = 4;
+    npc.yieldState = null;
+    npc.bubbleTimer = 0;
+    return true;
+  }
+
+  _moveKnocked(npc, dx, dy) {
+    const radius = npc.radius ?? 0.32;
+    const p = this.collision.moveCircle(npc.x, npc.y, dx, dy, radius, ['building', 'water'], npc.z,
+      { useFullBuildings: true, ignoreActors: true, useBvh: true });
+    if (isOutdoorPointForbidden(p.x, p.y, npc.z, this.collision, {
+      isInSunkenPit: isInSunkenPitWorld, allowGrass: true, buildingMargin: radius, waterMargin: radius,
+    })) return;
+    npc.x = p.x;
+    npc.y = p.y;
+    npc.z = this.elevation?.sample(p.x, p.y, npc.z) ?? npc.z;
+  }
+
+  _finishKnock(npc) {
+    if (!npc.knockReact) return;
+    // 路线索引和行程在受撞时暂停，恢复时无需重新抽取。
+    Object.assign(npc, npc.knockReact.origin, { knockReact: null, bubbleTimer: 0, yieldState: null,
+      _blockedTime: 0, _detourTimer: 0, _crowdTurn: 0, _goalX: null, _noProgress: 0, waveTimer: 0, targetLookYaw: 0 });
+    this._reacting.delete(npc);
+    if (npc.squadLeader) npc.squadLeader.waitForMember = 0;
     npc.character.root.position.set(npc.x, npc.y, npc.z);
-    npc.character.animate(dt, { activityPose: 'knocked_aside', knockTime: k.time, onGround: t === 1 });
-    if (k.time >= 1.65) npc.knockback = null;
+    npc.character.root.rotation.z = -npc.heading;
+    npc.character.setLookYaw(0);
+  }
+
+  _stepKnock(npc, dt, player) {
+    const k = npc.knockReact;
+    const prev = k.time;
+    k.time += dt;
+    const t = Math.min(1, k.time / 0.55);
+    if (prev < 0.55) {
+      const u = prev / 0.55, delta = (t - u) * (2 - t - u);
+      this._moveKnocked(npc, k.dx * delta, k.dy * delta);
+    }
+    if (k.line && prev < 0.15 && k.time >= 0.15) {
+      npc.line = k.line;
+      npc.bubbleTimer = 2.9;
+    }
+    k.phase = t < 1 ? 'fly' : k.time < 1.65 ? 'getup' : k.time < k.reactUntil ? 'react' : 'return';
+    if (k.phase === 'return') {
+      const dx = k.origin.x - npc.x, dy = k.origin.y - npc.y, d = Math.hypot(dx, dy);
+      if (d < 0.08 || k.time >= k.reactUntil + 6) return this._finishKnock(npc);
+      const step = Math.min(1, dt * 1.75 / d);
+      npc.heading = Math.atan2(dx, dy);
+      this._moveKnocked(npc, dx * step, dy * step);
+      npc.character.setLookYaw(0);
+    } else if (k.phase === 'react' && player) {
+      const target = Math.atan2(player.x - npc.x, player.y - npc.y);
+      npc.heading += normalizeAngle(target - npc.heading) * (1 - Math.exp(-6 * dt));
+      npc.character.setLookYaw(normalizeAngle(target - npc.heading));
+    }
+    npc.character.root.position.set(npc.x, npc.y, npc.z + Math.sin(t * Math.PI) * 0.36);
+    npc.character.root.rotation.z = -npc.heading;
+    npc.character.animate(dt, { activityPose: k.time < 1.65 ? 'knocked_aside' : null, knockTime: k.time,
+      moving: k.phase === 'return', speed: k.phase === 'return' ? 1.75 : 0, onGround: t === 1 });
   }
 
   /** 玩家轻碰 NPC 时侧身让路并弹出礼貌气泡（乘/上小白乘客直接忽略防误弹撞人台词）。 */
   onPlayerBump(npc) {
-    if (!npc || npc.bumpCooldown > 0 || this._shouldSkipDynamicObstacle(npc)) return null;
+    if (!npc || npc.knockReact || npc.bumpCooldown > 0 || this._shouldSkipDynamicObstacle(npc)) return null;
     npc.bumpCooldown = 4.0;
     npc.pauseTimer = 1.4;
     npc.line = getBumpLine(npc.role, this.rng);
@@ -2621,10 +2692,11 @@ export class NpcManager {
   /** P2-30：将 follow 队员同步到领队编队坐标（校验非建筑、非水面、非下沉坑）。 */
   _syncFollowOffscreen(npc) {
     const ldr = npc.squadLeader;
+    const formationYaw = ldr?.knockReact?.origin.heading ?? ldr?.heading;
     if (!ldr) return;
     const off = npc.squadOffset ?? { side: 0.75, back: 0.65 };
-    const rx = Math.cos(ldr.heading), ry = -Math.sin(ldr.heading);
-    const bx = -Math.sin(ldr.heading), by = -Math.cos(ldr.heading);
+    const rx = Math.cos(formationYaw), ry = -Math.sin(formationYaw);
+    const bx = -Math.sin(formationYaw), by = -Math.cos(formationYaw);
     const tx = ldr.x + rx * off.side + bx * off.back;
     const ty = ldr.y + ry * off.side + by * off.back;
     const ok = !this.collision
@@ -2638,7 +2710,7 @@ export class NpcManager {
       npc.x = ldr.x;
       npc.y = ldr.y;
     }
-    npc.heading = ldr.heading;
+    npc.heading = formationYaw;
     // 编队位置逐帧同步，地面高度从上次采样点累计移动半米才刷新。
     if (this._indoorMode) return;
     if (npc._followGroundX != null) {
@@ -2662,9 +2734,10 @@ export class NpcManager {
     } else if (npc.behavior === 'follow' && npc.squadLeader) {
       // U-12 + P2-30 + P2-31：follow 队员统一走 stepOutdoorNpcMove 防穿墙/防入水，距离拉大则防穿墙同步
       const ldr = npc.squadLeader;
+      const formationYaw = ldr?.knockReact?.origin.heading ?? ldr?.heading;
       const off = npc.squadOffset ?? { side: 0.75, back: 0.65 };
-      const rx = Math.cos(ldr.heading), ry = -Math.sin(ldr.heading);
-      const bx = -Math.sin(ldr.heading), by = -Math.cos(ldr.heading);
+      const rx = Math.cos(formationYaw), ry = -Math.sin(formationYaw);
+      const bx = -Math.sin(formationYaw), by = -Math.cos(formationYaw);
       const tx = ldr.x + rx * off.side + bx * off.back;
       const ty = ldr.y + ry * off.side + by * off.back;
       const fd = Math.hypot(tx - npc.x, ty - npc.y);
@@ -2681,7 +2754,7 @@ export class NpcManager {
         });
         speedNow = fMove.speed;
       } else {
-        npc.heading += normalizeAngle(ldr.heading - npc.heading) * Math.min(1, stepDt * 6);
+        npc.heading += normalizeAngle(formationYaw - npc.heading) * Math.min(1, stepDt * 6);
       }
     } else if ((npc.behavior === 'walk' || npc.behavior === 'cycle') && (npc.graphEdge || npc.route?.length >= 2)) {
       if (npc.reclaimDriveGrace > 0) npc.reclaimDriveGrace = Math.max(0, npc.reclaimDriveGrace - stepDt);
@@ -2787,6 +2860,18 @@ export class NpcManager {
       const dy = playerPos ? playerPos.y - npc.y : 999;
       const distPlayer = Math.hypot(dx, dy);
 
+      if (npc.knockReact) {
+        npc.character.root.visible = this._outdoorVisible && distPlayer < lodT2;
+        this._stepKnock(npc, dt, playerPos);
+        if (enabled && camera && npc.bubbleTimer > 0 && distPlayer < 28) candidates.push({ npc, dist: distPlayer });
+        continue;
+      }
+      if (npc.waitForMember > 0) {
+        npc.waitForMember = Math.max(0, npc.waitForMember - dt);
+        npc.character.root.visible = this._outdoorVisible && distPlayer < lodT2;
+        if (npc.character.root.visible) npc.character.animate(dt, { speed: 0, moving: false, onGround: true });
+        continue;
+      }
       // Round 7/8 Bugfix (#8) 画质联动四级 LOD：
       // normal: 0–38m 全精模 | 38–85m 每 3 帧 | 85–145m 单 DrawCall 远景 InstancedMesh 代理（每 8 帧） | >145m 隐藏每 12 帧
       const visibleRange = this._indoorMode ? 55 : lodT2;
@@ -2820,12 +2905,6 @@ export class NpcManager {
       npc.character.root.visible = showFullMesh;
       if (npc.bikeMesh) npc.bikeMesh.setVisible(this._shouldShowNpcBike(npc, lodTier <= 1));
 
-      // 先推进短暂受撞动作，远离相机也必须落地并恢复原作息。
-      if (npc.knockback) {
-        this._stepKnock(npc, dt);
-        if (enabled && camera && distPlayer < 30) candidates.push({ npc, dist: distPlayer });
-        continue;
-      }
       if (lodTier === 3) {
         lodCulled++;
         if (npc.behavior === 'follow' && npc.squadLeader) {
@@ -3072,8 +3151,9 @@ export class NpcManager {
 
     // 投影最多 2 个最近 NPC 的对话气泡到屏幕空间
     if (candidates.length && camera) {
-      candidates.sort((a, b) => (b.npc.bubbleTimer > 0 ? 1 : 0) - (a.npc.bubbleTimer > 0 ? 1 : 0) || a.dist - b.dist);
-      for (const item of candidates.slice(0, 2)) {
+      candidates.sort((a, b) => Number(!!b.npc.knockReact) - Number(!!a.npc.knockReact) || (b.npc.bubbleTimer > 0 ? 1 : 0) - (a.npc.bubbleTimer > 0 ? 1 : 0) || a.dist - b.dist);
+      for (const item of candidates) {
+        if (this._activeBubbles.length === 2) break;
         const { npc, dist } = item;
         this._projVec.set(npc.x, npc.y, npc.z + 1.98).project(camera);
         if (this._projVec.z < -1 || this._projVec.z > 1) continue;

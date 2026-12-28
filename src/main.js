@@ -2602,10 +2602,11 @@ function handleImpactFeedback(now, strength, hitActors) {
   if (hitActors?.length) {
     for (const h of hitActors) {
       if (h?.side) {
-        npcManager.onCarKnockNpc(h.actor, app.carState, h.side);
+        const vehicle = drivingState();
+        if (!vehicle || !npcManager.onCarKnockNpc(h.actor, vehicle, h.side, vehicle === app.bikeState)) continue;
         effects.spawnKnockImpact(h.actor.x, h.actor.y, h.actor.z + 0.6);
-        controller.addBump(0.3);
-        vehicleManager.playNpcKnockSound(Math.min(1, Math.abs(app.carState.speed) / 20));
+        controller.addBump(0.24 + Math.min(0.14, Math.abs(vehicle.speed) * 0.007));
+        vehicleManager.playNpcKnockSound(Math.min(1, Math.abs(vehicle.speed) / 20));
       } else if (h?.actor && drivingState() !== app.carState) {
         npcManager?.onPlayerBump?.(h.actor);
       }
@@ -2691,7 +2692,7 @@ function tick(now, initial = false) {
     if (app.drivingShuttle) {
       // Round 4 & Round 9 (#1/#2/#3)：抢走后的小白车默认开启无敌穿墙穿人模式，到站接送零弹飞，HUD 分行清晰显示
       stepCar(app.carState, { forward: input.forward, steer: input.strafe, run: input.run, isShuttle: true, invincible: true }, vehicleDt, collision, elevation);
-      handleImpactFeedback(now, 0, app.carState.hitActors);
+      handleImpactFeedback(now, 0, app.carState.knockedActors);
       syncDriver(app.carState);
       shuttleManager.syncHijackedBus(app.drivingShuttle, app.carState, dt);
       const stopSvc = app.carState.onGround && !app.carState.stuntInvincible
@@ -2749,7 +2750,7 @@ function tick(now, initial = false) {
       maxSpeedKmh: vehicleManager.activeVehicle?.maxSpeedKmh,
       invincible: Boolean(app.carInvincible),
     }, vehicleDt, collision, elevation);
-    handleImpactFeedback(now, app.carState.impactStrength, app.carState.hitActors);
+    handleImpactFeedback(now, app.carState.impactStrength, app.carState.knockedActors.length ? app.carState.knockedActors : app.carState.hitActors);
     syncDriver(app.carState);
     vehicleManager.syncActive(app.carState);
     speedNow = app.player.actualSpeed;
@@ -3566,6 +3567,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
       onActivity: id => setActivity(id, { announce: true }),
       onQuality: id => setQuality(id, { announce: true }),
       onSensitivity: value => setSensitivity(value),
+      onNpcLanguage: enabled => { npcManager.roughLanguage = enabled; },
       onTheme: id => setThemeSetting(id, { announce: true }),
       onCopyNotice: msg => hud.toast(msg, { duration: 1800 }),
       onClose: handleModalClosed,

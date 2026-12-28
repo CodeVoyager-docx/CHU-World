@@ -119,6 +119,15 @@ export class SettingsModal {
     this.activityEl = document.getElementById('settings-activity');
     this.qualityEl = document.getElementById('settings-quality');
     this.themeEl = document.getElementById('settings-theme');
+    const language = document.getElementById('settings-npc-language');
+    if (language) {
+      try { language.checked = localStorage.getItem('CHU-World-npc-language') === '1'; } catch {}
+      this.callbacks.onNpcLanguage?.(language.checked);
+      language.addEventListener('change', () => {
+        try { localStorage.setItem('CHU-World-npc-language', language.checked ? '1' : '0'); } catch {}
+        this.callbacks.onNpcLanguage?.(language.checked);
+      });
+    }
     this.sensitivityEl = document.getElementById('settings-sensitivity');
     this.sensitivityEl.min = String(CAMERA_LOOK.MIN_SENSITIVITY);
     this.sensitivityEl.max = String(CAMERA_LOOK.MAX_SENSITIVITY);
