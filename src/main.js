@@ -13,7 +13,8 @@ import { createElevationField } from './world/elevation.js';
 import { createCampusIndex } from './world/campusIndex.js';
 import { IndoorManager } from './world/indoorManager.js';
 import {
-  CAR_FOOTPRINTS, createBikeState, createCarState, createPlayerState, getStanceHeight, PHYSICS, stepBike, stepCar, stepSwim, stepWalk,
+  BIKE_FOOTPRINTS, CAR_FOOTPRINTS, SHUTTLE_FOOTPRINTS, rescueVehicle, vehicleBlocked,
+  createBikeState, createCarState, createPlayerState, getStanceHeight, PHYSICS, stepBike, stepCar, stepSwim, stepWalk,
 } from './physics/movement.js';
 import { OUTFIT_CONFIGS, PlayerAvatar } from './entities/stylizedCharacter.js';
 import { SpiderWebSystem } from './entities/spiderWebSystem.js';
@@ -34,13 +35,14 @@ import { CameraController } from './camera/cameraController.js';
 import { createPointerLook, pointerControls } from './camera/pointerLook.js';
 import { Minimap } from './ui/minimap.js';
 import { FullMapModal } from './ui/fullMapModal.js';
-import { DirectoryModal } from './ui/directoryModal.js';
+import { AudioDirector } from './audio/audioDirector.js';
+import { FeedbackModal } from './ui/feedbackModal.js';
 import { createMapBaseCache } from './ui/mapDrawing.js';
 import { Hud } from './ui/hud.js';
 import { SettingsModal } from './ui/settingsModal.js';
 import { SnakeGameModal } from './ui/snakeGameModal.js';
 import {
-  ACTIVITY_PRESETS, APP_VERSION, ENTERABLE_ID_SET, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, SPAWN_POINT, TIME_PRESETS, WEATHER_PRESETS, isFlightBannedSite, resolveTimePresetForMinutes,
+  ACTIVITY_PRESETS, APP_VERSION, getSpiderBadgeState, ENTERABLE_ID_SET, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, SPAWN_POINT, TIME_PRESETS, WEATHER_PRESETS, isFlightBannedSite, resolveTimePresetForMinutes,
 } from './world/constants.js';
 
 const $ = id => document.getElementById(id);
@@ -71,7 +73,8 @@ let campusLife = null;
 let snakeModal = null;
 let minimap = null;
 let fullMap = null;
-let directory = null;
+let feedback = null;
+let music = null;
 let settings = null;
 let baseCache = null;
 let camera = null;
@@ -101,7 +104,7 @@ let lastOcclusionHintAt = 0;
 let flightDaySeconds = 0;
 let flightNightHintShown = false;
 try { flightNightHintShown = localStorage.getItem('CHU-World-flight-night-hint') === '1'; } catch { /* ignore */ }
-let spiderBadgeVisible = false;
+let cursorHintTimer;
 let webTargetHit = null;
 let nextWebProbeAt = 0;
 let jumpQueued = false;
@@ -170,7 +173,7 @@ function outfitPreset(id) {
 }
 function anyModalOpen() {
   const welcome = $('welcome-modal');
-  return Boolean(fullMap?.isOpen || directory?.isOpen || settings?.isOpen || snakeModal?.isOpen || hud?.isElevatorOpen?.() || (welcome && !welcome.hidden));
+  return Boolean(fullMap?.isOpen || feedback?.isOpen || settings?.isOpen || snakeModal?.isOpen || hud?.isElevatorOpen?.() || (welcome && !welcome.hidden));
 }
 
 /** Round 6 (U-14)：纯判定函数 —— 宿舍楼、食堂、体育馆（含游泳馆）、商业街所有商铺（含下沉商铺）内部禁止飞行。 */
@@ -361,7 +364,20 @@ function closeWelcomeModal({ markSeen = true, lock = false } = {}) {
   // 通过引导页进入时，默认隐藏鼠标指针
   cursorVisible = false;
   handleModalClosed();
-  if (lock) enterFreeLook();
+  if (lock) {
+    music?.unlock();
+    enterFreeLook();
+  }
+  if (!isTouchPrimaryDevice()) {
+    $('cursor-hint-banner').hidden = false;
+    clearTimeout(cursorHintTimer);
+    cursorHintTimer = setTimeout(hideCursorHint, 8000);
+  }
+}
+
+function hideCursorHint() {
+  clearTimeout(cursorHintTimer);
+  $('cursor-hint-banner').hidden = true;
 }
 
 // MediaQueryList 会随主输入设备变化更新，避免为高轮询率鼠标每次移动都创建查询。
@@ -372,16 +388,9 @@ function isTouchPrimaryDevice() {
 
 const { keyLabel: cursorKeyLabel, clickToLock } = pointerControls(navigator);
 
-function showLockHint() {
-  if (!freeLookEnabled() || !canvas.requestPointerLock || pointerLook?.isPointerLocked()) return;
-  hud?.setPointerLockHint(clickToLock
-    ? 'Option 显隐指针 · 单击画面开启无限环视（Safari 会显示系统提示）'
-    : `${cursorKeyLabel} 显隐指针 · 单击画面开启无限环视`);
-}
-
+let cursorToast;
 function enterFreeLook() {
-  if (clickToLock) showLockHint();
-  else pointerLook?.requestCanvasPointerLock();
+  if (!clickToLock) pointerLook?.requestCanvasPointerLock();
 }
 
 function freeLookEnabled() {
@@ -389,6 +398,7 @@ function freeLookEnabled() {
 }
 
 function syncCursorUi() {
+  syncSpiderHUD();
   const hideNow = freeLookEnabled();
   canvas?.classList.toggle('is-cursor-hidden', hideNow);
   document.body?.classList.toggle('is-cursor-hidden', hideNow);
@@ -398,6 +408,7 @@ function syncCursorUi() {
 
 function setCursorVisible(visible, { announce = false } = {}) {
   if (isTouchPrimaryDevice()) return;
+  controller?.resetCabinLook();
   cursorVisible = Boolean(visible);
   if (!cursorVisible && pointerDrag) {
     try { canvas?.releasePointerCapture(pointerDrag.pointerId); } catch { /* ignore */ }
@@ -408,15 +419,10 @@ function setCursorVisible(visible, { announce = false } = {}) {
   pointerLook?.resetMotion();
   syncCursorUi();
   if (!cursorVisible) enterFreeLook();
-  if (announce) {
-    if (!cursorVisible && canvas.requestPointerLock && !pointerLook?.isPointerLocked()) return;
-    hud?.toast?.(
-      cursorVisible
-        ? `已召唤鼠标指针 · 可点击界面或左键拖拽视角（按 ${cursorKeyLabel} 隐藏）`
-        : `已隐藏鼠标指针 · 移动鼠标自由环视（按 ${cursorKeyLabel} 召唤）`,
-      { tone: cursorVisible ? 'success' : 'info', duration: 2200 },
-    );
-  }
+  cursorToast?.remove();
+  cursorToast = announce && cursorVisible
+    ? hud?.toast('已召唤鼠标指针，可点击界面或按左键拖移视角', { tone: 'success', duration: 2200 })
+    : null;
 }
 
 function togglePointerCursorMode() {
@@ -470,16 +476,23 @@ function canTeleportNow() {
 }
 
 function syncShiftFromEvent(e) {
-  if (!e) return;
-  if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-    if (e.type === 'keydown') shiftHeld = true;
-    else if (e.type === 'keyup') shiftHeld = false;
-  } else if (typeof e.shiftKey === 'boolean') {
-    shiftHeld = e.shiftKey;
+  const shift = e.code === 'ShiftLeft' || e.code === 'ShiftRight';
+  if (shift && e.type === 'keydown') {
+    shiftHeld = true;
+    return;
   }
+  if (shift) keys.delete(e.code);
+  if (e.shiftKey === false || (shift && !keys.has('ShiftLeft') && !keys.has('ShiftRight'))) {
+    if (shift || shiftHeld) doubleTapSprint = false;
+    keys.delete('ShiftLeft');
+    keys.delete('ShiftRight');
+    shiftHeld = false;
+  } else if (e.shiftKey) shiftHeld = true;
 }
 
 function clearInputState() {
+  controller?.resetCabinLook();
+  controller?.cancelRampStuntCam();
   keys.clear();
   jumpQueued = false;
   doubleTapSprint = false;
@@ -513,9 +526,13 @@ function standUpFromSeat({ announce = false } = {}) {
     hud?.setFirstPersonMusicOverlay?.(false);
     return;
   }
+  const { exitX, exitY } = app.seated.seat;
+  if (Number.isFinite(exitX) && Number.isFinite(exitY)) {
+    app.player.x = exitX;
+    app.player.y = exitY;
+  }
   app.seated = null;
   avatar?.setSeatProps?.({ deskProp: null, hasHeadphones: false, mode: null });
-  dormClassroom?.music?.stop?.();
   hud.setSeatHUD(null);
   hud?.setFirstPersonMusicOverlay?.(false);
   if (announce) hud.toast('已起身');
@@ -536,19 +553,15 @@ function setSeatMode(mode) {
   // R7-EX4 & Bugfix (#2)：全场景一/三人称模式聚焦视觉反馈（自习翻开笔记本写字+马克杯、听歌头戴耳机+高清音乐平板+轻柔音符层、听网课高清视频平板+便签）
   if (mode === 'music') {
     avatar?.setSeatProps?.({ deskProp: 'studyTrio', hasHeadphones: true, mode: 'music' });
-    dormClassroom?.music?.start?.();
-    const pb = dormClassroom?.music?.getPlaybackState?.();
-    avatar?.updateDeskTablet?.({ ...(pb ?? {}), playing: true, mode: 'music' });
+    avatar?.updateDeskTablet?.({ ...music?.playback(), mode: 'music' });
     hud.toast('🎧 听歌模式 · 已戴上头戴式耳机（←/→ 可切换模式）', { duration: 1800 });
   } else if (mode === 'course') {
     avatar?.setSeatProps?.({ deskProp: 'studyTrio', hasHeadphones: false, mode: 'course' });
-    dormClassroom?.music?.stop?.();
     hud?.setFirstPersonMusicOverlay?.(false);
     avatar?.updateDeskTablet?.({ playing: false, mode: 'course', courseTitle: course?.title ?? '', progress: 0, elapsedSec: 0 });
     hud.toast(`💻 网课模式 · 平板播放「${course?.title ?? '在线课程'}」（←/→ 可切换模式）`, { duration: 1800 });
   } else {
     avatar?.setSeatProps?.({ deskProp: 'studyTrio', hasHeadphones: false, mode: 'study' });
-    dormClassroom?.music?.stop?.();
     hud?.setFirstPersonMusicOverlay?.(false);
     avatar?.updateDeskTablet?.({ playing: false, mode: 'study', elapsedSec: 0 });
   }
@@ -597,7 +610,6 @@ function sitDownAtSeat(seat) {
 
 /** P2-05 & P1-04：统一退出飞行与取消蛛丝的原子收口，杜绝任何入口残留 flying/webActive。 */
 function exitFlightState({ resetVelocity = true } = {}) {
-  spiderWeb?.cancel?.();
   if (app.player) {
     app.player.flying = false;
     app.player.airborneTime = 0;
@@ -611,12 +623,13 @@ function exitFlightState({ resetVelocity = true } = {}) {
   keys.delete('KeyC');
   mobileFlyUpHeld = false;
   mobileFlyDownHeld = false;
-  hud?.setFlightHUD?.(false, app.spiderMode);
-  hud?.setWebCrosshair?.(false, false, null);
+  setSpiderMode(false, { silent: true });
 }
 
 /** P2-05：所有上车入口的统一前置清理（起身、关对话、清姿态、退飞行与取消蛛丝）。 */
 function prepareForVehicleMount() {
+  doubleTapSprint = false;
+  lastTap = null;
   closeNpcDialog();
   standUpFromSeat({ announce: false });
   resetStance();
@@ -688,7 +701,7 @@ function handleModalClosed() {
 
 function closeOtherModals(keep = null) {
   if (fullMap && fullMap !== keep && fullMap.isOpen) fullMap.close();
-  if (directory && directory !== keep && directory.isOpen) directory.close();
+  if (feedback?.isOpen && feedback !== keep) feedback.close();
   if (settings && settings !== keep && settings.isOpen) settings.close();
   if (snakeModal && snakeModal !== keep && snakeModal.isOpen) snakeModal.close();
 }
@@ -703,20 +716,25 @@ function openMap(options = {}) {
   fullMap.setShuttleLoop(shuttleManager?.loop ?? null);
   fullMap.setPlayer({ x: app.player.x, y: app.player.y, yaw: controller?.yaw ?? app.player.heading ?? 0, heading: app.player.heading ?? controller?.yaw ?? 0 });
   fullMap.setCanTeleport(canTeleportNow());
-  fullMap.open({ focusSearch: false });
+  fullMap.open({ focusSearch: Boolean(options.focusSearch), query: options.query });
   syncCursorUi();
   if (options.siteId) fullMap.selectSiteById(options.siteId, true);
 }
 
-function openSearch(options = {}) {
-  if (!app.ready) return;
-  closeNpcDialog();
-  closeOtherModals(directory);
-  if (app.photoHidden) exitPhotoMode();
-  clearInputState();
-  directory.setCanTeleport(canTeleportNow());
-  directory.open(options);
-  syncCursorUi();
+function openSearch() {
+  openMap({ focusSearch: true });
+}
+
+function openFeedback() {
+  if (!app.ready || app.teleportAnim || hijackSystem?.isActive?.() || feedback.recording) return;
+  const { x, y, z, flying, swimming } = app.player;
+  const mode = app.vehicleKind || (app.indoor ? '室内' : '室外') + (app.spiderMode ? '蜘蛛侠' : flying ? '飞行' : swimming ? '游泳' : '步行');
+  const zone = app.indoor?.site?.name || app.currentZone;
+  const browser = navigator.userAgent.match(/Edg\/[^ ]+|Firefox\/[^ ]+|Chrome\/[^ ]+|Version\/[^ ]+.*Safari\/[^ ]+/g)?.at(-1);
+  feedback.open([
+    'CHU-World ' + APP_VERSION, zone, mode, '(' + [x, y, z].map(n => n.toFixed(2)).join(', ') + ')',
+    '画质 ' + app.quality, browser || navigator.userAgent, innerWidth + '×' + innerHeight,
+  ].join(' · '));
 }
 
 function openSettings() {
@@ -866,13 +884,16 @@ function setGender(gender, firstOutfitId = null) {
 function togglePhotoMode() {
   if (!hud || !app.ready) return;
   closeNpcDialog();
+  hideCursorHint();
   app.photoHidden = hud.togglePhotoMode();
+  syncSpiderHUD();
 }
 
 function exitPhotoMode() {
   if (!hud) return;
   hud.setPhotoMode(false);
   app.photoHidden = false;
+  syncSpiderHUD();
 }
 
 function toggleFirstPerson() {
@@ -887,6 +908,7 @@ function toggleFirstPerson() {
   } else {
     view = controller.toggleFirstPerson();
   }
+  controller.cancelRampStuntCam();
   app.viewMode = view;
   hud.setFirstPerson(view);
   hud.toast(view === 'first' ? '第一人称视角 · 按 V 切回' : (app.mode === 'indoor-roam' ? '室内斜俯视视角' : '第三人称视角'), { duration: 1500 });
@@ -895,7 +917,6 @@ function toggleFirstPerson() {
 function syncTeleportEligibilityToUi() {
   const allowed = canTeleportNow();
   fullMap?.setCanTeleport?.(allowed);
-  directory?.setCanTeleport?.(allowed);
 }
 
 function startDriving(rec, kind) {
@@ -928,8 +949,8 @@ function syncDriver(state, bike = false) {
   player.heading = state.heading;
   player.vx = Math.sin(state.heading) * state.speed;
   player.vy = Math.cos(state.heading) * state.speed;
-  player.vz = bike ? state.vz : 0;
-  player.onGround = bike ? state.onGround : true;
+  player.vz = state.vz;
+  player.onGround = state.onGround;
   if (bike) player.jumpCount = state.jumpCount;
   player.actualSpeed = Math.abs(state.speed);
 }
@@ -939,6 +960,7 @@ function updateCarHud() {
     speedKmh: app.carState.speedKmh,
     title: vehicleManager.activeVehicle?.name ?? '校园汽车',
     boosting: app.carState.boosting,
+    stunt: app.carState.stuntInvincible, airborne: app.carState.airborne, cabin: controller.viewMode === 'first',
     isCar: true,
     invincible: Boolean(app.carInvincible),
     sub: '<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> 喇叭 · <kbd>X</kbd> 无敌',
@@ -1151,6 +1173,7 @@ function handleNpcReclaimVehicle(victimNpc, vehInfo) {
   };
   const vehName = vehInfo.name || victimNpc.hijackVehicleName || '车辆';
 
+  if (occupied && drivingState()?.stuntInvincible) return false;
   if (occupied) {
     clearInputState();
     closeNpcDialog();
@@ -1237,51 +1260,29 @@ function handleNpcReclaimVehicle(victimNpc, vehInfo) {
   return true;
 }
 
-/** Round 9 (#9)：检查汽车前后三圆脚印是否与任意建筑、水域、静态障碍或 3D BVH 墙体重叠。 */
-function isCarFootprintBlocked(carState) {
-  if (!carState || !collision) return false;
-  const sinH = Math.sin(carState.heading ?? 0);
-  const cosH = Math.cos(carState.heading ?? 0);
-  for (let i = 0; i < CAR_FOOTPRINTS.length; i++) {
-    const fp = CAR_FOOTPRINTS[i];
-    const fx = carState.x + sinH * fp.offset;
-    const fy = carState.y + cosH * fp.offset;
-    if (collision.containsBuilding?.(fx, fy) || collision.containsWater?.(fx, fy)) return true;
-    const probe = collision.resolvePoint?.(fx, fy, fp.r, ['building', 'water'], 0, {
-      useBvh: true,
-      useFullBuildings: true,
-      ignoreActors: true,
-      height: 1.6,
-    });
-    if (probe?.hit) return true;
-  }
-  return false;
+function drivingState() {
+  if (app.vehicleKind === 'bike') return app.bikeState;
+  return app.vehicleKind === 'car' || app.drivingShuttle ? app.carState : null;
 }
 
-/** Round 7/8 Bugfix (#14) & Round 9 (#9)：汽车无敌穿墙模式切换（快捷键 X 或点击右下角按钮；关闭时立即全面复位高程、安全脱困并同步恢复建筑与人物碰撞）。 */
+function rescueStuckVehicle() {
+  const state = drivingState();
+  if (!state?.vehicleStuck || anyModalOpen()) return;
+  const footprints = app.drivingShuttle ? SHUTTLE_FOOTPRINTS
+    : app.vehicleKind === 'bike' ? BIKE_FOOTPRINTS : CAR_FOOTPRINTS;
+  rescueVehicle(state, collision, elevation, footprints);
+  clearInputState();
+  hud.toast('车辆已复位至安全地面');
+}
 function toggleCarInvincible({ force = null, announce = true } = {}) {
   const next = force === null ? !app.carInvincible : Boolean(force);
   if (next && app.vehicleKind !== 'car') return false;
   if (app.carInvincible === next) return app.carInvincible;
   app.carInvincible = next;
   let unstuck = false;
-  if (!next && app.vehicleKind === 'car' && app.carState && collision) {
-    const needsUnstuck = isCarFootprintBlocked(app.carState)
-      || !collision.isSafe?.(app.carState.x, app.carState.y, 1.35, { allowOutsideBoundary: true });
-    if (needsUnstuck) {
-      const safe = collision.findNearestSafeGround?.(app.carState.x, app.carState.y, 2.35, { allowOutsideBoundary: true });
-      if (safe) {
-        app.carState.x = safe.x;
-        app.carState.y = safe.y;
-        app.carState.z = elevation?.sample?.(safe.x, safe.y, 0) ?? 0;
-        app.carState.speed = 0;
-        app.carState.speedKmh = 0;
-        unstuck = true;
-      }
-    } else {
-      // 无论此前是否驶过建筑/高台，关闭无敌立刻按地面基准 0 校准高程，杜绝悬空跳过地面碰撞
-      app.carState.z = elevation?.sample?.(app.carState.x, app.carState.y, 0) ?? 0;
-    }
+  if (!next && app.vehicleKind === 'car' && collision && !app.carState.stuntInvincible) {
+    unstuck = vehicleBlocked(app.carState, collision);
+    if (unstuck) rescueVehicle(app.carState, collision, elevation, CAR_FOOTPRINTS);
     app.carState.wallHit = false;
     app.carState.boundaryHit = false;
     app.carState.waterHit = false;
@@ -1308,6 +1309,10 @@ function toggleCarInvincible({ force = null, announce = true } = {}) {
 }
 
 function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
+  controller.cancelRampStuntCam();
+  controller.resetCabinLook();
+  doubleTapSprint = false;
+  lastTap = null;
   const prevKind = app.vehicleKind;
   if (!prevKind) {
     app.lastExitAttempt = { ts: performance.now(), ok: false, prevKind: null, reason: 'not_in_vehicle', distFromVehicle: 0, coasting: false };
@@ -1326,6 +1331,12 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
       if (app.drivingShuttle) {
         const bus = app.drivingShuttle;
         shuttleManager.setBusFirstPersonHidden(bus, false);
+        const hazard = !app.carState.onGround || app.carState.stuntInvincible ||
+          vehicleBlocked(app.carState, collision, SHUTTLE_FOOTPRINTS);
+        if (hazard) {
+          rescueVehicle(app.carState, collision, elevation, SHUTTLE_FOOTPRINTS);
+          shuttleManager.syncHijackedBus(bus, app.carState);
+        }
         const carrySpeed = immediateReturn ? 0 : (app.carState?.speed ?? 0);
         const steerAngle = app.carState?.steer ?? 0;
         const res = shuttleManager.releaseHijackedBus(bus, { carrySpeed, steerAngle });
@@ -1336,7 +1347,8 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
           app.player.y = res.exitPos.y;
           app.player.z = res.exitPos.z;
         }
-        exitToast = coasting
+        if (hazard) shuttleManager.returnHijackedBus(bus, false);
+        exitToast = hazard ? '已安全下车，小白已返回环线' : coasting
           ? `已从${bus.name}跳车！车辆惯性滑行中，停稳后 30 秒自动归位`
           : `已从${bus.name}下车 · 远离或 30 秒后自动归位恢复环线`;
       } else {
@@ -1356,10 +1368,8 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
       const vehState = prevKind === 'bike' ? app.bikeState : app.carState;
       const vehBefore = vehicleManager.activeVehicle ? { x: vehicleManager.activeVehicle.x, y: vehicleManager.activeVehicle.y } : null;
       // Round 7/8 Bugfix (#14)：无敌穿墙状态下若在建筑/水域内部下车，强制归位车辆并把玩家平稳放到最近安全干地防卡死
-      const exitingInHazard = prevKind === 'car' && app.carInvincible && vehState && Boolean(
-        collision?.containsBuilding?.(vehState.x, vehState.y)
-        || collision?.containsWater?.(vehState.x, vehState.y),
-      );
+      const exitingInHazard = !vehState.onGround || vehState.stuntInvincible
+        || (prevKind === 'car' && app.carInvincible && vehicleBlocked(vehState, collision));
       const effImmediate = immediateReturn || exitingInHazard;
       if (vehState) vehicleManager.syncActive(vehState);
       const carrySpeed = effImmediate ? 0 : (vehState?.speed ?? 0);
@@ -1385,7 +1395,7 @@ function exitCurrentVehicle({ announce = true, immediateReturn = false } = {}) {
         app.player.z = exited.exitPos.z;
       }
       exitToast = exitingInHazard
-        ? '已下车并关闭无敌模式 · 已自动移至安全地面'
+        ? '已安全下车并回收载具'
         : coasting
           ? (prevKind === 'car' ? '高速跳车！车辆惯性滑行减速中，停稳后自动归位' : '高速下车！单车滑行减速中，停稳后自动归位')
           : (prevKind === 'car' ? '已停车熄火 · 远离后自动归位' : '已落锁停放 · 远离或 15 秒后自动归位');
@@ -1549,6 +1559,7 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   let floorLabelName = isLuckin ? '瑞幸咖啡' : f.name;
 
   const isTeaching = /^(W[MXH]|WT)/.test(siteId);
+  const entry = indoorTransfer ? null : { x: app.player.x, y: app.player.y };
   let matchedDoor = door;
   if (!matchedDoor && siteId === 'WH1') {
     // 无缝踏入 WH1 时自动匹配最近的已核实入口门（北正门朝南 / 西侧门朝东）
@@ -1559,8 +1570,10 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
       if (dd < bestD) { bestD = dd; matchedDoor = wd; }
     }
   }
-  if (!seamlessInPlace && matchedDoor && !stopOpts && (!isTeaching || siteId === 'WH1') && Number.isFinite(matchedDoor.spawnX) && Number.isFinite(matchedDoor.spawnY)) {
-    if (!walkPoly || pointInPolygon(matchedDoor.spawnX, matchedDoor.spawnY, walkPoly)) {
+  if (!seamlessInPlace && matchedDoor && !stopOpts && (!isTeaching || siteId === 'WH1' || /^WX[1-4]$/.test(siteId)) && Number.isFinite(matchedDoor.spawnX) && Number.isFinite(matchedDoor.spawnY)) {
+    const { spawnX: x, spawnY: y } = matchedDoor;
+    const probe = /^WX[1-4]$/.test(siteId) && collision.bvh?.resolveCapsule(x, y, spawnZ, 0.36, 1.68, { indoor: true });
+    if ((!walkPoly || pointInPolygon(x, y, walkPoly)) && (!probe || Math.hypot(probe.x - x, probe.y - y) < 0.02)) {
       spawnX = matchedDoor.spawnX;
       spawnY = matchedDoor.spawnY;
       spawnYaw = matchedDoor.inYaw;
@@ -1627,7 +1640,7 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   refreshSpecialInterior(siteId, f);
   const rooms = /^(W[MXH]|WT)/.test(siteId) ? (index?.getRoomsForSiteFloor?.(siteId, f?.level ?? 1) ?? []) : [];
   npcManager.setContext({ clockMinutes: clock.minutes });
-  npcManager.setIndoorScene(siteId, f, info.site, rooms);
+  npcManager.setIndoorScene(siteId, f, info.site, rooms, { entry });
 
   hud.renderNpcBubbles([]);
   hud.setInteractPrompt(null);
@@ -1743,8 +1756,7 @@ function exitIndoor({ announce = true, transition = false, exitDoor = null, seam
     controller.yaw = ret.yaw ?? 0;
     app.player.vx = 0; app.player.vy = 0; app.player.vz = 0;
     app.player.onGround = true; app.player.jumpCount = 0;
-    app.player.flying = false;
-    hud?.setFlightHUD?.(false);
+    exitFlightState();
   }
   hud.setIndoorHUD(false);
   syncFlightBannedUi();
@@ -1791,7 +1803,8 @@ function teleportTo({ x, y, yaw, label = '安全落点', siteId = null, instant 
     return false;
   }
 
-  const targetZ = elevation.sample(safe.x, safe.y, 0);
+  const targetZ = elevation.placementZ(safe.x, safe.y);
+  if (elevation.libraryStairElevation(safe.x, safe.y) != null) facingYaw = 0;
   const from = { x: app.player.x, y: app.player.y, z: app.player.z };
   const to = { x: safe.x, y: safe.y, z: targetZ };
   const dist = Math.hypot(to.x - from.x, to.y - from.y);
@@ -2032,12 +2045,7 @@ function handleInteractAction() {
   }
   const target = computeInteractTarget();
   if (!target) {
-    if (app.mode === 'indoor-roam') {
-      // P3-10：室内空目标提示补齐门/座位/电梯/同学文案
-      hud.toast('附近没有可交互的门、座位、电梯或同学 · 直接走到真门口或按 Esc 离开', { tone: 'warn', duration: 2200 });
-    } else {
-      hud.toast('附近没有可交互目标 · 走近建筑真门口自由进出，按 B 召唤 7MA', { tone: 'warn', duration: 2000 });
-    }
+    hud.toast('附近没有可交互目标', { tone: 'warn', duration: 2000 });
     return;
   }
   if (target.kind === 'elevator') {
@@ -2098,15 +2106,16 @@ function handleInteractAction() {
 }
 
 function handleEscape() {
-  // P2-07 / U-21：严格按视觉层级逐级关闭：主模态（含贪吃蛇首次回落座）→ 对话卡 → 睡觉 → 落座 → 退楼 → 退拍照
+  // 每次 Esc 只处理当前最上层。
   const welcome = $('welcome-modal');
   if (welcome && !welcome.hidden) { closeWelcomeModal(); return; }
+  if (feedback?.handleEscape()) return;
   if (snakeModal?.isOpen) { snakeModal.close(); syncCursorUi(); return; }
   if (hud?.isElevatorOpen?.()) { hud.hideElevatorModal(); return; }
   if (settings?.isOpen) { settings.close(); return; }
-  if (directory?.isOpen) { directory.close(); return; }
   if (fullMap?.isOpen) { fullMap.close(); return; }
   if (activeDialogNpc) { closeNpcDialog(); return; }
+  if (!app.photoHidden && !$('cursor-hint-banner').hidden) { hideCursorHint(); return; }
   if (app.resting) { cancelOrFinishBedSleep({ cancelled: true }); return; }
   if (app.seated) { standUpFromSeat({ announce: true }); return; }
   if (app.mode === 'indoor-roam') { exitIndoor(); return; }
@@ -2144,20 +2153,14 @@ function toggleFlightMode() {
       hud.toast('请先落至地面', { tone: 'warn', duration: 2200 });
       return;
     }
-    app.player.flying = false;
+    exitFlightState({ resetVelocity: false });
     doorCooldown = Math.max(doorCooldown, 0.9);
-    keys.delete('KeyC');
-    mobileFlyUpHeld = false;
-    mobileFlyDownHeld = false;
     resetStance();
-    spiderWeb?.cancel?.();
     app.player.vz = 0;
     app.player.z = floorZ;
     app.player.onGround = true;
     app.player.jumpCount = 0;
     app.player.takeoffZ = floorZ;
-    hud?.setFlightHUD?.(false, app.spiderMode);
-    hud?.setWebCrosshair?.(false, false);
     hud.toast('已退出飞行模式', { duration: 1800 });
   } else {
     resetStance();
@@ -2169,6 +2172,7 @@ function toggleFlightMode() {
       app.player.onGround = false;
       app.player.jumpCount = 1;
     }
+    syncSpiderHUD();
     hud?.setFlightHUD?.(true, app.spiderMode);
     hud.toast(
       app.spiderMode
@@ -2179,31 +2183,44 @@ function toggleFlightMode() {
   }
 }
 
-function toggleSpiderMode() {
-  if (!app.ready || anyModalOpen() || app.teleportAnim) return;
-  if (app.vehicleKind) {
-    hud.toast('请先按 F 下车后再切换蜘蛛侠模式', { tone: 'warn', duration: 2200 });
-    return;
+function hasSpiderFlight() {
+  return app.ready && app.player?.flying === true && !app.vehicleKind && !app.player.swimming &&
+    !app.seated && !app.resting && !app.teleportAnim && !hijackSystem?.isActive?.() && !isFlightBannedIndoor();
+}
+
+function readSpiderBadge() {
+  return getSpiderBadgeState(app.player, app.spiderMode, !hasSpiderFlight() || anyModalOpen() || app.photoHidden);
+}
+
+function syncSpiderHUD() {
+  hud?.setSpiderHUD(readSpiderBadge());
+}
+
+function toggleSpiderMode({ enterOnly = false } = {}) {
+  const state = readSpiderBadge();
+  if (state !== 'ready' && !(state === 'active' && !enterOnly)) return false;
+  setSpiderMode(state === 'ready');
+  return true;
+}
+
+function setSpiderMode(next, { silent = false } = {}) {
+  if (!next) {
+    spiderWeb?.cancel();
+    webTargetHit = null;
+    nextWebProbeAt = 0;
+    hud?.setWebCrosshair(false, false);
   }
-  if (!app.spiderMode && !app.player.flying) {
-    hud.toast('请先进入飞行模式再开启蜘蛛侠模式', { tone: 'warn', duration: 2400 });
-    return;
+  if (app.spiderMode !== next) {
+    app.spiderMode = next;
+    avatar?.setSpiderMode(next);
+    if (!silent) {
+      spiderWeb?.playSuitToggle(next);
+      hud.toast(next ? '已切换蜘蛛侠模式 · F 或右键发射蛛丝' : '已退出蜘蛛侠模式，恢复原有穿搭',
+        { tone: next ? 'success' : 'info', duration: 2800 });
+    }
   }
-  app.spiderMode = !app.spiderMode;
-  avatar?.setSpiderMode?.(app.spiderMode);
-  spiderWeb?.playSuitToggle?.(app.spiderMode);
-  if (!app.spiderMode) {
-    spiderWeb?.cancel?.();
-    hud?.setWebCrosshair?.(false, false, null);
-  }
-  hud?.setSpiderHUD?.(true, app.spiderMode);
-  hud?.setFlightHUD?.(app.player.flying, app.spiderMode);
-  hud.toast(
-    app.spiderMode
-      ? '已切换蜘蛛侠模式 · 随时按 F 或右键发射蛛丝'
-      : '已退出蜘蛛侠模式，恢复原有穿搭',
-    { tone: app.spiderMode ? 'success' : 'info', duration: 2800 },
-  );
+  hud?.setFlightHUD(Boolean(app.player?.flying), next);
+  syncSpiderHUD();
 }
 
 const WEB_MAX_RANGE = 480;
@@ -2232,18 +2249,7 @@ function probeWebTarget() {
 }
 
 function fireSpiderWeb() {
-  if (!app.spiderMode || !spiderWeb || anyModalOpen() || app.vehicleKind || app.teleportAnim || app.resting || hijackSystem?.isActive?.()) return false;
-  if (app.player.swimming) {
-    hud.toast('水中无法发射蛛丝，请先上岸', { tone: 'warn', duration: 1800 });
-    return false;
-  }
-  if (isFlightBannedIndoor(app)) {
-    syncFlightBannedUi();
-    toastFlightBanned('当前室内场所禁止飞行与蛛丝牵引');
-    return false;
-  }
-  // P1-11：落座时射丝先安全起身，杜绝僵死蛛丝
-  if (app.seated) standUpFromSeat({ announce: false });
+  if (!app.spiderMode || !hasSpiderFlight() || !spiderWeb || anyModalOpen() || app.photoHidden) return false;
   const hit = probeWebTarget();
   if (!hit) {
     hud.toast('请将准星对准建筑、屋顶、校名、树木或车辆再发射蛛丝', { tone: 'warn', duration: 1600 });
@@ -2252,12 +2258,8 @@ function fireSpiderWeb() {
   const ok = spiderWeb.fire(app.player, hit.point, hit.normal);
   if (ok) {
     resetStance();
-    if (!app.player.flying) {
-      app.player.flying = true;
-      app.player.onGround = false;
-      hud?.setFlightHUD?.(true, true);
-    }
     controller.addBump(0.18);
+    music?.soften();
   }
   return ok;
 }
@@ -2265,7 +2267,7 @@ function fireSpiderWeb() {
 function handleAction(action) {
   switch (action) {
     case 'map': openMap(); break;
-    case 'search': openSearch(); break;
+    case 'feedback': openFeedback(); break;
     case 'photo': togglePhotoMode(); break;
     case 'settings': openSettings(); break;
     case 'firstperson': toggleFirstPerson(); break;
@@ -2276,7 +2278,7 @@ function handleAction(action) {
     case 'home': goHome(); break;
     case 'interact':
       // P2-17：移动端 #mobile-interact 补齐蜘蛛侠飞丝分支，与桌面按 F 保持一致
-      if (app.spiderMode && !app.vehicleKind && (app.player.flying || !currentInteract)) {
+      if (app.spiderMode && hasSpiderFlight()) {
         fireSpiderWeb();
       } else {
         handleInteractAction();
@@ -2314,12 +2316,13 @@ function onKeyDown(e) {
   if (e.code === 'KeyK' && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
     // P2-07：Ctrl/Cmd+K 严格纳入 !app.ready 与 anyModalOpen() 守卫，不叠开在 welcome/电梯/设置/大地图之上
-    if (app.ready && !anyModalOpen() && !app.teleportAnim) openSearch();
+    if (fullMap?.isOpen && !feedback?.isOpen) fullMap.searchInput.focus();
+    else if (app.ready && !anyModalOpen() && !app.teleportAnim) openSearch();
     return;
   }
   if (!app.ready || isTypingTarget(target)) return;
   if (fullMap?.isOpen && e.code === 'KeyM') { e.preventDefault(); fullMap.close(); return; }
-  if (directory?.isOpen && e.code === 'Slash') { e.preventDefault(); directory.close(); return; }
+  if (fullMap?.isOpen && e.code === 'Slash') { e.preventDefault(); fullMap.searchInput.focus(); return; }
   if (anyModalOpen()) return;
   // P1-11：传送动画或抢车演出期间屏蔽冲突快捷键（但车上紧急按 F 仍允许下车）
   if ((app.teleportAnim || hijackSystem?.isActive?.()) && !(e.code === 'KeyF' && app.vehicleKind)) return;
@@ -2337,7 +2340,7 @@ function onKeyDown(e) {
   // IME 免疫：画布聚焦无弹窗时忽略 e.isComposing / Process，按物理键码稳定响应移动与 Shift
   switch (e.code) {
     case 'KeyW': case 'KeyA': case 'KeyS': case 'KeyD':
-      if (!e.repeat) handleDoubleTap(e.code);
+      if (!e.repeat && !app.vehicleKind) handleDoubleTap(e.code);
       keys.add(e.code);
       e.preventDefault();
       break;
@@ -2369,9 +2372,10 @@ function onKeyDown(e) {
       }
       break;
     case 'KeyZ':
-      if (!app.player.flying && !e.repeat && !app.vehicleKind && !app.seated) {
-        togglePlayerStance('prone');
-      }
+      if (e.repeat) break;
+      if (app.player.flying) {
+        if (toggleSpiderMode({ enterOnly: true })) e.preventDefault();
+      } else if (!app.vehicleKind && !app.seated) togglePlayerStance('prone');
       break;
     case 'ArrowLeft':
     case 'ArrowRight':
@@ -2406,7 +2410,7 @@ function onKeyDown(e) {
         }
         // U-19：在车上按 F 最高优先级永远走下车，绝不被蜘蛛侠模式抢占！
         if (app.vehicleKind) handleInteractAction();
-        else if (app.spiderMode && (app.player.flying || !currentInteract)) fireSpiderWeb();
+        else if (app.spiderMode && hasSpiderFlight()) fireSpiderWeb();
         else handleInteractAction();
       }
       break;
@@ -2421,10 +2425,16 @@ function onKeyDown(e) {
       break;
     case 'KeyR':
       if (!e.repeat) {
+        if (drivingState()?.vehicleStuck) {
+          rescueStuckVehicle();
+          break;
+        }
         if (app.vehicleKind === 'bike') {
+          music?.soften();
           if (vehicleManager.activeVehicle?.isEbike) vehicleManager.playEbikeHorn();
           else vehicleManager.playBell();
         } else if (app.vehicleKind === 'car' || app.vehicleKind === 'shuttle') {
+          music?.soften();
           vehicleManager.playHorn();
         }
       }
@@ -2461,7 +2471,7 @@ function getControlInput() {
   let strafe = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0) + joy.x;
   const len = Math.hypot(forward, strafe);
   if (len > 1) { forward /= len; strafe /= len; }
-  const run = shiftHeld || keys.has('ShiftLeft') || keys.has('ShiftRight') || doubleTapSprint;
+  const run = shiftHeld || (!app.vehicleKind && doubleTapSprint);
   const turn = ((keys.has('KeyE') || keys.has('ArrowRight')) ? 1 : 0) - ((keys.has('KeyQ') || keys.has('ArrowLeft')) ? 1 : 0);
   const lookY = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
   const isFlying = Boolean(app.player?.flying);
@@ -2477,7 +2487,6 @@ function bindCanvasEvents() {
   pointerLook = createPointerLook(canvas, {
     enabled: freeLookEnabled,
     rotate: (dx, dy, viewport) => controller.rotateFreeLook(dx, dy, viewport),
-    hint: message => hud?.setPointerLockHint(message ? `${cursorKeyLabel} 显隐指针 · ${message}` : ''),
     clearInput: clearInputState,
     escape: handleEscape,
   });
@@ -2486,7 +2495,7 @@ function bindCanvasEvents() {
     if (e.button === 2) {
       e.preventDefault();
       if (!app.ready || anyModalOpen() || app.teleportAnim || hijackSystem?.isActive?.()) return;
-      if (app.spiderMode && !app.vehicleKind) {
+      if (app.spiderMode && hasSpiderFlight()) {
         fireSpiderWeb();
       }
       return;
@@ -2494,6 +2503,7 @@ function bindCanvasEvents() {
     if (e.button !== 0 || !app.ready || anyModalOpen() || app.teleportAnim) return;
     e.preventDefault();
     try { canvas.focus({ preventScroll: true }); } catch { /* ignore */ }
+    if (controller.cabin) controller.cabinDragging = true;
     // 已锁定或正在请求锁定时，绝不再 setPointerCapture。
     if (pointerLook.isPointerLocked()) {
       pointerLook.pressLeft();
@@ -2513,7 +2523,6 @@ function bindCanvasEvents() {
 
   // 触屏单指拖拽 / 召唤指针态左键拖拽切换视角
   canvas.addEventListener('pointermove', e => {
-    syncShiftFromEvent(e);
     if (pointerLook.isPointerLocked() || !pointerDrag || pointerDrag.pointerId !== e.pointerId) return;
     const dx = e.clientX - pointerDrag.lastX;
     const dy = e.clientY - pointerDrag.lastY;
@@ -2533,6 +2542,7 @@ function bindCanvasEvents() {
   document.addEventListener('auxclick', blockHiddenBrowserAction);
 
   const endDrag = e => {
+    if (e.type === 'pointercancel' || !(e.buttons & 1)) controller.cabinDragging = false;
     if (hiddenCaptureId !== null && hiddenCaptureId === e.pointerId) {
       hiddenCaptureId = null;
       try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
@@ -2543,13 +2553,17 @@ function bindCanvasEvents() {
     try { canvas.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
     controller.endDrag();
   };
-  canvas.addEventListener('pointerup', endDrag);
-  canvas.addEventListener('pointercancel', endDrag);
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+  document.addEventListener('pointermove', syncShiftFromEvent, true);
+  document.addEventListener('mousemove', syncShiftFromEvent, true);
+  document.getElementById('vehicle-rescue').addEventListener('click', rescueStuckVehicle);
 
   canvas.addEventListener('wheel', e => {
     if (!app.ready || anyModalOpen()) return;
     e.preventDefault();
     controller.handleWheel(e.deltaY);
+    if (app.viewMode !== controller.viewMode) controller.cancelRampStuntCam();
     // P2-20：滚轮拉近自动切入第一人称时立即同步底部快捷栏与右下角室内卡片文案
     if (app.viewMode !== controller.viewMode) {
       app.viewMode = controller.viewMode;
@@ -2575,10 +2589,16 @@ function bindGlobalEvents() {
     clearInputState();
   };
   window.addEventListener('blur', loseFocus);
-  window.addEventListener('focus', showLockHint);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) loseFocus(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) loseFocus();
+    syncMusicPause();
+  });
   window.addEventListener('pageshow', () => clearInputState());
   bindCanvasEvents();
+}
+
+function syncMusicPause() {
+  music?.pause(document.hidden || !feedback.preview.hidden);
 }
 
 function handleImpactFeedback(now, strength, hitActors) {
@@ -2586,12 +2606,22 @@ function handleImpactFeedback(now, strength, hitActors) {
     controller?.addBump?.(strength);
     if (now - lastBumpSoundAt > 240) {
       lastBumpSoundAt = now;
+      music?.soften();
       vehicleManager?.playBumpSound?.(strength);
     }
   }
   if (hitActors?.length) {
     for (const h of hitActors) {
-      if (h?.actor) npcManager?.onPlayerBump?.(h.actor);
+      if (h?.side) {
+        const vehicle = drivingState();
+        if (!vehicle || !npcManager.onCarKnockNpc(h.actor, vehicle, h.side, vehicle === app.bikeState)) continue;
+        effects.spawnKnockImpact(h.actor.x, h.actor.y, h.actor.z + 0.6);
+        controller.addBump(0.24 + Math.min(0.14, Math.abs(vehicle.speed) * 0.007));
+        music?.soften();
+        vehicleManager.playNpcKnockSound(Math.min(1, Math.abs(vehicle.speed) / 20));
+      } else if (h?.actor && drivingState() !== app.carState) {
+        npcManager?.onPlayerBump?.(h.actor);
+      }
     }
   }
 }
@@ -2606,6 +2636,7 @@ function tick(now, initial = false) {
   if (doorCooldown > 0) doorCooldown = Math.max(0, doorCooldown - dt);
   clock.step(dt);
   syncTimePresetToClock();
+  music?.update();
   shuttleManager.update(dt, app.player);
 
   // Round 4 / Round 6 (R6-EX1)：GTA 风格抢车 & 受害 NPC 反向夺回车辆演出驱动
@@ -2667,14 +2698,18 @@ function tick(now, initial = false) {
   const input = getControlInput();
   let speedNow = 0;
   let vehicleHeading = undefined;
+  const driven = drivingState();
+  const vehicleDt = controller.stuntTime > 0 ? dt * 0.65 : dt;
 
   if (app.vehicleKind === 'shuttle') {
     if (app.drivingShuttle) {
       // Round 4 & Round 9 (#1/#2/#3)：抢走后的小白车默认开启无敌穿墙穿人模式，到站接送零弹飞，HUD 分行清晰显示
-      stepCar(app.carState, { forward: input.forward, steer: input.strafe, run: input.run, isShuttle: true, invincible: true }, dt, collision, elevation);
+      stepCar(app.carState, { forward: input.forward, steer: input.strafe, run: input.run, isShuttle: true, invincible: true }, vehicleDt, collision, elevation);
+      handleImpactFeedback(now, 0, app.carState.knockedActors);
       syncDriver(app.carState);
-      shuttleManager.syncHijackedBus(app.drivingShuttle, app.carState);
-      const stopSvc = shuttleManager.updatePlayerDriverStopService(app.drivingShuttle, dt);
+      shuttleManager.syncHijackedBus(app.drivingShuttle, app.carState, dt);
+      const stopSvc = app.carState.onGround && !app.carState.stuntInvincible
+        ? shuttleManager.updatePlayerDriverStopService(app.drivingShuttle, dt) : null;
       speedNow = app.player.actualSpeed;
       vehicleHeading = app.carState.heading;
       const paxCount = app.drivingShuttle.passengers?.length ?? 0;
@@ -2685,6 +2720,7 @@ function tick(now, initial = false) {
         speedKmh: app.carState.speedKmh,
         title: `${app.drivingShuttle.name} · 代班司机（${paxCount}/6 人）`,
         boosting: app.carState.boosting,
+        stunt: app.carState.stuntInvincible, airborne: app.carState.airborne, cabin: controller.viewMode === 'first',
         sub: `${stopHint} · ⚡ 无敌穿墙<br><kbd>F</kbd> 下车 · <kbd>Shift</kbd> 加速 · <kbd>R</kbd> 喇叭`,
       });
     } else {
@@ -2707,7 +2743,7 @@ function tick(now, initial = false) {
     stepBike(app.bikeState, {
       forward: input.forward, steer: input.strafe, run: input.run, jumpPressed: input.jumpPressed, isEbike,
       maxSpeedKmh: vehicleManager.activeVehicle?.maxSpeedKmh,
-    }, dt, collision, elevation);
+    }, vehicleDt, collision, elevation);
     if (app.bikeState.jumped) effects.spawnJumpBurst(app.bikeState.x, app.bikeState.y, app.bikeState.z + 0.1, 0x83f4ff, false);
     handleImpactFeedback(now, app.bikeState.impactStrength, app.bikeState.hitActors);
     syncDriver(app.bikeState, true);
@@ -2718,6 +2754,7 @@ function tick(now, initial = false) {
       speedKmh: app.bikeState.speedKmh,
       title: vehicleManager.activeVehicle?.name ?? (isEbike ? '校园电动单车' : '7MA 共享单车'),
       boosting: app.bikeState.boosting,
+      stunt: app.bikeState.stuntInvincible, airborne: app.bikeState.airborne,
       sub: `<kbd>F</kbd> 下车 · <kbd>Shift</kbd> 冲刺 · <kbd>R</kbd> ${isEbike ? '喇叭' : '铃'}`,
     });
   } else if (app.vehicleKind === 'car') {
@@ -2725,10 +2762,8 @@ function tick(now, initial = false) {
       forward: input.forward, steer: input.strafe, run: input.run,
       maxSpeedKmh: vehicleManager.activeVehicle?.maxSpeedKmh,
       invincible: Boolean(app.carInvincible),
-    }, dt, collision, elevation);
-    if (!app.carInvincible) {
-      handleImpactFeedback(now, app.carState.impactStrength, app.carState.hitActors);
-    }
+    }, vehicleDt, collision, elevation);
+    handleImpactFeedback(now, app.carState.impactStrength, app.carState.knockedActors.length ? app.carState.knockedActors : app.carState.hitActors);
     syncDriver(app.carState);
     vehicleManager.syncActive(app.carState);
     speedNow = app.player.actualSpeed;
@@ -2786,7 +2821,7 @@ function tick(now, initial = false) {
       }
     } else if (app.seated.mode === 'music' && now - lastTabletUpdateAt >= 150) {
       lastTabletUpdateAt = now;
-      const pb = dormClassroom?.music?.getPlaybackState?.(now);
+      const pb = music?.playback();
       if (pb) avatar?.updateDeskTablet?.({ ...pb, mode: 'music' });
     }
     speedNow = 0;
@@ -2820,6 +2855,9 @@ function tick(now, initial = false) {
               : null
           ),
         };
+    if ((app.spiderMode && !hasSpiderFlight()) || (!app.spiderMode && spiderWeb?.isActive())) {
+      setSpiderMode(false, { silent: true });
+    }
     const webRes = spiderWeb?.isActive?.()
       ? spiderWeb.update(dt, app.player, controller.yaw)
       : { active: false, arrived: false, speed: 0, boostFov: 0 };
@@ -2866,13 +2904,8 @@ function tick(now, initial = false) {
       );
     } else if (app.player.flightExited) {
       doorCooldown = Math.max(doorCooldown, 0.9);
-      keys.delete('KeyC');
-      mobileFlyUpHeld = false;
-      mobileFlyDownHeld = false;
       resetStance();
-      spiderWeb?.cancel?.();
-      hud?.setFlightHUD?.(false, app.spiderMode);
-      hud?.setWebCrosshair?.(false, false);
+      exitFlightState({ resetVelocity: false });
       hud.toast('已落地，退出飞行模式', { duration: 1800 });
     }
     handleImpactFeedback(now, app.player.impactStrength, app.player.hitActors);
@@ -2976,16 +3009,8 @@ function tick(now, initial = false) {
     }
   }
 
-  // 2) 屋顶自动解锁左上角「蜘蛛侠」模式按钮；已开启时保持显现以便随时退出
-  const onRoofNow = app.mode === 'roam' && app.player.z >= 3.8 && !app.vehicleKind;
-  const shouldShowSpider = Boolean(app.spiderMode || onRoofNow || (spiderBadgeVisible && app.player.flying));
-  if (shouldShowSpider !== spiderBadgeVisible) {
-    spiderBadgeVisible = shouldShowSpider;
-    hud?.setSpiderHUD?.(spiderBadgeVisible, app.spiderMode);
-  }
-
-  // 3) 蜘蛛侠模式下随时显示准星并实时探测目标（无需飞行也可直接瞄准射丝起飞！）
-  const showCrosshair = Boolean(app.spiderMode && !anyModalOpen() && !app.photoHidden && !app.vehicleKind);
+  syncSpiderHUD();
+  const showCrosshair = app.spiderMode && hasSpiderFlight() && !anyModalOpen() && !app.photoHidden;
   if (showCrosshair) {
     if (now >= nextWebProbeAt) {
       nextWebProbeAt = now + 60;
@@ -3012,18 +3037,6 @@ function tick(now, initial = false) {
     const activeBus = app.drivingShuttle ?? shuttleManager.ridingBus;
     if (activeBus) shuttleManager.setBusFirstPersonHidden(activeBus, inFirstVehicle);
   }
-  cockpitRig?.update?.({
-    visible: inFirstVehicle,
-    kind: app.vehicleKind,
-    x: app.player.x,
-    y: app.player.y,
-    z: app.player.z,
-    heading: vehicleHeading ?? app.player.heading,
-    steer: app.vehicleKind === 'bike' ? app.bikeState.steer : app.carState.steer,
-    bodyColor: app.vehicleKind === 'car'
-      ? (vehicleManager.activeVehicle?.catalogSpec?.bodyColor ?? 0x2b6cb0)
-      : 0xeef4fa,
-  });
 
   const groundZ = app.mode === 'indoor-roam' && app.indoor
     ? app.player.z
@@ -3036,12 +3049,13 @@ function tick(now, initial = false) {
       const seat = app.drivingShuttle ? SHUTTLE_DRIVER_SEAT : SHUTTLE_PASSENGER_SEATS[0];
       const sp = computeShuttleSeatWorldPose(activeBus, seat);
       if (avatar?.root) avatar.root.scale.setScalar(sp.scale);
-      avatar.setTransform(sp.x, sp.y, sp.z, sp.heading, false, 0);
+      avatar.setTransform(sp.x, sp.y, sp.z, sp.heading, false, 0, activeBus.pitch ?? 0);
       avatar.setShadow(sp.x, sp.y, sp.z, 99);
     }
   } else {
     if (avatar?.root && avatar.root.scale.x !== 1) avatar.root.scale.setScalar(1.0);
-    avatar.setTransform(app.player.x, app.player.y, app.player.z, app.player.heading, isRidingBike, isRidingBike ? app.bikeState.lean : 0);
+    avatar.setTransform(app.player.x, app.player.y, app.player.z, app.player.heading, isRidingBike,
+      isRidingBike ? app.bikeState.lean : 0, isRidingBike ? app.bikeState.pitch : 0);
     avatar.setShadow(app.player.x, app.player.y, groundZ, app.player.swimming ? 99 : Math.max(0, app.player.z - groundZ));
   }
   avatar.update(dt, {
@@ -3069,7 +3083,12 @@ function tick(now, initial = false) {
     ? { x: app.player.x, y: app.player.y, z: (app.swimPool.waterZ ?? -0.18) - 1.14, heading: app.player.heading }
     : app.player;
 
+  if (driven?.launched && controller.viewMode === 'third' && !anyModalOpen()) controller.stuntTime = 1.1;
+  const wasCabin = controller.cabin;
   controller.update(dt, {
+    vehiclePitch: driven?.pitch,
+    drivingShuttle: Boolean(app.drivingShuttle),
+    stuntAirborne: driven?.stuntInvincible && !driven.onGround,
     playerPos: camPlayerPos,
     vehicle: app.vehicleKind,
     vehicleHeading,
@@ -3079,9 +3098,26 @@ function tick(now, initial = false) {
     sleeping: Boolean(app.resting),
     sleepFocus: app.resting?.bed?.sleepFocus ?? null,
     stance: app.player.stance ?? 'stand',
-    spiderFlight: Boolean(app.spiderMode && !app.vehicleKind),
+    spiderFlight: app.spiderMode && hasSpiderFlight(),
     input,
   });
+  cockpitRig?.update?.({
+    visible: inFirstVehicle,
+    eye: controller._firstEye,
+    pitch: Math.max(-0.48, Math.min(0.42, driven?.pitch ?? 0)),
+    lean: driven?.lean ?? 0,
+    kind: app.vehicleKind,
+    x: app.player.x,
+    y: app.player.y,
+    z: app.player.z,
+    heading: vehicleHeading ?? app.player.heading,
+    steer: app.vehicleKind === 'bike' ? app.bikeState.steer : app.carState.steer,
+    bodyColor: app.vehicleKind === 'car'
+      ? (vehicleManager.activeVehicle?.catalogSpec?.bodyColor ?? 0x2b6cb0)
+      : 0xeef4fa,
+  });
+  if (controller.cabin && !wasCabin) hud.toast('第一人称驾驶 · 默认跟随车头，按住鼠标左键拖动环视');
+  document.getElementById('vehicle-rescue').hidden = !driven?.vehicleStuck || app.photoHidden || anyModalOpen();
   if (app.viewMode !== controller.viewMode) {
     app.viewMode = controller.viewMode;
     hud.setFirstPerson(app.viewMode);
@@ -3147,6 +3183,8 @@ function tick(now, initial = false) {
     indoor: app.mode === 'indoor-roam',
   });
 
+  if (feedback.pendingCapture) feedback.captureFrame();
+
   if (!app.photoHidden && app.mode === 'roam' && !fullMap?.isOpen) {
     minimap.setShuttles(shuttleManager.getMapMarkers());
     minimap.update(app.player, controller, initial);
@@ -3177,7 +3215,7 @@ function frame(now) {
 function getPublicState() {
   const pos = app.vehicleKind === 'bike' ? app.bikeState : app.vehicleKind === 'car' ? app.carState : app.player;
   const speedKmh = app.vehicleKind === 'shuttle'
-    ? (shuttleManager?.getRidingStatus()?.speedKmh ?? 0)
+    ? (app.drivingShuttle ? app.carState.speedKmh : shuttleManager?.getRidingStatus()?.speedKmh ?? 0)
     : app.vehicleKind === 'bike'
       ? Math.abs(app.bikeState.speed) * 3.6
       : app.vehicleKind === 'car'
@@ -3190,6 +3228,8 @@ function getPublicState() {
     mode: app.mode,
     viewMode: controller?.viewMode ?? app.viewMode,
     vehicle: app.vehicleKind,
+    stuntInvincible: Boolean(drivingState()?.stuntInvincible),
+    vehicleStuck: Boolean(drivingState()?.vehicleStuck),
     ridingBike: app.vehicleKind === 'bike',
     isEbike: Boolean(app.vehicleKind === 'bike' && vehicleManager?.activeVehicle?.isEbike),
     canTeleport: canTeleportNow(),
@@ -3203,7 +3243,7 @@ function getPublicState() {
     onGround: app.vehicleKind === 'bike' ? app.bikeState.onGround : app.player.onGround,
     jumpCount: app.vehicleKind === 'bike' ? app.bikeState.jumpCount : app.player.jumpCount,
     speedKmh,
-    boosting: Boolean(app.vehicleKind === 'bike' ? app.bikeState.boosting : app.vehicleKind === 'car' ? app.carState.boosting : false),
+    boosting: Boolean(drivingState()?.boosting),
     interactPrompt: currentInteract?.label ?? '',
     activeDialog: activeDialogNpc ? { id: activeDialogNpc.id, name: activeDialogNpc.name, role: activeDialogNpc.role } : null,
     clockMinutes: clock?.minutes ?? SHUTTLE_SCHEDULE.DEFAULT_MINUTES,
@@ -3380,6 +3420,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
     },
     {
       signal,
+      collision,
       beforeBvhBuild: bvh => {
         indoorManager.registerBvhDoorExemptions(bvh);
         // Round 7 (U-07 / U-28 / U-10)：注入明远折廊圆弧甲板/护栏与树蕙园/天行健 2F 平台楼梯碰撞三角面
@@ -3506,24 +3547,31 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
     index,
     callbacks: {
       onTeleport: info => teleportTo(info),
-      onEnterIndoor: (key, stop) => enterBuilding(key, stop?.eye ? stop : null, { source: 'ui' }),
+      onEnterIndoor: (key, floorOrOpts, opts) => enterBuilding(key, floorOrOpts, { source: 'ui', ...opts }),
       onClose: handleModalClosed,
     },
   });
   fullMap.setBaseCache(baseCache);
   fullMap.setShuttleLoop(shuttleManager.loop);
 
-  directory = new DirectoryModal({
-    index,
-    callbacks: {
-      onTeleport: info => teleportTo(info),
-      onEnterIndoor: (key, floorOrOpts, opts) => enterBuilding(key, floorOrOpts, { source: 'ui', ...(opts ?? {}) }),
-      onOpenMap: siteId => openMap({ siteId }),
-      onClose: handleModalClosed,
+  music = new AudioDirector(app, dormClassroom.music);
+  feedback = new FeedbackModal(canvas, {
+    notify: message => hud.toast(message),
+    onChange: () => {
+      syncMusicPause();
+      if (feedback.recording) hideCursorHint();
+      if (feedback.isOpen) {
+        closeOtherModals(feedback);
+        closeNpcDialog();
+        if (app.photoHidden) exitPhotoMode();
+        clearInputState();
+        syncCursorUi();
+      } else handleModalClosed();
     },
   });
 
   settings = new SettingsModal({
+    music,
     callbacks: {
       onTime: id => setTimeOfDay(id, { announce: true }),
       onWeather: id => setWeather(id, { announce: true }),
@@ -3535,6 +3583,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
       onActivity: id => setActivity(id, { announce: true }),
       onQuality: id => setQuality(id, { announce: true }),
       onSensitivity: value => setSensitivity(value),
+      onNpcLanguage: enabled => { npcManager.roughLanguage = enabled; },
       onTheme: id => setThemeSetting(id, { announce: true }),
       onCopyNotice: msg => hud.toast(msg, { duration: 1800 }),
       onClose: handleModalClosed,
@@ -3585,9 +3634,15 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
     let seen = false;
     try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
     if (!seen) openWelcomeModal();
-    else {
-      syncCursorUi();
-      showLockHint();
+    else syncCursorUi();
+    syncMusicPause();
+    // 回访时没有欢迎按钮，首次有效手势同样可以解锁 Web Audio。
+    const unlockMusic = event => {
+      if (event.key === 'Escape' || !$('welcome-modal').hidden || music.ctx?.state === 'running') return;
+      music.unlock();
+    };
+    for (const event of ['click', 'pointerup', 'touchend', 'keydown']) {
+      window.addEventListener(event, unlockMusic, { capture: true, passive: true });
     }
   }, 60);
 }

@@ -5,11 +5,41 @@
  * - indoorWallBvh：按需收录室内家具/隔墙（inside 组），仅在 indoor-roam 启用
  * - 支持通用门洞/台阶豁免盒 addExemptionBox 与精确法线推离 resolveCapsule
  */
+import { sunkenUvToWorld as toWorld } from '../world/sunkenMarket.js';
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
 import { getCorridorClearanceBoxes } from '../world/mingyuanCorridorCurve.js';
 
-const MAX_WALL_TRIANGLES = 1_600_000;
+// 只给实物补侧面。排桌不包两侧座位，洗衣房不把中间的通道封死。
+function furnitureBounds(spec, xyz) {
+  const name = spec.name || '';
+  if (/^公共洗衣|^公共盥洗室|^楼层盥洗室/.test(name)) {
+    const end = name.startsWith('公共洗衣') ? 3.11 : 2.28;
+    return [[-1.66, 0.76, 0.02, -0.99, end, 1], [0.99, 0.76, 0.02, 1.66, end, 1]];
+  }
+  if (/鸿渐园 · 19、20 号楼层洗衣/.test(name)) return [[-1.62, 0.51, 0, -0.94, 2.54, 1]];
+  if (/双联桌|圆角椅/.test(name)) return [[-1.43, -0.39, 0, 1.43, 0.39, 0.78]];
+  if (/^阅览长桌/.test(name)) return [[-1.14, -0.54, 0, 1.14, 0.54, 0.8]];
+  if (!/^(供餐|后厨) · /.test(name)) return null;
+  const box = new THREE.Box3().setFromArray(xyz).translate(new THREE.Vector3(...spec.c));
+  return [[...box.min.toArray(), ...box.max.toArray()]];
+}
+
+function addFurnitureWalls(out, bounds, e, c) {
+  for (const [x0, y0, z0, x1, y1, z1] of bounds) {
+    const corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => [
+      e[12] + (x - c[0]) * e[0] + (y - c[1]) * e[4],
+      e[13] + (x - c[0]) * e[1] + (y - c[1]) * e[5],
+    ]);
+    const low = e[14] + (z0 - c[2]) * e[10], high = e[14] + (z1 - c[2]) * e[10];
+    for (let k = 0; k < 4; k++) {
+      const a = corners[k], b = corners[(k + 1) % 4];
+      out.push(...a, low, ...b, low, ...b, high, ...a, low, ...b, high, ...a, high);
+    }
+  }
+}
+
+const MAX_WALL_TRIANGLES = 1_800_000;
 const MAX_FLOOR_TRIANGLES = 1_600_000;
 const MAX_INDOOR_TRIANGLES = 650_000;
 const MAX_WEB_TRIANGLES = 360_000;
@@ -147,6 +177,10 @@ export class BvhWorldCollider {
       const idx = Math.min(3, cuts.length - 1);
       if (cuts[idx] > 0) return Math.min(indLength, cuts[idx]);
     }
+    if (/生活荟 · \d+ 号铺|^百货架|^冷藏展柜|鸿渐园 · (公共书廊|共享书廊)/.test(nm)) {
+      const idx = Math.min(/鸿渐园/.test(nm) ? 2 : 3, cuts.length - 1);
+      if (cuts[idx] > 0) return Math.min(indLength, cuts[idx]);
+    }
     for (let i = 0; i < cuts.length; i++) {
       if (cuts[i] > 0) return Math.min(indLength, cuts[i]);
     }
@@ -163,12 +197,14 @@ export class BvhWorldCollider {
     if (!xyz?.length || !ind?.length || !instanceMatrices?.length) return;
     const g = spec.g;
     // U-15：解除外圈围墙（outside 校园界面）碰撞阻挡，保留其视觉地标供任意方向自由出校
-    const isProvingTrack = g === 'sport' && /汽车试验场|试车场/.test(spec.name || '');
+    const isProvingTrack = g === 'sport' && /双向变坡高速环道/.test(spec.name || '');
     const isLakeRailing = g === 'park' && /明远湖 · 绿岸、水面与莲叶/.test(spec.name || '');
     const isLakeSurface = g === 'park' && /绿岸、水面与莲叶/.test(spec.name || '');
     const is1951OutdoorProp = g === 'prop' && /一九五一 · 折板灯箱|户外桌椅/.test(spec.name || '');
     const isSunkenRailing = /鸿渐园|生活荟|下沉天井|护栏|栏杆/.test(spec.name || '') || isLakeRailing;
-    const isWallGroup = WALL_GROUPS.has(g) || is1951OutdoorProp;
+    const fineShopProp = is1951OutdoorProp || /^百货架|^冷藏展柜/.test(spec.name || '');
+    const isWallGroup = (WALL_GROUPS.has(g) || is1951OutdoorProp)
+      && !/伸缩门|开启的行人摆闸|东门人行厅摆闸/.test(spec.name || '');
     const isFloorGroup = FLOOR_GROUPS.has(g);
     const isInsideGroup = g === 'inside';
     const isRedSign = /红色校名|校徽|题字/.test(spec.name || '');
@@ -196,7 +232,7 @@ export class BvhWorldCollider {
     const minWallArea2 = (minWallArea * 2) * (minWallArea * 2);
     const railingArea2 = (0.003 * 2) * (0.003 * 2);
 
-    const wallOut = (isWallGroup && this._triCount < this.maxTriangles) ? [] : null;
+    const wallOut = (!isProvingTrack && isWallGroup && this._triCount < this.maxTriangles) ? [] : null;
     const floorOut = ((isFloorGroup || isClassroomInside) && this._floorTriCount < this.maxFloorTriangles) ? [] : null;
     const indoorOut = (isInsideGroup && this._indoorTriCount < this.maxIndoorTriangles) ? [] : null;
     const webOut = ((isWebTargetGroup || isHighHeroTarget) && this._webTriCount < MAX_WEB_TRIANGLES) ? [] : null;
@@ -214,6 +250,7 @@ export class BvhWorldCollider {
     const isWX4Traffic = /^WX4 · [1-4]F · 交通与共享空间$/.test(spec.name || '');
     const isWX2Outer = spec.name === 'WX2 · 外墙与屋面';
     const specC = spec.c ?? [0, 0, 0];
+    const furniture = indoorOut && furnitureBounds(spec, xyz);
     const wx2FlMatch = isWX2Traffic ? spec.name.match(/([1-5])F/) : null;
     const wx2FloorTopZ = wx2FlMatch ? [0.31, 4.42, 8.53, 12.63, 16.74][Math.max(0, Math.min(4, Number(wx2FlMatch[1]) - 1))] : 0;
     const wx4FlMatch = isWX4Traffic ? spec.name.match(/([1-4])F/) : null;
@@ -222,6 +259,7 @@ export class BvhWorldCollider {
     for (let mIdx = 0; mIdx < maxInstForInside; mIdx++) {
       const mat = instanceMatrices[mIdx];
       const e = mat.elements ?? mat;
+      if (furniture) addFurnitureWalls(indoorOut, furniture, e, specC);
 
       // 每个实例单独收集楼梯中间休息平台候选面（全校教学楼 + 1951 1–5 号楼 + 全部宿舍楼！）
       const landingRaw = isLandingScanTarget ? [] : null;
@@ -390,15 +428,16 @@ export class BvhWorldCollider {
         }
 
         // 竖向结构墙体（覆盖 1F~12F 全部外墙、隔墙与中庭护栏；鸿渐园/生活荟、明远湖细护栏、1951 户外桌椅及全校楼梯栏杆精细收录）
-        const maxWallAbsNzn = isProvingTrack ? 0.32 : 0.65;
+        const maxWallAbsNzn = 0.65;
         // [209] 上层檐口与女儿墙不阻挡屋面通行，保留楼下玻璃墙及门洞碰撞。
         if (isDorm23Lobby && mz >= 4.65) continue;
-        const inRailingHeight = maxZ >= 0.25 && minZ <= 2.15;
+        const inRailingHeight = (maxZ >= 0.25 && minZ <= 2.15)
+          || (isSunkenRailing && maxZ >= -4.95 && minZ <= -2.8);
         if ((useFullLodForRailing || useFullLodForRoof || useFullLodForWeb) && !useFullLodForRailing && i >= this._pickLowLodLimit(spec, ind.length)) continue;
         if (useFullLodForRailing && !inRailingHeight && i >= this._pickLowLodLimit(spec, ind.length)) continue;
         const effWallArea2 = ((isSunkenRailing && inRailingHeight) || isTrafficOrDormStair)
           ? railingArea2
-          : (is1951OutdoorProp ? (0.04 * 2) * (0.04 * 2) : minWallArea2);
+          : (fineShopProp ? (0.04 * 2) * (0.04 * 2) : minWallArea2);
         if (wallOut && minZ <= 108.0 && Math.abs(nzn) <= maxWallAbsNzn && area2 >= effWallArea2 && this._triCount + wallOut.length / 9 < this.maxTriangles) {
           // 仅跳过极矮石阶/路缘与 1951 贴地薄片，完整保留条凳、喷泉、绿篱、明远湖细栏与 1951 桌椅灯箱碰撞
           const zSpan = maxZ - minZ;
@@ -427,6 +466,8 @@ export class BvhWorldCollider {
     }
     if (floorOut && floorOut.length >= 9) {
       const chunk = new Float32Array(floorOut);
+      // 单独采样环道，避免将相邻建筑和桥面当成起跳坡顶。
+      if (isProvingTrack) this.track = this._buildSingleTree([chunk]);
       this._floorChunks.push(chunk);
       this._floorTriCount += chunk.length / 9;
     }
@@ -488,8 +529,6 @@ export class BvhWorldCollider {
     // - 上层水平护栏覆盖 z∈[-0.15, 1.40m]（含此前漏加的北侧 v=18.0 全段与南立柱端头）
     // - 三跑阶梯左右斜护栏（v=9.72 / v=14.56）沿真实踏步坡度 (0.272 → -5.188m) 严丝合缝分段封护
     // - 严格保留主阶梯入口 (u=-16.5, v∈[9.83, 14.45]) 与负一层底下商铺大门净空
-    const c = Math.cos(0.029), s = Math.sin(0.029);
-    const toWorld = (u, v) => [-1167 + c * u + s * v, 106 - s * u + c * v];
     const segs = [
       [-44.0, -9.0, -30.0, -9.0],   // 南侧木栈道边栏杆
       [-30.0, -9.0, -30.0, 6.2],    // 下沉坑东侧竖向栏杆
@@ -498,7 +537,8 @@ export class BvhWorldCollider {
       [-36.0, 18.0, -16.5, 18.0],   // 三跑阶梯北侧上层护栏（补齐整段漏加！）
       [-16.5, 14.45, -16.5, 18.0],  // 主阶梯北立柱端头护栏
       [-43.5, -9.0, -43.5, 10.2],   // 下沉坑西侧栏杆
-      [-43.5, 10.2, -36.0, 10.2],   // 西北端转角栏杆
+      [-43.5, 10.2, -43.25, 10.2],  // 留出折返坡道出口
+      [-40.98, 10.2, -36.0, 10.2],
       [-36.0, 10.2, -36.0, 18.0],   // 折返坡道内侧栏杆（延伸至 v=18.0 闭合）
     ];
     const tris = [];
@@ -539,6 +579,11 @@ export class BvhWorldCollider {
       const zMax = Math.max(stairZAt(ua), stairZAt(ub)) + 1.38;
       addSeg(ua, 9.72, ub, 9.72, zMin, zMax);   // 阶梯南侧斜护栏
       addSeg(ua, 14.56, ub, 14.56, zMin, zMax); // 阶梯北侧斜护栏
+    }
+    const basementEdge = [[-46.97, -26.31], [-11.95, -26.31], [-11.95, -14.46], [43.63, -14.46],
+      [43.63, 16.44], [-11.95, 16.44], [-11.95, 19.27], [-46.97, 19.27], [-46.97, -26.31]];
+    for (let i = 0; i + 1 < basementEdge.length; i++) {
+      addSeg(...basementEdge[i], ...basementEdge[i + 1], -5.25, -3.0);
     }
     this.addRawTriangles(new Float32Array(tris));
   }
@@ -1022,6 +1067,12 @@ export class BvhWorldCollider {
     };
   }
 
+  trackHeight(x, y) {
+    if (!this.track) return null;
+    this._ray.set(this._triPoint.set(x, y, 7), this._delta.set(0, 0, -1));
+    return this.track.bvh.raycastFirst(this._ray, THREE.DoubleSide, 0, 7)?.point.z ?? null;
+  }
+
   /**
    * 室内/室外铺装与楼梯可行走表面高程采样（5 点射线防止踏步缝隙漏踩）。
    */
@@ -1247,6 +1298,8 @@ export class BvhWorldCollider {
   dispose() {
     this.geometry?.dispose?.();
     this.floorGeometry?.dispose?.();
+    this.track?.geometry.dispose();
+    this.track = null;
     this.indoorWallGeometry?.dispose?.();
     this.guardGeometry?.dispose?.();
     this.webTargetGeometry?.dispose?.();

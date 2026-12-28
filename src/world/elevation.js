@@ -3,13 +3,22 @@
  * 逸夫图书馆平滑斜坡大台阶（彻底消除逐级跳高抖动）/ 明远湖折廊东西花岗岩台阶与廊面 (0.96m)。
  */
 
+import { worldToSunkenUv } from './sunkenMarket.js';
 import { getCorridorElevation } from './mingyuanCorridorCurve.js';
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
+function inProvingZone(x, y) {
+  return x >= -725 && x <= 412 && y >= 178 && y <= 436;
+}
+
 export class ElevationField {
+  trackHeight(x, y) {
+    return inProvingZone(x, y) ? this.floorBvh?.trackHeight?.(x, y) ?? null : null;
+  }
+
   constructor(metaOrData = null) {
     const data = metaOrData?.data ?? metaOrData ?? {};
     this.bridgePaths = data.info?.TECH1?.bridgeWalk ?? [];
@@ -47,16 +56,24 @@ export class ElevationField {
     return level;
   }
 
+  // 地图放置不沿用步行的单步高度限制，也不能把桥下的落点抬上桥。
+  placementZ(x, y) {
+    return this.libraryStairElevation(x, y) ?? this.westStairElevation(x, y) ?? this.sample(x, y, 0);
+  }
+
+  westStairElevation(x, y) {
+    if (x <= 331.4 || x >= 345.96 || Math.abs(y - 135.346) >= 4.024) return null;
+    const t = x - 334.036, run = 13 * 0.307;
+    return 0.154 + 2.135 * (clamp(t / run, 0, 1) + clamp((t - run - 0.923) / run, 0, 1));
+  }
+
   /** 社区入口坡道与衔接桥面高程；无覆盖时返回 null。 */
   communityElevation(x, y) {
     if (x > -220 && x < -43 && y > 143 && y < 247) return this.bridgeElevation(x, y);
 
     // 朝晖园 7 号楼西入口：两跑 13 级台阶 + 0.923m 休息平台（平滑连续）。
-    if (x > 331.4 && x < 345.96 && Math.abs(y - 135.346) < 4.024) {
-      const t = x - 334.036;
-      const run = 13 * 0.307;
-      return 0.154 + 2.135 * (clamp(t / run, 0, 1) + clamp((t - run - 0.923) / run, 0, 1));
-    }
+    const west = this.westStairElevation(x, y);
+    if (west != null) return west;
 
     // 鸿翔园 2 号楼东入口：右侧浅坡道与上层平台衔接。
     if (x > -654.6 && x < -645.5) {
@@ -78,52 +95,41 @@ export class ElevationField {
   stairElevation(x, y, currentZ = 0) {
     const m = this.market;
     if (!m) return null;
-    const lx = x + 1167;
-    const ly = y - 106;
-    const c = Math.cos(0.029);
-    const s = Math.sin(0.029);
-    const u = c * lx - s * ly;
-    const v = s * lx + c * ly;
+    const [u, v] = worldToSunkenUv(x, y);
     const zRef = Number.isFinite(currentZ) ? currentZ : 0;
 
-    // 1. 三跑主阶梯（西向下行 m.datum -> m.lower）与东侧入口地坪平缓衔接（U-23 修复图14鸿渐园入口陷地）
-    if (Math.abs(v - m.centre) < m.half + 0.35 && u >= m.bottom - 1.85 && u <= m.top + 3.2) {
-      if (u > m.top + 0.65) {
-        // 入口上沿过渡带：平滑从外侧地坪 0.0 过渡到平台 m.datum (0.272m)，消除脚没入地砖断层
-        const blend = clamp((m.top + 3.2 - u) / 2.55, 0, 1);
-        return m.datum * blend;
-      }
-      let t = m.top - u;
-      let n = 0;
-      for (const steps of m.flights) {
-        const len = m.run * steps;
-        n += clamp(t, 0, len) / m.run;
-        t -= len + m.landing;
-      }
-      return m.datum + ((m.lower - m.datum) * n) / m.steps;
-    }
-
-    // 2. 商铺门槛微台阶与地下商业街室内走廊（U-23 修复图13跨入商业街门槛后跌回 -5.188m 陷地）
-    if (zRef <= -1.2) {
-      if (u > m.front - 2.11 && u < m.front + 1.21 && v > -0.81 && v < 6.024) {
+    const underground = zRef <= -1.2;
+    // 露天井口轮廓（与 1F 栏杆一致）：只有这里地面层下面是 m.lower
+    const inOpenPit = (u >= -43.7 && u <= m.front && v >= -9.07 && v <= 10.26)
+      || (u >= -36.45 && u <= m.top && v >= 6.3 && v <= 15.78);
+    const basementFloor = () => {
+      if (u > m.front - 0.566 && u < m.front + 0.048 && v > -9.07 && v < 6.3) {
         return m.lower + (m.indoor - m.lower) * clamp((u - m.front + 0.566) / 0.614, 0, 1);
       }
-      if (u > -43.67 && u < m.front && v > -10.51 && v < -8.196) {
+      if (u > -43.67 && u < m.front && v > -9.378 && v <= -8.757) {
         return m.lower + (m.indoor - m.lower) * clamp((-v - 8.757) / 0.621, 0, 1);
       }
-      if (u > -36.411 && u < m.top && v > 15.12 && v < 18.22) {
+      if (u > -36.45 && u < m.top && v >= 15.738 && v < 16.225) {
         return m.lower + (m.indoor - m.lower) * clamp((v - 15.738) / 0.487, 0, 1);
       }
-      // 跨过东侧商业街大门进入室内长廊（v∈[-0.81, 6.024]）保持 m.indoor (-4.906m)，不再跌回露天广场 m.lower (-5.188m)
-      if (u >= m.front + 0.05 && u <= -10.0 && v >= -0.81 && v <= 6.024) {
-        return m.indoor;
-      }
-      // 南侧（咖啡/简餐/小炒）与北侧室内商铺保持 m.indoor
-      if (u >= -44.0 && u <= m.front + 0.2 && v <= -9.4 && v >= -24.0) {
-        return m.indoor;
-      }
-      if (u >= -36.5 && u <= m.top + 2.0 && v >= 16.3 && v <= 22.0) {
-        return m.indoor;
+      return inOpenPit ? m.lower : m.indoor;
+    };
+
+    // 三跑主阶梯与东侧入口平台（实景平台恒为 m.datum）。地下层在梯段下方/两侧时不得吸到梯面上
+    // 3.25 比平台实际用到的 3.2 多留 0.05，避免边界点因浮点误差落到 0
+    if (Math.abs(v - m.centre) < m.half + 0.35 && u >= m.bottom - 1.85 && u <= m.top + 3.25) {
+      if (u > m.top) {
+        if (!underground) return m.datum;
+      } else {
+        let t = m.top - u;
+        let n = 0;
+        for (const steps of m.flights) {
+          const len = m.run * steps;
+          n += clamp(t, 0, len) / m.run;
+          t -= len + m.landing;
+        }
+        const stairZ = m.datum + ((m.lower - m.datum) * n) / m.steps;
+        if (!underground || zRef >= stairZ - 1.0) return stairZ;
       }
     }
 
@@ -147,27 +153,13 @@ export class ElevationField {
       }
     }
 
-    // 4. 楼梯底部衔接带：刚走下阶梯准备迈进下沉广场时平稳落在 m.lower
-    if (u >= -35.8 && u <= m.bottom + 0.85 && Math.abs(v - m.centre) < m.half + 2.1 && zRef <= -0.35) {
-      return m.lower;
-    }
+    // 井口内：无论从上方跳入还是在地下起跳，都落在负一层地面
+    if (inOpenPit) return underground ? basementFloor() : m.lower;
 
-    // 5. P2-16：将主露天天井西边界收紧至 u >= -38.94，彻底避免西侧折返坡道（u∈[-43.25,-38.94]）跳跃穿板摔落 -5.188m
-    const inMainOpenPit = u >= -38.94 && u <= -30.5 && v >= -9.2 && v <= 15.8;
-    const inStairSouthPit = u >= -31.5 && u <= -16.2 && v >= 7.8 && v <= 15.2;
-    const inStairWell = u >= m.bottom - 0.8 && u <= m.top + 0.2 && Math.abs(v - m.centre) < m.half + 0.15;
-    if (inMainOpenPit || inStairSouthPit || inStairWell) {
-      return m.lower;
+    // 楼板下的负一层（长廊、商铺、北侧檐廊、西侧过道）
+    if (u >= -54.0 && u <= 46.0 && v >= -26.3 && v <= 22.0 && zRef <= -0.35) {
+      return basementFloor();
     }
-
-    // 6. 关键修复（图八地下走一走突然闪退回上层 z=0）：
-    //    将地下负一层包容包络扩展覆盖整个 1205663654 鸿渐园学生社区地下书廊（u∈[-54, 46], v∈[-24, 22]），
-    //    且只要已在地下层（zRef <= -0.35），即使跳跃或走向东侧地下书廊也绝不返回 null 跳回地面！
-    if (u >= -54.0 && u <= 46.0 && v >= -24.0 && v <= 22.0 && zRef <= -0.35) {
-      return m.lower;
-    }
-
-    // 在上层地面/草坪区域时返回 null，避免跳跃时误吸附到负高程
     return null;
   }
 
@@ -179,6 +171,7 @@ export class ElevationField {
    * - y ∈ [81.15, 87.2] 恒定 4.36m 二层大平台
    */
   libraryStairElevation(x, y) {
+    // 只覆盖正门台阶和上方平台。
     if (x < -13.6 || x > 7.6 || y < 69.95 || y > 87.2) return null;
     if (y < 70.42) return 0.31 * clamp((y - 69.95) / 0.47, 0, 1);
     if (y < 81.15) {
@@ -265,9 +258,8 @@ export class ElevationField {
     if (best === 0 && !hasNegativeStair) {
       if (this.floorBvh?.floorReady && zRef >= -0.3) {
         const inSunkenZone = x >= -1218 && x <= -1150 && y >= 88 && y <= 128;
-        const inProvingZone = x >= -680 && x <= 120 && y >= 160 && y <= 440;
         const onRoofHeight = zRef >= 3.0;
-        const upTol = onRoofHeight ? 0.78 : (inSunkenZone ? 0.45 : (inProvingZone ? Math.max(0.95, stepUp) : 0.55));
+        const upTol = onRoofHeight ? 0.78 : (inSunkenZone ? 0.45 : (inProvingZone(x, y) ? Math.max(0.95, stepUp) : 0.55));
         const downTol = onRoofHeight ? 2.8 : (inSunkenZone ? 7.5 : 2.6);
         const sampled = this.floorBvh.sampleWalkableFloor(x, y, zRef, { maxStepUp: upTol, maxStepDown: downTol });
         if (Number.isFinite(sampled) && sampled >= (inSunkenZone ? -6.2 : -0.05) && sampled <= 115.0) {

@@ -1082,14 +1082,14 @@ function buildMakerCafe(group, collision) {
 // 根据实际铺装网格选位。OSM 的草地多边形不包含 [600] 底图和 [1065] 花池里的全部草皮。
 const EXTRA_VEHICLE_CLUSTERS = [
   { x: -162, y: 56, count: 10, dir: Math.PI / 2, kind: 'mixed' }, // 明远北侧中轴广场南端
-  { x: -186, y: 59, count: 10, dir: Math.PI / 2, kind: 'ebike' }, // 修远三区东
-  { x: -184, y: 106, count: 10, dir: 0, kind: 'mixed' },    // 修远二区东
+  { x: -186, y: 65, count: 10, dir: Math.PI / 2, kind: 'ebike' }, // 修远三区东
+  { x: -182, y: 106, count: 10, dir: 0, kind: 'mixed' },    // 修远二区东
   { x: -491, y: -57, count: 12, dir: 0, kind: 'ebike' },    // 鸿远教学楼前
   { x: 468, y: 26, count: 10, dir: 0, kind: 'mixed' },      // 树蕙园南远端广场
   { x: -899, y: 60, count: 10, dir: Math.PI / 2, kind: 'ebike' }, // 采芹苑南广场花池东侧
   { x: -1028, y: -96, count: 12, dir: 0, kind: 'mixed' },   // 乾健体育馆广场
   { x: -29, y: -1, count: 8, dir: 0, kind: 'mixed' },       // 明远湖方向，图书馆广场西南沿
-  { x: 16.5, y: 34, count: 10, dir: 0, kind: 'ebike' },     // 图书馆门前东侧石板广场
+  { x: 11, y: 34, count: 10, dir: 0, kind: 'ebike' },     // 图书馆门前东侧石板广场
   { x: 37, y: -177, count: 10, dir: Math.PI / 2, kind: 'mixed' }, // 南门内北辰楼西侧铺装
 ];
 

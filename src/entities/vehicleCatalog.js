@@ -601,6 +601,17 @@ export function createMergedStaticEbikeMesh(spec, name = null) {
   return buildStaticMergedWrapper(s, name, STATIC_MERGED_EBIKE_CACHE, createCatalogEbikeMesh, { isEbike: true });
 }
 
+export function getCar3dProfile(spec, baseZ = 0, scale = 1) {
+  const d = ARCHETYPE_DIMS[spec?.archetype] ?? ARCHETYPE_DIMS.mainstream_sedan;
+  const lowerTopZ = baseZ + (d.groundClear + d.lowerH) * scale;
+  return {
+    halfW: d.w * scale / 2, halfL: d.l * scale / 2,
+    lowerTopZ, roofTopZ: lowerTopZ + d.cabH * scale,
+    cabHalfW: d.cabW * scale / 2, slopeLen: 0.36 * scale,
+    cabMinY: (d.cabY - d.cabL / 2) * scale, cabMaxY: (d.cabY + d.cabL / 2) * scale,
+  };
+}
+
 /**
  * U-18：第一人称驾驶前景座舱/车把参照组件（随相机位姿同步，隐藏遮挡车壳时提供沉浸驾驶视觉参照，不挡前方视野）。
  */
@@ -647,7 +658,8 @@ export class FirstPersonCockpitRig {
     this.scene?.add?.(this.root);
   }
 
-  update({ visible = false, kind = null, x = 0, y = 0, z = 0, heading = 0, steer = 0, bodyColor = null } = {}) {
+  update({ visible = false, kind = null, x = 0, y = 0, z = 0, heading = 0, steer = 0, bodyColor = null,
+    pitch = 0, lean = 0, eye = null } = {}) {
     if (!visible || !kind) {
       this.root.visible = false;
       return;
@@ -664,7 +676,8 @@ export class FirstPersonCockpitRig {
       y + Math.cos(heading) * fwd,
       z + liftZ,
     );
-    this.root.rotation.set(0, 0, -heading);
+    if (eye) this.root.position.copy(eye);
+    this.root.rotation.set(pitch, lean, -heading, 'ZXY');
 
     if (!isTwoWheel) {
       this.wheelPivot.rotation.y = -(Number(steer) || 0) * 1.15;

@@ -6,7 +6,7 @@
  * - 支持动态 NPC 柔性分离碰撞回调 dynamicActorsProvider
  * - 东门/校园电子围栏零弹飞：inset=0.02m + 精确法线切向滑动
  */
-import { inCommunityPlaza, SITE_BOUNDARY_ID, SPAWN_POINT } from '../world/constants.js';
+import { SHUTTLE_STOPS, inCommunityPlaza, SITE_BOUNDARY_ID, SPAWN_POINT } from '../world/constants.js';
 
 const EPS = 1e-8;
 const DRIVABLE_HIGHWAYS = new Set(['residential', 'service', 'pedestrian', 'footway', 'unclassified', 'tertiary', 'secondary', 'path']);
@@ -163,6 +163,37 @@ export function polygonCollision(x, y, radius, polygon) {
     fromInside: false,
     nearest: near,
   };
+}
+
+// 只对玩家开放车辆表面，驾驶和 NPC 避障仍使用完整车身。
+function deckHeight(obs, x, y) {
+  const p = obs.profile3d;
+  const c = Math.cos(obs.heading), s = Math.sin(obs.heading);
+  const lx = Math.abs((x - obs.x) * c - (y - obs.y) * s);
+  const ly = (x - obs.x) * s + (y - obs.y) * c;
+  if (lx > p.halfW || Math.abs(ly) > p.halfL) return null;
+  if (lx > p.cabHalfW) return p.lowerTopZ;
+  const t = Math.min(ly - p.cabMinY, p.cabMaxY - ly) / p.slopeLen;
+  return p.lowerTopZ + (p.roofTopZ - p.lowerTopZ) * Math.max(0, Math.min(1, t));
+}
+
+// 车头车尾留出风挡斜面。侧面只保留座舱宽度，防止从侧窗穿入。
+function blocksCabin(obs, x, y, radius, footZ) {
+  const p = obs.profile3d;
+  if (footZ >= p.roofTopZ - 0.14) return false;
+  const c = Math.cos(obs.heading), s = Math.sin(obs.heading);
+  const lx = Math.abs((x - obs.x) * c - (y - obs.y) * s);
+  const ly = (x - obs.x) * s + (y - obs.y) * c;
+  return Math.min(ly - p.cabMinY, p.cabMaxY - ly) >= p.slopeLen
+    && Math.abs(lx - p.cabHalfW) < radius;
+}
+
+const protectedRoles = new Set(['cycle', 'drive_car', 'riding_shuttle', 'boarding_shuttle',
+  'yanked', 'reclaiming', 'chase_hijacker', 'exhausted']);
+
+function pedestrian(a) {
+  return a && !a.seated && !a.hijacked && !a.ridingBus && !a.boardingBus && !a.bikeMesh && !a.carMesh
+    && !a.indoor && !protectedRoles.has(a.behavior);
 }
 
 /** 圆与旋转矩形 OBB 碰撞解算。heading=0 朝 +Y，halfW 沿 +X，halfL 沿 +Y。 */
@@ -379,6 +410,39 @@ export class CollisionWorld {
     return obs;
   }
 
+  sampleVehicleDeckHeight(x, y) {
+    let best = null;
+    for (const obs of this._queryObstacles(x, y, 0)) {
+      if (!obs.profile3d) continue;
+      const z = deckHeight(obs, x, y);
+      if (z !== null && (best === null || z > best)) best = z;
+    }
+    return best;
+  }
+
+  // 对整车扫过的轴线做一次胶囊检测，避免多圆、多子步重复触发。
+  collectPedestrians(state, footprints, shuttle, travel) {
+    const hits = [];
+    if (!this.dynamicActorsProvider) return hits;
+    const s = Math.sin(state.heading), c = Math.cos(state.heading);
+    const reach = footprints[0].offset;
+    const radius = footprints[0].r;
+    const front = reach + Math.max(0, -travel);
+    const back = -reach - Math.max(0, travel);
+    const actors = this.dynamicActorsProvider(state.x, state.y, reach + radius + Math.abs(travel) + 1);
+    for (const actor of actors) {
+      if (!pedestrian(actor) || actor.knockReact?.time < 1.2) continue;
+      if (Math.abs((actor.z ?? 0) - state.z) > 1.6) continue;
+      const dx = actor.x - state.x, dy = actor.y - state.y;
+      const along = Math.max(back, Math.min(front, dx * s + dy * c));
+      if (Math.hypot(dx - s * along, dy - c * along) >= radius + (actor.radius ?? 0.34)) continue;
+      if (shuttle && SHUTTLE_STOPS.some(stop => Math.hypot(actor.x - stop.x, actor.y - stop.y) < 5.5)) continue;
+      if (!hits.some(h => h.actor === actor)) hits.push({ actor, side: Math.sign(dx * c - dy * s) || 1 });
+      if (hits.length === 8) break;
+    }
+    return hits;
+  }
+
   setObstacleEnabled(id, enabled) {
     const obs = this.obstacles.get(id);
     if (obs) obs.enabled = Boolean(enabled);
@@ -521,6 +585,8 @@ export class CollisionWorld {
           const obs = obsList[i];
           if (options.excludeId && obs.id === options.excludeId) continue;
           if (options.excludeLayer && obs.layer === options.excludeLayer) continue;
+          const p = options.playerDeck && obs.profile3d;
+          if (p && footZ >= p.lowerTopZ - 0.14 && !blocksCabin(obs, x, y, radius, footZ)) continue;
           if (obs.kind === 'obb') {
             const range = obs.zRange;
             if (range && (footZ >= range.max || footZ + (options.height ?? 1.65) <= range.min)) continue;
@@ -579,7 +645,7 @@ export class CollisionWorld {
       }
     }
 
-    // 动态 NPC 碰撞（步行用 0.72 柔性分离；普通汽车用 solidActors=true 执行满额刚性防穿推离）
+    // 玩家汽车单独扫描行人，避免撞人反馈混入墙体法线。
     if (!options.ignoreActors && this.dynamicActorsProvider) {
       const actors = this.dynamicActorsProvider(x, y, radius + 1.2);
       const pushFactor = options.solidActors ? 1.02 : 0.72;
@@ -595,6 +661,7 @@ export class CollisionWorld {
           || a.ridingBus
           || a.boardingBus
         ) continue;
+        if (options.knockPedestrians && (pedestrian(a) || Math.abs((a.z ?? 0) - (options.vehicleZ ?? 0)) > 1.6)) continue;
         const dx = x - a.x;
         const dy = y - a.y;
         const minDist = radius + (a.radius ?? 0.34);
@@ -688,7 +755,10 @@ export class CollisionWorld {
         accNx += res.normal[0];
         accNy += res.normal[1];
         if (hits.length < 24) hits.push(...res.hits.slice(0, 24 - hits.length));
-        if (res.hitActors?.length && hitActors.length < 4) hitActors.push(...res.hitActors);
+        for (const h of res.hitActors ?? []) {
+          if (hitActors.length >= 8) break;
+          if (!hitActors.some(prev => prev.actor === h.actor)) hitActors.push(h);
+        }
       }
     }
 
@@ -866,7 +936,8 @@ export class CollisionWorld {
     const sy = Number.isFinite(y) ? y : this.fallback.y;
     const allowOutside = Boolean(options.allowOutsideBoundary || (this.boundary && !this.isInsideBoundary(sx, sy)));
     const safeOpts = allowOutside ? { allowOutsideBoundary: true } : {};
-    if (this.isSafe(sx, sy, safeMargin, safeOpts)) return { x: sx, y: sy, changed: false, distance: 0, margin: safeMargin };
+    const valid = (x, y) => this.isSafe(x, y, safeMargin, safeOpts) && (!options.accept || options.accept(x, y));
+    if (valid(sx, sy)) return { x: sx, y: sy, changed: false, distance: 0, margin: safeMargin };
 
     const angles = 24;
     const step = 0.75;
@@ -877,7 +948,7 @@ export class CollisionWorld {
         const angle = phase + (i * Math.PI * 2) / angles;
         const cx = sx + Math.cos(angle) * radius;
         const cy = sy + Math.sin(angle) * radius;
-        if (this.isSafe(cx, cy, safeMargin, safeOpts)) {
+        if (valid(cx, cy)) {
           return { x: cx, y: cy, changed: true, distance: radius, margin: safeMargin };
         }
       }

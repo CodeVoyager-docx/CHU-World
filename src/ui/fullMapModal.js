@@ -20,6 +20,7 @@ export class FullMapModal {
     this.filter = 'all';
     this.query = '';
     this.selectedSite = null;
+    this.selectedSearchItem = null;
     this.selectedStation = null;
     this.hoverSite = null;
     this.stations = this.model.stations;
@@ -66,6 +67,7 @@ export class FullMapModal {
   }
 
   setCanTeleport(allowed) {
+    if (this.canTeleport === Boolean(allowed)) return;
     this.canTeleport = Boolean(allowed);
     if (this.isOpen) this._renderSide();
   }
@@ -176,7 +178,7 @@ export class FullMapModal {
       this.query = this.searchInput.value.trim();
       this._renderSearchResults();
     });
-    this.searchInput.addEventListener('focus', () => { if (this.query) this._renderSearchResults(); });
+    this.searchInput.addEventListener('focus', () => this._renderSearchResults());
     this.searchInput.addEventListener('keydown', e => {
       if (e.key === 'Escape') {
         // P2-07：搜索框展开结果下拉时按 Esc 先收下拉并失焦，不冒泡直接关闭大地图
@@ -188,10 +190,20 @@ export class FullMapModal {
           return;
         }
       }
+      if (e.isComposing || !['ArrowUp', 'ArrowDown', 'Enter'].includes(e.key)) return;
+      e.preventDefault();
+      if (this.searchResultsEl.hidden) this._renderSearchResults();
+      const rows = this.searchResultsEl.querySelectorAll('button');
+      if (!rows.length) return;
       if (e.key === 'Enter') {
-        const first = this.searchResultsEl.querySelector('button');
-        first?.click();
+        this._selectSearchResult(Math.max(0, this.highlight));
+        return;
       }
+      rows[this.highlight]?.classList.remove('is-selected');
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      this.highlight = ((this.highlight < 0 && step < 0 ? 0 : this.highlight) + step + rows.length) % rows.length;
+      rows[this.highlight].classList.add('is-selected');
+      rows[this.highlight].scrollIntoView({ block: 'nearest' });
     });
     this.searchResultsEl.addEventListener('click', e => {
       const btn = e.target.closest('[data-map-search]');
@@ -229,7 +241,7 @@ export class FullMapModal {
     this._renderSide();
     this._render();
     this.lastOpenMs = Math.round((performance.now() - t0) * 10) / 10;
-    if (options.focusSearch) setTimeout(() => this.searchInput.focus(), 40);
+    if (options.focusSearch) this.searchInput.focus();
   }
 
   close() {
@@ -281,6 +293,7 @@ export class FullMapModal {
         }
         if (this.filter !== 'bikes' && this.selectedStation) { this.selectedStation = null; }
         this.selectedSite = null;
+        this.selectedSearchItem = null;
         this._renderFilters();
         this._renderSide();
         if (this.filter !== 'all' && this.filter !== 'shuttle') {
@@ -352,6 +365,22 @@ export class FullMapModal {
       `;
       return;
     }
+    if (this.selectedSearchItem) {
+      const { site, name, subtitle, typeLabel } = this.selectedSearchItem;
+      const disabled = this.canTeleport ? '' : ' disabled';
+      const button = (action, label, style) =>
+        `<button type="button" class="${style}-button" data-map-action="${action}" data-key="${escapeHtml(site.id)}"${disabled}>${label}</button>`;
+      this.sideCard.innerHTML = `
+        <span class="side-eyebrow">${escapeHtml(typeLabel)}</span>
+        <h3>${escapeHtml(name)}</h3>
+        <p>${escapeHtml(subtitle || site.name)}</p>
+        <div class="map-side-actions">
+          ${button('teleport', this.canTeleport ? '传送至楼外' : '下车后可传送', 'secondary')}
+          ${this.index.getIndoorAccess(site.id)
+            ? button('indoor-stop', this.canTeleport ? '进入该室内点位' : '下车后可进楼', 'primary') : ''}
+        </div>`;
+      return;
+    }
     if (this.selectedSite) {
       const site = this.selectedSite;
       this.sideCard.innerHTML = renderSiteCard(site, {
@@ -378,12 +407,15 @@ export class FullMapModal {
 
   _handleSideAction(action, key) {
     const site = this.index.byId.get(key);
-    if (!site) return;
+    if (!site || (!this.canTeleport && action !== 'locate')) return;
     if (action === 'teleport') {
       if (this.canTeleport) this.close();
       this.callbacks.onTeleport?.({ x: site.x, y: site.y, label: site.name, siteId: site.id });
-    } else if (action === 'indoor') {
-      const ok = this.callbacks.onEnterIndoor?.(site.id, { source: 'ui' });
+    } else if (action === 'indoor' || action === 'indoor-stop') {
+      const item = action === 'indoor-stop' ? this.selectedSearchItem : null;
+      if (action === 'indoor-stop' && item?.site !== site) return;
+      const stop = item ? { ...item.stop, stopName: item.stop?.name ?? item.name } : null;
+      const ok = this.callbacks.onEnterIndoor?.(site.id, stop, { source: 'ui' });
       if (ok !== false) this.close();
     } else if (action === 'locate') {
       this._centerOn(site.x, site.y, 1.8);
@@ -401,6 +433,7 @@ export class FullMapModal {
     const site = this.index.byId.get(id);
     if (!site) return false;
     this.selectedStation = null;
+    this.selectedSearchItem = null;
     this.selectedSite = site;
     if (center) this._centerOn(site.x, site.y, 1.9);
     else this._render();
@@ -408,7 +441,8 @@ export class FullMapModal {
     return true;
   }
 
-  _selectSite(site) {
+  _selectSite(site, item = null) {
+    this.selectedSearchItem = item;
     this.selectedSite = site;
     this.selectedStation = null;
     this._renderSide();
@@ -417,6 +451,7 @@ export class FullMapModal {
 
   _selectStation(station) {
     this.selectedSite = null;
+    this.selectedSearchItem = null;
     this.selectedStation = station;
     this._renderSide();
     this._render();
@@ -439,6 +474,7 @@ export class FullMapModal {
       }
       if (bestStop) {
         this.selectedSite = null;
+        this.selectedSearchItem = null;
         this.selectedStation = null;
         this._centerOn(bestStop.stop.x, bestStop.stop.y, 2.0);
         this.sideCard.innerHTML = `
@@ -475,21 +511,13 @@ export class FullMapModal {
   }
 
   _renderSearchResults() {
-    const q = this.query.trim();
-    if (!q) {
-      this.searchResultsEl.hidden = true;
-      this.searchResultsEl.innerHTML = '';
-      this._searchItems = [];
-      return;
-    }
-    const nq = q.toLowerCase();
-    const wantsBike = /(7ma|单车|共享|小蓝车|停放|车棚)/.test(nq);
-    const stationMatches = this.stations
-      .filter(st => `${st.name} ${st.short} 7ma 单车 共享单车 小蓝车`.toLowerCase().includes(nq))
-      .slice(0, 4)
-      .map(st => ({ type: 'station', station: st, name: st.name, typeLabel: '7MA 停放点', subtitle: `${st.bikes ?? 2} 辆小蓝车 · 点击定位` }));
-    const siteMatches = this.index.search(q, 10).map(item => ({ type: 'search', item, name: item.name, typeLabel: item.typeLabel, subtitle: item.subtitle }));
-    this._searchItems = (wantsBike ? [...stationMatches, ...siteMatches] : [...siteMatches, ...stationMatches]).slice(0, 12);
+    const q = this.query.trim().toLowerCase();
+    this.highlight = -1;
+    const stations = this.stations
+      .filter(st => (st.name + ' ' + st.short + ' 7ma 共享单车 小蓝车 停放点 车棚').toLowerCase().includes(q))
+      .map(st => ({ type: 'station', station: st, name: st.name, typeLabel: '7MA 停放点', subtitle: st.short }));
+    const matches = this.index.search(q, 34);
+    this._searchItems = [...matches, ...stations].slice(0, 40);
     if (!this._searchItems.length) {
       this.searchResultsEl.innerHTML = '<div class="map-search-result"><strong>没有匹配的校园点位</strong><small>试试“图书馆 / 食堂 / 宿舍 / 1951 / 7MA”</small></div>';
       this.searchResultsEl.hidden = false;
@@ -508,28 +536,24 @@ export class FullMapModal {
     const row = this._searchItems?.[index];
     if (!row) return;
     this.searchResultsEl.hidden = true;
+    this.searchInput.blur();
+    if (this.filter !== 'all') {
+      this.filter = 'all';
+      this._renderFilters();
+    }
     if (row.type === 'station') {
       this._centerOn(row.station.x ?? row.station.safeX, row.station.y ?? row.station.safeY, 2.1);
       this._selectStation(row.station);
       return;
     }
-    const item = row.item;
-    if (item?.type === 'landmark') {
+    if (row.type === 'landmark') {
       if (this.canTeleport) this.close();
-      this.callbacks.onTeleport?.({ x: item.x, y: item.y, yaw: item.yaw, label: item.name });
+      this.callbacks.onTeleport?.({ x: row.x, y: row.y, yaw: row.yaw, label: row.name });
       return;
     }
-    if (item?.stop?.id === 'LUCKIN') {
-      const ok = this.callbacks.onEnterIndoor?.(item.buildingKey, { ...item.stop, stopName: item.stop.name });
-      if (ok !== false) this.close();
-      return;
-    }
-    if (row.item?.type === 'site' && row.item.site) {
-      this._centerOn(row.item.site.x, row.item.site.y, 2.0);
-      this._selectSite(row.item.site);
-    } else if (row.item?.site) {
-      this._centerOn(row.item.site.x, row.item.site.y, 2.0);
-      this._selectSite(row.item.site);
+    if (row.site) {
+      this._centerOn(row.site.x, row.site.y, 2);
+      this._selectSite(row.site, row.type === 'site' ? null : row);
     }
   }
 

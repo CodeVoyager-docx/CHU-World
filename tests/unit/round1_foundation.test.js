@@ -143,7 +143,7 @@ describe('U-27 / U-09 / P3-08 单一版本源 2.0.0 与更新日志防 XSS', () 
   it('APP_VERSION 与 package.json 版本一致且更新记录首项为 2.0.0', () => {
     expect(APP_VERSION).toBe('2.0.0');
     expect(pkg.version).toBe(APP_VERSION);
-    expect(CHANGELOG_ENTRIES[0].version).toBe('2.0.0');
+    expect(CHANGELOG_ENTRIES[0]).toMatchObject({ version: '2.0.0', tag: '2.0版', date: '正式版' });
     expect(CHANGELOG_ENTRIES[0].defaultOpen).toBe(true);
     expect(CHANGELOG_ENTRIES[1].version).toBe('1.0.0');
     expect(CHANGELOG_ENTRIES[1].defaultOpen).toBe(false);

@@ -136,15 +136,167 @@ export function createPlayerState(x = 0, y = 0, z = 0, heading = 0) {
   };
 }
 
+const launchMinSpeed = 6;
+const rampGravity = 14;
+
+export function vehicleBlocked(state, collision, footprints = CAR_FOOTPRINTS) {
+  if (!collision) return false;
+  const sh = Math.sin(state.heading), ch = Math.cos(state.heading);
+  return footprints.some(({ offset, r }) => {
+    const x = state.x + offset * sh, y = state.y + offset * ch;
+    return collision.containsBuilding?.(x, y) || collision.containsWater?.(x, y)
+      || collision.resolvePoint?.(x, y, r, ['building', 'water'], state.z, {
+        ignoreActors: true, useFullBuildings: true, height: footprints === SHUTTLE_FOOTPRINTS ? 2.3 : 1.6,
+      })?.hit;
+  });
+}
+
+export function rescueVehicle(state, collision, elevation, footprints) {
+  const radius = footprints === BIKE_FOOTPRINTS ? 1 : footprints === SHUTTLE_FOOTPRINTS ? 2.4 : 2;
+  const heading = Number.isFinite(state.heading) ? state.heading : 0;
+  const floor = (x, y) => elevation?.trackHeight?.(x, y) ?? groundHeight(elevation, x, y, 0, 0);
+  const safe = collision?.findNearestSafeGround?.(state.x, state.y, radius, {
+    allowOutsideBoundary: true,
+    accept: (x, y) => !vehicleBlocked({ x, y, heading, z: floor(x, y) }, collision, footprints),
+  });
+  const x = safe?.x ?? (Number.isFinite(state.x) ? state.x : 0);
+  const y = safe?.y ?? (Number.isFinite(state.y) ? state.y : 0);
+  const z = floor(x, y);
+  const create = footprints === BIKE_FOOTPRINTS ? createBikeState : createCarState;
+  Object.assign(state, create(x, y, Number.isFinite(z) ? z : 0, heading));
+}
+
+function watchVehicle(state, forward, dt) {
+  const speed = Math.abs(state.speed);
+  const moved = Math.hypot(state.x - state.watchX, state.y - state.watchY);
+  if (state.vehicleStuck && moved < 0.8 && speed < 1.2 && state.onGround) return;
+  state.vehicleStuck = false;
+  if (!state.onGround || Math.abs(forward) <= 0.1 || moved >= 0.35 || speed >= 0.4) {
+    state.watchX = state.x;
+    state.watchY = state.y;
+    state.stillTime = 0;
+  } else {
+    state.stillTime += dt;
+    if (state.stillTime >= 3 - 1e-8) state.vehicleStuck = true;
+  }
+}
+
+function stepVehicleHeight(state, forward, dt, collision, elevation, footprints, ghost = false) {
+  const { x, y, z, speed, heading } = state;
+  state.launched = false;
+  state.landed = false;
+  const track = elevation?.trackHeight?.(x, y);
+  const onTrack = Number.isFinite(track);
+  const penetrating = !onTrack && (ghost || state.stuntInvincible)
+    && (collision?.containsBuilding?.(x, y) || collision?.containsWater?.(x, y));
+  const ref = penetrating || state.stuntInvincible ? 0 : z;
+  const ground = (px, py) => groundHeight(elevation, px, py, ref, ref);
+  let floor = onTrack ? track : penetrating ? 0.08 : ground(x, y);
+  let pitch = 0, lean = 0;
+  if (state.onGround && !penetrating && (onTrack || footprints === CAR_FOOTPRINTS)) {
+    const s = Math.sin(heading), c = Math.cos(heading);
+    const sample = (a, b) => {
+      const px = x + a * s + b * c, py = y + a * c - b * s;
+      return onTrack ? elevation.trackHeight(px, py) ?? 0 : ground(px, py);
+    };
+    const front = sample(1, 0), rear = sample(-1, 0);
+    pitch = clamp(Math.atan2(front - rear, 2), -0.62, 0.62);
+    if (footprints === CAR_FOOTPRINTS) lean = clamp(Math.atan2(sample(0, -1) - sample(0, 1), 2), -0.65, 0.65);
+    if (onTrack) {
+      floor = Math.max(track, (front + 2 * track + rear) / 4);
+      // 连续坡顶在高帧率下每步只下降几厘米，使用前后轮的坡度过零判断。
+      if (speed >= launchMinSpeed && state.pitch > 0.11 && pitch <= 0 && track > 1) {
+        state.onGround = false;
+        state.stuntInvincible = true;
+        state.launched = true;
+        state.rampLaunchSpeed = speed;
+        state.vz = speed * clamp(0.44 + state.pitch * 0.24, 0.46, 0.56);
+        state.z = Math.max(z, floor);
+      }
+    }
+  }
+  if (state.onGround) {
+    if (penetrating) state.z += (floor - z) * Math.min(1, dt * 10);
+    else if (floor < z - 0.6) state.onGround = false;
+    else state.z = floor;
+  }
+  if (!state.onGround) {
+    state.vz += (state.stuntInvincible ? -rampGravity : PHYSICS.BIKE_GRAVITY) * dt;
+    state.z += state.vz * dt;
+    if (state.z <= floor && (state.vz <= 0 || onTrack)) {
+      state.z = floor;
+      state.vz = 0;
+      state.onGround = true;
+      state.jumpCount = 0;
+      state.landed = true;
+    } else {
+      pitch = clamp(Math.atan2(state.vz, Math.max(Math.abs(speed), 6)), -0.45, 0.42);
+    }
+  }
+  state.airborne = !state.onGround;
+  state.pitch += (pitch - state.pitch) * (1 - Math.exp(-16 * dt));
+  if (footprints !== BIKE_FOOTPRINTS) state.lean += (lean - state.lean) * (1 - Math.exp(-13 * dt));
+  if (state.stuntInvincible && state.onGround) {
+    if (!vehicleBlocked(state, collision, footprints)) {
+      state.stuntInvincible = false;
+      state.escapeTime = 0;
+    } else if ((state.escapeTime += dt) >= 1.5) {
+      rescueVehicle(state, collision, elevation, footprints);
+    }
+  }
+  if (!Number.isFinite(state.x + state.y + state.z + state.speed + state.heading + state.vz + state.pitch + state.lean)) {
+    rescueVehicle(state, collision, elevation, footprints);
+  }
+  watchVehicle(state, forward, dt);
+  state.speedKmh = Math.abs(state.speed) * 3.6;
+}
+
+// 同一批接触共用撞前参考速度，避免在密集人群中逐人相乘直至停车。
+function pedestrianContact(state, collision, footprints, travel, dt, ghost, isShuttle, rate, limit) {
+  state.knockAge += dt;
+  if (ghost || state.stuntInvincible) state.knockDebt = 0;
+  else if (state.knockAge > 0.35) {
+    const remaining = Math.max(0, 1.35 - state.knockAge);
+    state.knockDebt *= remaining / Math.min(1, remaining + dt);
+  }
+  const hits = state.stuntInvincible || !state.onGround || Math.abs(travel) < 1e-6
+    ? [] : collision?.collectPedestrians?.(state, footprints, isShuttle, travel) ?? [];
+  if (ghost) state.knockedActors = hits;
+  else for (const h of hits) {
+    if (state.hitActors.length >= 8) break;
+    state.hitActors.push(h);
+  }
+  const speed = Math.abs(state.speed);
+  if (hits.length && speed >= 2.2 && !ghost) {
+    state.knockRefSpeed = state.knockAge < 4 ? Math.max(speed, state.knockRefSpeed) : speed;
+    state.knockDebt = Math.min(limit, state.knockDebt + rate * (hits.length + 1) / 2);
+    state.knockAge = 0;
+  }
+  state.knockHold = Math.max(0, 0.35 - state.knockAge);
+  const debt = state.knockDebt;
+  if (debt > 0) {
+    const ref = state.knockRefSpeed;
+    const cap = Math.max(ref * (1 - debt), Math.min(ref, 5.7));
+    state.speed = Math.sign(state.speed) * Math.min(speed, cap);
+  }
+}
+
+function vehicleMotion(x, y) {
+  return {
+    vz: 0, onGround: true, airborne: false, pitch: 0, lean: 0, rampLaunchSpeed: 0,
+    stuntInvincible: false, escapeTime: 0, launched: false, landed: false,
+    watchX: x, watchY: y, stillTime: 0, vehicleStuck: false,
+    knockDebt: 0, knockRefSpeed: 0, knockHold: 0, knockAge: 4, knockedActors: [],
+  };
+}
+
 export function createBikeState(x = 0, y = 0, z = 0, heading = 0) {
   return {
     x, y, z,
     speed: 0,
     heading,
-    lean: 0,
+    ...vehicleMotion(x, y),
     steer: 0,
-    vz: 0,
-    onGround: true,
     jumpCount: 0,
     sprintEnergy: 1,
     boosting: false,
@@ -158,7 +310,6 @@ export function createBikeState(x = 0, y = 0, z = 0, heading = 0) {
     hitActors: [],
     impactStrength: 0,
     jumped: false,
-    landed: false,
     speedKmh: 0,
   };
 }
@@ -168,6 +319,7 @@ export function createCarState(x = 0, y = 0, z = 0, heading = 0) {
     x, y, z,
     speed: 0,
     heading,
+    ...vehicleMotion(x, y),
     steer: 0,
     braking: false,
     boosting: false,
@@ -286,15 +438,10 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
       const roof = typeof options.rooftopFloorSampler === 'function'
         ? options.rooftopFloorSampler(state.x, state.y, state.z, prevZ)
         : null;
-      if (Number.isFinite(roof) && Number.isFinite(elevZ)) {
-        landingZ = Math.max(roof, elevZ);
-      } else if (Number.isFinite(roof)) {
-        landingZ = roof;
-      } else if (Number.isFinite(elevZ)) {
-        landingZ = elevZ;
-      } else {
-        landingZ = 0;
-      }
+      const deck = collision?.sampleVehicleDeckHeight?.(state.x, state.y);
+      landingZ = Math.max(Number.isFinite(roof) ? roof : -Infinity, Number.isFinite(elevZ) ? elevZ : -Infinity,
+        Number.isFinite(deck) && deck <= prevZ + 0.55 ? deck : -Infinity);
+      if (!Number.isFinite(landingZ)) landingZ = 0;
     }
     if (Number.isFinite(landingZ) && !flyUp && state.z <= landingZ + 0.14 && (flyDown || prevZ > landingZ + 0.18)) {
       state.z = landingZ;
@@ -303,6 +450,7 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
       state.jumpCount = 0;
       state.takeoffZ = landingZ;
       state.flying = false;
+      state.onVehicleDeck = landingZ === collision?.sampleVehicleDeckHeight?.(state.x, state.y);
       state.flightExited = true;
       state.landed = true;
       // P2-15：室外飞行落地若困入非开放封闭建筑空壳（z < 2.0），自动推出至最近安全地面
@@ -381,6 +529,7 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
   const moveOpts = isAirborne
     ? { ...options, excludeLayer: options.excludeLayer ?? 'bush', skipRailings: true, allowWaterEntry: Boolean(options.allowJumpIntoWater), takeoffZ: state.takeoffZ, height: state.capsuleHeight }
     : { ...options, excludeLayer: options.excludeLayer ?? 'bush', height: state.capsuleHeight };
+  moveOpts.playerDeck = !options.indoorFloorSampler;
   const result = moveAgainstCollision(state, state.vx * dt, state.vy * dt, PHYSICS.PLAYER_RADIUS, collision, moveOpts);
   // 关键修复：仅剥离朝墙法向的速度分量，严禁使用 (newX - oldX) / dt 反算导致东门等处把人弹飞！
   if (result.hit) {
@@ -435,8 +584,12 @@ export function stepWalk(state, input = {}, dtRaw = 1 / 60, collision = null, el
     groundZ = options.floorZ;
   } else {
     groundZ = groundHeight(elevation, state.x, state.y, state.z, prevZ);
+    const deck = collision?.sampleVehicleDeckHeight?.(state.x, state.y);
+    const leavingDeck = state.onVehicleDeck;
+    if (Number.isFinite(deck) && deck <= state.z + (leavingDeck ? 0.85 : 0.14)) groundZ = Math.max(groundZ, deck);
+    state.onVehicleDeck = groundZ === deck;
     // 仅保护低台阶和护栏。屋顶边缘允许走落，由下方通用重力与滞空计时接管。
-    if (state.onGround && !input.jumpPressed && state.z > 1.25 && state.z < 3.8 && groundZ < state.z - 0.95) {
+    if (!leavingDeck && state.onGround && !input.jumpPressed && state.z > 1.25 && state.z < 3.8 && groundZ < state.z - 0.95) {
       state.x = prevX;
       state.y = prevY;
       state.vx = 0;
@@ -497,7 +650,10 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
   state.wallHit = false;
   state.impactStrength = 0;
   state.hitActors = [];
+  state.knockedActors = [];
   if (!dt) return state;
+  const flying = state.stuntInvincible && !state.onGround;
+  const airHeading = state.heading;
 
   const isEbike = Boolean(input.isEbike);
   const customMaxMs = Number.isFinite(input.maxSpeedKmh) ? (input.maxSpeedKmh / 3.6) : null;
@@ -518,7 +674,7 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
   state.braking = forward < -0.05 && state.speed > 0.25;
   state.sprintEnergy = 1;
 
-  if (forward > 0.05) {
+  if (forward > 0.05 && state.speed <= cap) {
     if (state.speed < 0) state.speed = Math.min(0, state.speed + PHYSICS.BIKE_BRAKE * dt);
     else {
       const accel = canSprint ? sprintAccel : baseAccel;
@@ -528,7 +684,7 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
   } else if (forward < -0.05) {
     if (state.speed > 0.25) state.speed = Math.max(0, state.speed - PHYSICS.BIKE_BRAKE * dt);
     else state.speed = Math.max(-PHYSICS.BIKE_REVERSE_SPEED, state.speed - 11.0 * dt);
-  } else {
+  } else if (forward <= 0.05) {
     const drag = (1.35 + 0.035 * state.speed * state.speed) * dt;
     if (Math.abs(state.speed) <= drag) state.speed = 0;
     else state.speed -= Math.sign(state.speed) * drag;
@@ -556,11 +712,15 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
     state.jumped = true;
   }
 
-  const prevZ = state.z;
+  if (flying) {
+    state.speed = state.rampLaunchSpeed;
+    state.heading = airHeading;
+  }
   const dirX = Math.sin(state.heading);
   const dirY = Math.cos(state.heading);
-  const result = moveAgainstCollision(state, dirX * state.speed * dt, dirY * state.speed * dt, 0.34, collision, {
-    height: 1.55,
+  const travel = state.speed * dt;
+  const result = moveAgainstCollision(state, dirX * travel, dirY * travel, 0.34, state.stuntInvincible ? null : collision, {
+    height: 1.55, knockPedestrians: true, vehicleZ: state.z,
     footprints: BIKE_FOOTPRINTS,
   });
   if (result.hit) {
@@ -583,31 +743,10 @@ export function stepBike(state, input = {}, dtRaw = 1 / 60, collision = null, el
     }
   }
 
-  const groundZ = groundHeight(elevation, state.x, state.y, state.z, prevZ);
-  if (state.onGround) {
-    if (groundZ < state.z - 0.6) {
-      state.onGround = false;
-      state.vz = 0;
-    } else {
-      state.z = groundZ;
-      state.vz = 0;
-    }
-  }
-  if (!state.onGround) {
-    state.vz += PHYSICS.BIKE_GRAVITY * dt;
-    state.z += state.vz * dt;
-    if (state.z <= groundZ && state.vz <= 0) {
-      state.z = groundZ;
-      state.vz = 0;
-      state.onGround = true;
-      state.jumpCount = 0;
-      state.landed = true;
-    }
-  }
-
+  pedestrianContact(state, collision, BIKE_FOOTPRINTS, travel, dt, false, false, isEbike ? 0.14 : 0.18, isEbike ? 0.30 : 0.35);
+  stepVehicleHeight(state, forward, dt, collision, elevation, BIKE_FOOTPRINTS);
   if (!isEbike) state.crankAngle += (state.speed === 0 ? 0 : state.speed / 0.42) * dt;
   state.wheelAngle += (state.speed / 0.34) * dt;
-  state.speedKmh = Math.abs(state.speed) * 3.6;
   return state;
 }
 
@@ -617,7 +756,11 @@ export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, ele
   state.wallHit = false;
   state.impactStrength = 0;
   state.hitActors = [];
+  state.knockedActors = [];
   if (!dt) return state;
+  const flying = state.stuntInvincible && !state.onGround;
+  const airHeading = state.heading;
+  const footprints = input.isShuttle ? SHUTTLE_FOOTPRINTS : CAR_FOOTPRINTS;
 
   const forward = clamp1(input.forward ?? 0);
   const steerInput = clamp1(input.steer ?? 0);
@@ -636,13 +779,13 @@ export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, ele
   state.braking = forward < -0.05 && state.speed > 0.3;
   state.boosting = wantsSprint && forward > 0.05 && state.speed > baseMax * 0.72;
 
-  if (forward > 0.05) {
+  if (forward > 0.05 && state.speed <= cap) {
     if (state.speed < 0) state.speed = Math.min(0, state.speed + PHYSICS.CAR_BRAKE * dt);
     else state.speed = Math.min(cap, state.speed + accel * dt);
   } else if (forward < -0.05) {
     if (state.speed > 0.3) state.speed = Math.max(0, state.speed - PHYSICS.CAR_BRAKE * dt);
     else state.speed = Math.max(-PHYSICS.CAR_REVERSE_SPEED, state.speed - 12.0 * dt);
-  } else {
+  } else if (forward <= 0.05) {
     const drag = (1.8 + 0.028 * state.speed * state.speed) * dt;
     if (Math.abs(state.speed) <= drag) state.speed = 0;
     else state.speed -= Math.sign(state.speed) * drag;
@@ -659,43 +802,21 @@ export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, ele
     state.heading += state.steer * turnScale * dt * Math.sign(state.speed);
   }
 
-  const prevZ = state.z;
+  if (flying) {
+    state.speed = state.rampLaunchSpeed;
+    state.heading = airHeading;
+  }
   const dirX = Math.sin(state.heading);
   const dirY = Math.cos(state.heading);
-  // Round 9 (#1 & #9)：小白通勤车默认开启无敌穿墙穿人模式；普通汽车按 X 自由开关，关闭后立刻恢复全量建筑+NPC 碰撞
-  const invincible = Boolean(isShuttle ? input.invincible !== false : input.invincible);
-  if (invincible) {
-    state.x += dirX * state.speed * dt;
-    state.y += dirY * state.speed * dt;
-    state.wallHit = false;
-    state.boundaryHit = false;
-    state.waterHit = false;
-    state.actorHit = false;
-    state.impactStrength = 0;
-    state.hitActors = [];
-    const inBuildingOrWater = Boolean(
-      collision?.containsBuilding?.(state.x, state.y)
-      || collision?.containsWater?.(state.x, state.y),
-    );
-    if (inBuildingOrWater) {
-      // 无敌穿墙严格贴地平稳过渡，严禁沿室内楼板/屋顶逐帧爬高（防取消无敌后卡在半空跳过地面碰撞）
-      const targetZ = 0.08;
-      state.z = prevZ + (targetZ - prevZ) * Math.min(1, dt * 10);
-    } else {
-      const groundBaseZ = Math.min(Number.isFinite(prevZ) ? prevZ : 0, 0.55);
-      state.z = groundHeight(elevation, state.x, state.y, groundBaseZ, groundBaseZ);
-    }
-    state.speedKmh = Math.abs(state.speed) * 3.6;
-    return state;
-  }
-
-  const result = moveAgainstCollision(state, dirX * state.speed * dt, dirY * state.speed * dt, isShuttle ? 1.06 : PHYSICS.CAR_RADIUS, collision, {
-    height: isShuttle ? 2.3 : 1.6,
-    useBvh: true,
-    useFullBuildings: true,
-    solidActors: true,
-    footprints: isShuttle ? SHUTTLE_FOOTPRINTS : CAR_FOOTPRINTS,
-  });
+  const ghost = isShuttle ? input.invincible !== false : Boolean(input.invincible);
+  const skip = ghost || state.stuntInvincible;
+  const travel = state.speed * dt;
+  state.actorHit = state.boundaryHit = state.waterHit = false;
+  const result = moveAgainstCollision(state, dirX * travel, dirY * travel,
+    isShuttle ? 1.06 : PHYSICS.CAR_RADIUS, skip ? null : collision, {
+      height: isShuttle ? 2.3 : 1.6, useBvh: true, useFullBuildings: true,
+      solidActors: true, knockPedestrians: true, vehicleZ: state.z, footprints,
+    });
   if (result.hit) {
     state.wallHit = true;
     const [nx, ny] = result.normal ?? [0, 0];
@@ -715,8 +836,8 @@ export function stepCar(state, input = {}, dtRaw = 1 / 60, collision = null, ele
     }
   }
 
-  state.z = groundHeight(elevation, state.x, state.y, state.z, prevZ);
-  state.speedKmh = Math.abs(state.speed) * 3.6;
+  pedestrianContact(state, collision, footprints, travel, dt, ghost, isShuttle, 0.10, 0.25);
+  stepVehicleHeight(state, forward, dt, collision, elevation, footprints, ghost);
   return state;
 }
 

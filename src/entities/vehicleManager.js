@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { ensureAudioContext, playEffectTone } from '../audio.js';
 import { BIKE_FOOTPRINTS, CAR_FOOTPRINTS } from '../physics/movement.js';
 import {
-  ARCHETYPE_DIMS,
+  getCar3dProfile,
   CAR_CATALOG,
   EBIKE_CATALOG,
   createCatalogCarMesh,
@@ -18,10 +18,11 @@ import {
   createMergedStaticEbikeMesh,
 } from './vehicleCatalog.js';
 
-function getCarObbHalfExtents(spec) {
-  const d = ARCHETYPE_DIMS[spec?.archetype];
-  if (d) return { halfW: d.w * 0.5, halfL: d.l * 0.5 };
-  return { halfW: 0.96, halfL: 2.24 };
+function registerCar(collision, id, car, spec, layer) {
+  const profile = getCar3dProfile(spec, car.z ?? 0, car.scale ?? 1);
+  const obs = collision?.setObbObstacle?.(id, car.x, car.y, profile.halfW, profile.halfL,
+    car.heading ?? 0, true, layer);
+  if (obs) obs.profile3d = profile;
 }
 
 let sharedGlowTex = null;
@@ -98,8 +99,7 @@ export class VehicleManager {
       const spec = CAR_CATALOG[i % CAR_CATALOG.length];
       car.catalogSpec = spec;
       car.name = spec.name;
-      const ext = getCarObbHalfExtents(spec);
-      this.collision?.setObbObstacle?.(car.id, car.x, car.y, ext.halfW, ext.halfL, car.heading ?? 0, true, 'car');
+      registerCar(this.collision, car.id, car, spec, 'car');
       if (this.scene && this.renderer?.setStaticVehicleVisible) {
         this.renderer.setStaticVehicleVisible(car, false);
         const proxy = createMergedStaticCarMesh(spec, `${spec.name} (停放)`);
@@ -193,6 +193,19 @@ export class VehicleManager {
     const s = Math.max(0.15, Math.min(1, strength));
     playEffectTone(ctx, ctx.currentTime, {
       freq: 125 + s * 40, sweep: [[48, 0.12]], volume: 0.08 * s, peak: 0.012, end: 0.14, stop: 0.15,
+    });
+  }
+
+  playNpcKnockSound(speedRatio) {
+    const now = performance.now();
+    if (now < this.nextKnockAt) return;
+    this.nextKnockAt = now + 280;
+    const ctx = this._ensureAudio();
+    if (!ctx) return;
+    const volume = 0.045 + 0.04 * speedRatio;
+    playEffectTone(ctx, ctx.currentTime, { freq: 180, sweep: [[64, 0.13]], volume, peak: 0.01, end: 0.16 });
+    playEffectTone(ctx, ctx.currentTime, {
+      type: 'triangle', freq: 410, sweep: [[210, 0.17]], volume: 0.018, start: 0.04, peak: 0.06, end: 0.2,
     });
   }
 
@@ -303,7 +316,7 @@ export class VehicleManager {
     const out = [];
     const pushRec = rec => {
       if (!rec || rec.returned) return;
-      const ext = rec.kind === 'car' ? getCarObbHalfExtents(rec.catalogSpec) : { halfW: 0.36, halfL: 0.92 };
+      const ext = rec.kind === 'car' ? getCar3dProfile(rec.catalogSpec, rec.z, rec.scale) : { halfW: 0.36, halfL: 0.92 };
       out.push({
         id: rec.id,
         kind: rec.kind,
@@ -558,22 +571,7 @@ export class VehicleManager {
     rec.z = state.z;
     rec.heading = state.heading;
     rec.steer = Number(state.steer) || 0;
-    let lean = rec.kind === 'bike' ? (state.lean ?? 0) : 0;
-    let pitch = 0;
-    if (rec.kind === 'car' && this.elevation?.sample) {
-      const fx = Math.sin(rec.heading), fy = Math.cos(rec.heading);
-      const rx = Math.cos(rec.heading), ry = -Math.sin(rec.heading);
-      const zFront = this.elevation.sample(rec.x + fx * 1.6, rec.y + fy * 1.6, rec.z);
-      const zBack = this.elevation.sample(rec.x - fx * 1.6, rec.y - fy * 1.6, rec.z);
-      const zRight = this.elevation.sample(rec.x + rx * 0.95, rec.y + ry * 0.95, rec.z);
-      const zLeft = this.elevation.sample(rec.x - rx * 0.95, rec.y - ry * 0.95, rec.z);
-      pitch = Math.max(-0.65, Math.min(0.65, Math.atan2(zFront - zBack, 3.2)));
-      lean = Math.max(-0.65, Math.min(0.65, Math.atan2(zLeft - zRight, 1.9)));
-      rec.pitch = (rec.pitch ?? 0) + (pitch - (rec.pitch ?? 0)) * 0.28;
-      rec.lean = (rec.lean ?? 0) + (lean - (rec.lean ?? 0)) * 0.28;
-      pitch = rec.pitch;
-      lean = rec.lean;
-    }
+    const { lean = 0, pitch = 0 } = state;
     rec.live.setPose(rec.x, rec.y, rec.z, rec.heading, lean, rec.scale, pitch, rec.steer);
     rec.holder.position.set(rec.x, rec.y, rec.z);
     rec.holder.rotation.set(pitch, lean, -rec.heading, 'ZXY');
@@ -719,8 +717,8 @@ export class VehicleManager {
       this.collision.removeObstacle?.(obsId);
       return;
     }
-    const ext = rec.kind === 'car' ? getCarObbHalfExtents(rec.catalogSpec) : { halfW: 0.36, halfL: 0.92 };
-    this.collision.setObbObstacle?.(obsId, rec.x, rec.y, ext.halfW, ext.halfL, rec.heading, true, 'parked');
+    if (rec.kind === 'car') registerCar(this.collision, obsId, rec, rec.catalogSpec, 'parked');
+    else this.collision.setObbObstacle?.(obsId, rec.x, rec.y, 0.36, 0.92, rec.heading, true, 'parked');
   }
 
   _disposeRecordLights(rec) {

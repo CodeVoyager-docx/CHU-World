@@ -309,12 +309,14 @@ export function computeShuttleSeatWorldPose(bus, seat = SHUTTLE_DRIVER_SEAT) {
   const sinH = Math.sin(heading);
   const cosH = Math.cos(heading);
   const lx = seat?.lx ?? 0;
-  const ly = seat?.ly ?? 0;
+  const pitch = bus?.pitch ?? 0;
+  const y = seat?.ly ?? 0;
   const lz = seat?.lz ?? 0.44;
+  const ly = y * Math.cos(pitch) - lz * Math.sin(pitch);
   return {
     x: (bus?.x ?? 0) + lx * cosH + ly * sinH,
     y: (bus?.y ?? 0) - lx * sinH + ly * cosH,
-    z: (bus?.z ?? 0.08) + lz,
+    z: (bus?.z ?? 0.08) + lz * Math.cos(pitch) + y * Math.sin(pitch),
     heading: heading + (seat?.yawOffset ?? 0),
     scale: seat?.scale ?? 0.82,
   };
@@ -530,6 +532,7 @@ export class ShuttleManager {
       const offX = bus.x + rx * (2.35 + dropped * 0.45) - fx * (0.4 + dropped * 0.5);
       const offY = bus.y + ry * (2.35 + dropped * 0.45) - fy * (0.4 + dropped * 0.5);
       const safe = this.collision?.findNearestSafeGround?.(offX, offY, 0.5) ?? { x: offX, y: offY };
+      entry.npc.character?.root?.rotation.set(0, 0, -bus.heading);
       this._npcManager?.releaseShuttlePassenger?.(entry.npc, { x: safe.x, y: safe.y, z: bus.z ?? 0 }, bus.heading + Math.PI * 0.5, stopName);
       dropped++;
     }
@@ -565,7 +568,8 @@ export class ShuttleManager {
       if (!busVis) continue;
       npc.character.root.scale.setScalar(pose.scale);
       npc.character.root.position.set(pose.x, pose.y, pose.z);
-      npc.character.root.rotation.z = -pose.heading;
+      npc.character.root.rotation.set(bus.pitch ?? 0, 0, -bus.heading, 'ZXY');
+      npc.character.root.rotateZ(-(seat.yawOffset ?? 0));
       npc.character.animate(dt, { seated: true, moving: false, onGround: true });
     }
   }
@@ -752,7 +756,7 @@ export class ShuttleManager {
           }
         }
         this._syncDriverPose(bus, dt);
-        this._syncPassengersPose(bus, dt);
+        if (!bus.controlledByPlayer) this._syncPassengersPose(bus, dt);
         continue;
       }
 
@@ -904,7 +908,7 @@ export class ShuttleManager {
   }
 
   /** 自由驾驶小白车期间每帧同步车身位姿与脱轨实时轨迹。 */
-  syncHijackedBus(bus, carState) {
+  syncHijackedBus(bus, carState, dt = 1 / 60) {
     if (!bus || !carState) return;
     bus.x = carState.x;
     bus.y = carState.y;
@@ -912,12 +916,15 @@ export class ShuttleManager {
     bus.heading = carState.heading;
     bus.speed = Math.abs(carState.speed ?? 0);
     this._recordTrailPoint(bus.offRouteTrail, bus.x, bus.y, 48, 3.0);
-    if (bus.live) bus.live.setPose(bus.x, bus.y, bus.z, bus.heading, 0, 1, 0, carState.steer ?? 0);
+    bus.pitch = carState.pitch ?? 0;
+    this._syncPassengersPose(bus, dt);
+    bus.live?.setPose(bus.x, bus.y, bus.z, bus.heading, 0, 1, bus.pitch, carState.steer ?? 0);
   }
 
   /** 玩家从自由驾驶的小白车下车：支持 U-20 高速惯性滑行，停稳后再开始 30s / >26m 自动归位倒计时。 */
   releaseHijackedBus(bus = this.hijackedDrivingBus, { carrySpeed = 0, steerAngle = 0 } = {}) {
     if (!bus) return null;
+    bus.pitch = 0;
     bus.controlledByPlayer = false;
     const speedNum = Number.isFinite(carrySpeed) ? carrySpeed : 0;
     const willCoast = Math.abs(speedNum) > 1.5;
@@ -946,6 +953,7 @@ export class ShuttleManager {
       this.alightNpcPassengers(bus, { stopName: '路边站台' });
     }
     bus.hijacked = false;
+    bus.pitch = 0;
     bus.controlledByPlayer = false;
     bus.coasting = false;
     bus.coastSpeed = 0;

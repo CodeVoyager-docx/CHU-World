@@ -18,6 +18,12 @@ if errorlevel 1 (
 
 echo 正在启动 CHU-World 2.0 · 按 Alt 显示或隐藏指针，单击画面开启无限环视。按 M 搜索瑞幸或 75周年。离开瑞幸时，按 Esc 回到店门口。
 
+echo 在地图搜索「坡道」，按 B 召唤单车，按住 W + Shift 冲坡。
+
+echo 在设置里选择 15 首原创轻音乐，或让音乐随场景切换。
+
+echo 按 / 直接搜索，飞行时蜘蛛侠按钮亮起按 Z 进入。右上角反馈支持拍照和录屏。
+
 node "scripts\serve-dist.mjs" --rebuild
 if errorlevel 1 (
   echo.

@@ -1833,6 +1833,19 @@ function getSharedSleepZTexture() {
         legLTarget = legRTarget = -0.02;
         kneeLTarget = kneeRTarget = -0.05;
       }
+    } else if (activityPose === 'knocked_aside') {
+      const t = anim.knockTime;
+      const flail = Math.sin(Math.min(1, t / 0.55) * Math.PI);
+      const steady = Math.sin(Math.max(0, Math.min(1, (t - 0.55) / 1.1)) * Math.PI);
+      const swing = Math.sin(t * 24);
+      bodyLean = 0.52 * flail - 0.32 * steady;
+      bodyRoll = 0.28 * flail;
+      armLTarget = (1.8 + swing * 0.5) * flail + 0.5 * steady;
+      armRTarget = (1.8 - swing * 0.5) * flail + (0.55 + swing * 0.24) * steady;
+      elbowLTarget = elbowRTarget = 0.7 * steady;
+      legLTarget = swing * flail * 0.8;
+      legRTarget = -legLTarget;
+      kneeLTarget = kneeRTarget = -0.6 * flail;
     } else if (activityPose === 'exhausted') {
       // Round 4：被抢车追击耗尽体力 -> 原地蹲下双手撑膝急促喘气（严格保证 minZ >= 0 不穿地）
       const pant = Math.sin(state.time * 6.8);
@@ -2194,7 +2207,8 @@ function getSharedSleepZTexture() {
   let lastTabletDrawKey = '';
   const updateDeskTablet = ({ playing = false, mode = 'study', trackTitle = '渭水晚风 · Lo-Fi Piano', artist = '长安校园电台', progress = 0, beatPhase = 0, levels = null, courseTitle = '', elapsedSec = 0 } = {}) => {
     if (!tabletCtx || !tabletTexture) return false;
-    const drawKey = playing
+    const showMusic = playing || mode === 'music';
+    const drawKey = showMusic
       ? `play|${trackTitle}|${Math.round(progress * 200)}|${Math.round(beatPhase * 8)}`
       : mode === 'course'
         ? `course|${courseTitle}|${Math.round(progress * 100)}|${Math.floor(elapsedSec * 2)}`
@@ -2204,10 +2218,10 @@ function getSharedSleepZTexture() {
 
     const w = tabletCanvas.width;
     const h = tabletCanvas.height;
-    tabletCtx.fillStyle = playing ? '#0f172a' : (mode === 'course' ? '#0c1a2e' : '#f8f5ec');
+    tabletCtx.fillStyle = showMusic ? '#0f172a' : (mode === 'course' ? '#0c1a2e' : '#f8f5ec');
     tabletCtx.fillRect(0, 0, w, h);
 
-    if (playing) {
+    if (showMusic) {
       // 实时音乐播放页：封面黑胶唱片 + 歌名 + 进度条 + 8 柱律动条
       tabletCtx.fillStyle = '#1e293b';
       tabletCtx.fillRect(18, 18, w - 36, h - 36);
@@ -2227,7 +2241,7 @@ function getSharedSleepZTexture() {
       tabletCtx.fillText(artist.slice(0, 20), 192, 126);
       const bars = Array.isArray(levels) && levels.length ? levels : [0.4, 0.7, 0.9, 0.6, 0.8, 0.5, 0.7, 0.4];
       for (let i = 0; i < 8; i++) {
-        const bh = Math.max(12, Math.round((bars[i] ?? 0.4) * 58));
+        const bh = playing ? Math.max(12, Math.round((bars[i] ?? 0.4) * 58)) : 2;
         tabletCtx.fillStyle = i % 2 === 0 ? '#38bdf8' : '#818cf8';
         tabletCtx.fillRect(194 + i * 32, 206 - bh, 20, bh);
       }
@@ -2540,7 +2554,7 @@ export class PlayerAvatar {
     this.character.setFirstPersonMode?.(this.firstPersonHidden);
   }
 
-  setTransform(x, y, z, heading, riding = false, lean = 0) {
+  setTransform(x, y, z, heading, riding = false, lean = 0, pitch = 0) {
     this.riding = riding;
     const h = heading ?? 0;
     const seatBack = riding ? -0.22 : 0;
@@ -2550,7 +2564,7 @@ export class PlayerAvatar {
       y + Math.cos(h) * seatBack,
       z + seatLift,
     );
-    this.root.rotation.z = -h;
+    this.root.rotation.set(pitch, 0, -h, 'ZXY');
     this.visual.rotation.y = riding ? (Number(lean) || 0) : 0;
   }
 

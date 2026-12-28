@@ -1,3 +1,34 @@
+// x/y 用于校内片区检索，跑道中心和旋转按 [555] / [561] 塑胶面实测，避开偏置的看台。
+export const SPORTS_TRACKS = [
+  { x: -722, y: -111.4, cx: -714.615, cy: -114.271, angle: -0.00649, radius: 42, count: 32 },
+  { x: 729.5, y: 256.7, cx: 729.509, cy: 256.66, angle: -0.07318, radius: 41.5, count: 24 },
+];
+
+// 图书馆二层实际实例原点和旋角，玩家、行人和桌椅碰撞共用。
+export const LIBRARY_DESKS = [
+  [-39, 83.78583, 0.24073], [-34, 84.92363, 0.20677], [-29, 85.88475, 0.17305],
+  [-24, 86.67261, 0.13953], [-19, 87.28993, 0.10616], [-14, 87.7388, 0.07291],
+  [11, 87.48959, -0.09285], [16, 86.93987, -0.12616], [21, 86.22052, -0.15962],
+  [26, 85.32907, -0.19325], [31, 84.2624, -0.22711],
+].map(([cx, cy, angle]) => {
+  const cosY = Math.cos(angle), sinY = Math.sin(angle);
+  const point = y => ({ x: cx - 0.52 * cosY - y * sinY, y: cy - 0.52 * sinY + y * cosY });
+  return { cx, cy, angle, cosY, sinY, point };
+});
+
+export const SPIDER_MIN_FLIGHT_Z = 3.8;
+
+export function getSpiderBadgeState(player, active, blocked) {
+  if (player?.flying !== true || blocked) return 'hidden';
+  if (active) return 'active';
+  return Number.isFinite(player.z) && player.z >= SPIDER_MIN_FLIGHT_Z ? 'ready' : 'locked';
+}
+
+export const FEEDBACK_CONFIG = Object.freeze({
+  platformName: '飞书反馈表单',
+  formUrl: '',
+});
+
 /** 全局常量：坐标单位均为米，+X 东、+Y 北、+Z 上。 */
 
 export const APP_VERSION = '2.0.0';

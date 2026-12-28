@@ -7,6 +7,7 @@
  * - 同步构建 three-mesh-bvh 3D 胶囊体与相机防穿墙碰撞树
  * - 内置轻量晴朗 / 微雨 / 飘雪天气粒子层
  */
+import { planBikeClearance, xiuyuanParking } from './bikeClearance.js';
 import * as THREE from 'three';
 import { ByteProgressMeter, decodeChunk } from './assetLoader.js';
 import { BIKE_STATIONS, inCommunityPlaza } from './constants.js';
@@ -203,8 +204,11 @@ function filterBuildingFaces(spec, xyz, colors, ind) {
   if (g === 'inside' && /^教室模块/.test(name)) {
     // 教室门板使用未平移的模块坐标。
     offset = [0, 0, 0];
-    remove = f => f.x >= 4 && f.x <= 4.30 && f.z <= 0.42 && f.maxY - f.minY <= 1.45
-      && Math.abs(f.y) >= 3.92 && Math.abs(f.y) <= 5;
+    // 开启的门扇以模块原点为基准，三个顶点必须全部在盒内。退化索引同时传给 BVH。
+    remove = f => (f.x >= 4 && f.x <= 4.30 && f.z <= 0.42 && f.maxY - f.minY <= 1.45
+      && Math.abs(f.y) >= 3.92 && Math.abs(f.y) <= 5)
+      || (!spec.keepFrontLeaf && f.minX + c[0] >= 3.19 && f.maxX + c[0] <= 4.225
+        && f.minY + c[1] >= -5.04 && f.maxY + c[1] <= -4.70 && f.minZ + c[2] >= -0.01 && f.maxZ + c[2] <= 2.245);
   } else if (name === 'WH1 · 外墙与屋面') {
     // 北门封板和踢脚必须整面落在门框内，避免误删雨棚。
     remove = f => ((f.mat === 9 && (f.rgb === 0x514f50 || f.rgb === 0x999b99))
@@ -1039,6 +1043,7 @@ export class CampusRenderer {
 
   async init(onProgress = () => {}, options = {}) {
     this._excludedBikes = buildBikeExclusions(this.meta, this._carRoadSegments);
+    this._bikeMoves = options.collision ? planBikeClearance(this.meta, options.collision, this._excludedBikes) : null;
     const chunks = this.core.manifest.geo;
     const signal = options.signal ?? this.loader?.signal ?? null;
     const baseConcurrency = this.loader?.hasMultiSource
@@ -1416,6 +1421,22 @@ export class CampusRenderer {
       return;
     }
 
+    // 一部分非教学楼共用同一模块，只有真实房间数据命中的实例才会生成动态门。
+    if (!sharedBody && spec.g === 'inside' && !spec.keepFrontLeaf && /^教室模块/.test(spec.name || '')) {
+      this._teachingRooms ??= (this.data.rooms ?? []).filter(r => /^(W[MXH]|WT)/.test(r[0]));
+      const teaching = [], others = [];
+      for (const t of spec.t ?? []) {
+        const dynamic = this._teachingRooms.some(r => Math.abs(r[3] - t[0]) < 0.1
+          && Math.hypot(r[3] - t[0], r[4] - t[1], r[5] - t[2]) < 0.1);
+        (dynamic ? teaching : others).push(t);
+      }
+      if (!teaching.length) spec = { ...spec, keepFrontLeaf: true };
+      else if (others.length) {
+        this._addSpec({ ...spec, t: others, keepFrontLeaf: true }, xyz, colors, ind);
+        spec = { ...spec, t: teaching };
+      }
+    }
+
     if (!sharedBody) {
       const applyCarve = res => {
         if (!res?.modified) return;
@@ -1647,12 +1668,11 @@ export class CampusRenderer {
       let py = arr[1] ?? 0;
       const pz = arr[2] ?? 0;
       let a = Number(arr[3]) || 0;
-      // 修远三区步道原有 7 辆横排车，按原来的东西顺序沿东侧路缘停放。
-      if (isBike && px >= -298 && px <= -293 && py >= 19.8 && py <= 20.2) {
-        const slot = Math.round((px + 295.55) / 0.775);
-        px = -293.8;
-        py = 20 + slot * 1.15;
-        a = -Math.PI / 2;
+      if (isBike) {
+        const slot = xiuyuanParking(px, py);
+        if (slot) a = -slot.heading;
+        const move = this._bikeMoves?.get(`${bikeSpecIdx}:${ti}`) ?? slot;
+        if (move) ({ x: px, y: py } = move);
       }
       const sx = arr[4] ?? 1;
       const sy = arr[5] ?? 1;

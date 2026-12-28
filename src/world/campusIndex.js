@@ -309,6 +309,11 @@ export function buildCampusIndex(meta) {
     searchText: norm('长安大学 75 周年 校庆 地标 1951–2026 ' + name),
     x: x + 4.5 * Math.sin(angle), y: y - 4.5 * Math.cos(angle), yaw: -angle,
   }));
+  searchItems.push({
+    id: 'test-track', type: 'landmark', typeLabel: '试验场', actionLabel: '传送到东侧坡道入口',
+    name: '汽车试验场 · 高速环道坡道', subtitle: '东侧弯道入口，按 B 骑车，按住 Shift 加速冲坡',
+    searchText: norm('汽车试验场 高速环道 坡道 飞跃'), x: 360, y: 307, yaw: Math.PI / 2,
+  });
   for (const site of sites) {
     const access = indoorAccess.get(site.id);
     searchItems.push({

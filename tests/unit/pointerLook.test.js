@@ -39,13 +39,13 @@ it.each(['throw', 'reject', 'event'])('原始位移不兼容时回退无参请�
   expect(canvas.requestPointerLock).toHaveBeenCalledTimes(2);
 });
 
-it.each(['SecurityError', 'NotAllowedError'])('浏览器拒绝锁定时只提示，等待下次手势：%s', async name => {
+it.each(['SecurityError', 'NotAllowedError'])('浏览器拒绝锁定时不提示也不重试，等待下次手势：%s', async name => {
   const { look, canvas, hint } = setup();
   canvas.requestPointerLock.mockRejectedValue(new DOMException('', name));
   look.requestCanvasPointerLock();
   await Promise.resolve();
   expect(canvas.requestPointerLock).toHaveBeenCalledOnce();
-  expect(hint).toHaveBeenCalledWith(expect.stringContaining('单击画面'));
+  expect(hint).not.toHaveBeenCalled();
 });
 
 it('弹窗打开再关闭后，旧请求的拒绝不重试，迟到锁立即释放', async () => {

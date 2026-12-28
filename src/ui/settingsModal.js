@@ -2,6 +2,7 @@
 import {
   ACTIVITY_PRESETS, APP_VERSION, OUTFIT_PRESETS, QUALITY_PRESETS, SHUTTLE_SCHEDULE, TIME_PRESETS, UI_THEMES, WEATHER_PRESETS,
 } from '../world/constants.js';
+import { TRACKS } from '../audio/musicCatalog.js';
 import { CHANGELOG_ENTRIES } from './changelogData.js';
 import { CAMERA_LOOK } from '../camera/cameraController.js';
 
@@ -69,30 +70,32 @@ export function renderChangelogInto(container, entries = CHANGELOG_ENTRIES) {
   }
 }
 
-async function copyTextSafely(text) {
-  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+function copyViaSelection(text) {
+  if (typeof document === 'undefined') return false;
+  const ta = document.createElement('textarea');
+  try {
+    ta.value = text;
+    ta.readOnly = true;
+    ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta);
+    ta.select();
+    return Boolean(document.execCommand?.('copy'));
+  } catch {
+    return false;
+  } finally {
+    ta.remove();
+  }
+}
+
+export async function copyTextSafely(text, synchronousFirst = false) {
+  if (synchronousFirst && copyViaSelection(text)) return true;
+  if (globalThis.navigator?.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
-    } catch { /* fallback below */ }
+    } catch { /* 受限环境使用选区 */ }
   }
-  if (typeof document !== 'undefined') {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.setAttribute('readonly', '');
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand?.('copy');
-      ta.remove();
-      return Boolean(ok);
-    } catch {
-      return false;
-    }
-  }
-  return false;
+  return !synchronousFirst && copyViaSelection(text);
 }
 
 function formatMinutes(m) {
@@ -103,8 +106,37 @@ function formatMinutes(m) {
   return `${h}:${min} · ${on ? '小白运营中' : '已收车'}`;
 }
 
+function bindMusic(music) {
+  const el = id => document.getElementById('music-' + id);
+  const enabled = el('enabled'), volume = el('volume'), list = el('track'), mode = el('mode');
+  if (!music || !enabled || !volume || !list || !mode) return;
+  for (const track of TRACKS) list.add(new Option(track.title, track.id));
+  enabled.onchange = () => music.set({ enabled: enabled.checked });
+  volume.oninput = () => music.set({ volume: Number(volume.value) / 100 });
+  mode.onchange = () => music.set({ mode: mode.value, trackId: list.value });
+  list.onchange = () => music.set({ mode: 'manual', trackId: list.value });
+  for (const [id, direction] of [['prev', -1], ['next', 1]]) {
+    const button = el(id);
+    if (button) button.onclick = () => music.skip(direction);
+  }
+  music.onChange = () => {
+    const { prefs, current, pending } = music;
+    enabled.checked = prefs.enabled;
+    mode.value = prefs.mode;
+    volume.value = Math.round(prefs.volume * 100);
+    if (el('value')) el('value').textContent = volume.value + '%';
+    list.value = pending?.track.id ?? current?.track.id ?? prefs.trackId;
+    const status = !prefs.enabled ? '已关闭' : music.failures >= 3 ? '本次漫游中曲目加载失败'
+      : music.paused ? '已暂停' : pending ? '正在载入 ' + pending.track.title
+      : current ? '正在播放 ' + current.track.title : music.ctx ? '曲间休息' : '首次操作后播放';
+    if (el('status')) el('status').textContent = status;
+  };
+  music.onChange();
+}
+
 export class SettingsModal {
   constructor(options = {}) {
+    bindMusic(options.music);
     this.callbacks = options.callbacks ?? options;
     this.root = document.getElementById('settings-modal');
     this.timeEl = document.getElementById('settings-time');
@@ -117,6 +149,15 @@ export class SettingsModal {
     this.activityEl = document.getElementById('settings-activity');
     this.qualityEl = document.getElementById('settings-quality');
     this.themeEl = document.getElementById('settings-theme');
+    const language = document.getElementById('settings-npc-language');
+    if (language) {
+      try { language.checked = localStorage.getItem('CHU-World-npc-language') === '1'; } catch {}
+      this.callbacks.onNpcLanguage?.(language.checked);
+      language.addEventListener('change', () => {
+        try { localStorage.setItem('CHU-World-npc-language', language.checked ? '1' : '0'); } catch {}
+        this.callbacks.onNpcLanguage?.(language.checked);
+      });
+    }
     this.sensitivityEl = document.getElementById('settings-sensitivity');
     this.sensitivityEl.min = String(CAMERA_LOOK.MIN_SENSITIVITY);
     this.sensitivityEl.max = String(CAMERA_LOOK.MAX_SENSITIVITY);

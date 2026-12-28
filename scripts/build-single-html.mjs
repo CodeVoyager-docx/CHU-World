@@ -7,6 +7,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { TRACKS } from '../src/audio/musicCatalog.js';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -123,6 +124,11 @@ export function buildSingleHtml({ rebuild = false } = {}) {
     return `<script type="application/octet-stream" id="embedded-${rel}">${b64}</script>`;
   });
 
+  for (const { file } of TRACKS) {
+    const bytes = readFileSync(path.join(root, 'public', 'music', file));
+    embeddedTags.push(`<script type="audio/mpeg" id="embedded-music/${file}">${bytes.toString('base64')}</script>`);
+  }
+
   const bootstrapScript = `<script>${buildEmbeddedLoaderBootstrap()}</script>`;
   const appScripts = inlinedScripts.map(code => `<script type="module">\n${code}\n</script>`).join('\n');
   const injection = `\n${embeddedTags.join('\n')}\n${bootstrapScript}\n${appScripts}\n`;
@@ -130,9 +136,10 @@ export function buildSingleHtml({ rebuild = false } = {}) {
   if (!html.includes('</body>')) fail('dist/index.html 缺少 </body> 标签');
   html = html.replace('</body>', () => `${injection}</body>`);
 
+  if (Buffer.byteLength(html) > 60_000_000) fail('离线 HTML 超过 60 MB，请检查资源体积');
   writeFileSync(outputPath, html, 'utf8');
   const sizeMb = (Buffer.byteLength(html, 'utf8') / (1024 * 1024)).toFixed(2);
-  console.log(`[build-single-html] 生成完成：${path.basename(outputPath)}（${sizeMb} MB，内嵌 ${assetList.length} 项资产）`);
+  console.log(`[build-single-html] 生成完成：${path.basename(outputPath)}（${sizeMb} MB，内嵌 ${assetList.length} 项资产和 ${TRACKS.length} 首音乐）`);
   return { outputPath, assetCount: assetList.length, sizeMb: Number(sizeMb) };
 }
 
