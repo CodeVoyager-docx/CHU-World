@@ -20,7 +20,7 @@ import {
 } from './stylizedCharacter.js';
 import { buildCanteenSeatRegistry } from '../world/canteenSeats.js';
 import { isPointOnCorridorDeck } from '../world/mingyuanCorridorCurve.js';
-import { CampusWalkGraph, pointSafeForWalkEdge, walkRoadKind } from './campusWalkGraph.js';
+import { CampusWalkGraph, WALK_ANCHOR_ROUTES, pointSafeForWalkEdge, walkRoadKind } from './campusWalkGraph.js';
 import {
   IndoorNavGrid,
   NpcSpatialHash,
@@ -268,6 +268,10 @@ export class NpcManager {
     this.carDrivers = [];
     this._tempChaseNpcs = [];
     this.indoorNpcs = [];
+    this._keptOutdoor = [];
+    this._entryFrustum = new THREE.Frustum();
+    this._entryMatrix = new THREE.Matrix4();
+    this._entryBody = new THREE.Sphere(new THREE.Vector3(), 1);
     this._projVec = new THREE.Vector3();
     this._proxyMat4 = new THREE.Matrix4();
     this._proxyPos = new THREE.Vector3();
@@ -510,7 +514,7 @@ export class NpcManager {
     }
   }
 
-  _stepItinerary(npc, dt, distPlayer, fastOffscreen = false) {
+  _stepItinerary(npc, dt, distPlayer, fastOffscreen = false, indoor = this._indoorMode) {
     const steps = npc.itinerary;
     if (!steps?.length) return 0;
     const cur = steps[npc.itineraryIdx % steps.length];
@@ -531,7 +535,7 @@ export class NpcManager {
           if (npc.boundSeatId && (!next.isCanteenSeat || next.seatId !== npc.boundSeatId)) {
             this.canteenSeatRegistry?.releaseSeat?.(npc.boundSeatId, npc.id);
             npc.boundSeatId = null;
-            if (this._indoorMode) npc.z = this._indoorFloorZ;
+            if (indoor) npc.z = this._indoorFloorZ;
             npc.character?.setDeskPropHeight?.(0.72);
           }
           npc.itineraryPhase = 'move';
@@ -562,7 +566,7 @@ export class NpcManager {
     }
     const spd = Math.max(0.75, cur.speed ?? npc.speed ?? 1.15);
 
-    if (this._indoorMode) {
+    if (indoor) {
       if (!npc._indoorPath && this._indoorNavGrid) {
         const path = this._indoorNavGrid.findPath(npc.x, npc.y, goalX, goalY);
         npc._indoorPath = path && path.length ? path : [[goalX, goalY]];
@@ -668,28 +672,6 @@ export class NpcManager {
       }
     }
 
-    const anchorRoutes = [
-      [[-32, 22], [18, 22], [18, 50], [-32, 50]],                       // 图书馆南广场
-      [[-15, -30], [22, -30], [22, -110], [-15, -110]],                 // 主轴林荫
-      [[-205, 8], [-115, 8], [-115, -24], [-205, -24]],                 // 明远-修远中轴
-      [[-142, -78], [-170, -78], [-170, -118], [-134, -118]],           // 明远湖边
-      [[-130, -76], [-94, -76], [-94, -125], [-130, -125]],             // 创客咖啡-东湖岸
-      [[-470, 48], [-530, 48], [-530, 12], [-470, 12]],                 // 滋兰苑前
-      [[-868, 78], [-920, 78], [-920, 52], [-868, 52]],                 // 采芹苑前
-      [[-1132, 114], [-1196, 114], [-1196, 98], [-1132, 98]],           // 21A-B 铺装通道
-      [[422, 272], [422, 355], [405, 355]],                             // 1951 商业街
-      [[448, 60], [448, 120], [468, 120]],                              // 树蕙园前
-      [[752, -32], [798, -32], [798, -58], [752, -58]],                 // 东门广场
-      [[2, -210], [2, -145], [28, -145]],                               // 南门主路
-      // 修远教学楼群（WX1-WX4）专属林荫/环道锚点，提升大面积教学区人气
-      [[-285, 62], [-220, 62], [-220, 96], [-285, 96]],                 // 修远二区周边
-      [[-265, 24], [-185, 24], [-185, 58], [-265, 58]],                 // 修远一/三区广场
-      [[-175, 118], [-115, 118], [-115, 156], [-175, 156]],             // 修远四区东侧
-      [[-245, 128], [-178, 128], [-178, 168], [-245, 168]],             // 修远北通道
-      [[-325, -45], [-215, -45], [-215, -18], [-325, -18]],             // 明远-修远西连接
-      [[-515, -80], [-455, -80], [-455, -42], [-515, -42]],             // 鸿远教学楼周边
-    ];
-
     const fallbackBikeRoutes = [
       [[-50, -10], [40, -10], [40, -180], [-50, -180]],
       [[-450, 0], [-140, 0], [-140, 10], [-450, 10]],
@@ -732,7 +714,7 @@ export class NpcManager {
     const spreadBike = pickSpreadRoutes(bikeRoutes, 84);
 
     return {
-      walkRoutes: [...anchorRoutes, ...spreadWalk],
+      walkRoutes: [...WALK_ANCHOR_ROUTES, ...spreadWalk],
       bikeRoutes: spreadBike.length ? spreadBike : fallbackBikeRoutes,
     };
   }
@@ -1400,11 +1382,18 @@ export class NpcManager {
   }
 
   /** 进入室内后按楼层生成自然贴合真实座椅/走廊的活态人群（08:30–20:35 给 50% 教室安排上课师生，其余时间教室为空！）。 */
-  setIndoorScene(siteId, floor, site = null, rooms = []) {
+  setIndoorScene(siteId, floor, site = null, rooms = [], { entry } = {}) {
     this.clearIndoorScene();
     this._indoorMode = true;
     this._currentIndoorArgs = { siteId, floor, site, rooms };
+    const keep = entry && this.npcs.filter(npc => ['walk', 'itinerary', 'follow'].includes(npc.behavior)
+      && !npc.bikeMesh?.mesh?.visible && !npc.carMesh?.mesh?.visible && Math.hypot(npc.x - entry.x, npc.y - entry.y) <= 18);
     this.setOutdoorVisible(false);
+    if (keep) {
+      this._entryTime = 0;
+      this._keptOutdoor = keep;
+      for (const npc of keep) npc.character.root.visible = true;
+    }
 
     const fz = floor?.z ?? 0;
     const cx = floor?.x ?? site?.x ?? 0;
@@ -1780,6 +1769,8 @@ export class NpcManager {
     this.indoorNpcs = [];
     this._indoorMode = false;
     this._indoorNavGrid = null;
+    for (const npc of this._keptOutdoor) npc.character.root.visible = false;
+    this._keptOutdoor.length = 0;
   }
 
   /** Round 6 (R6-EX2 / Bugfix)：统一判定骑行 NPC 原车壳是否应可见（正常骑行、抢车拉人或反抢演出期可见，消除刚抢车消失 0.72s 与双车问题）。 */
@@ -1797,6 +1788,8 @@ export class NpcManager {
   }
 
   setOutdoorVisible(visible) {
+    this._keptOutdoor.length = 0;
+    this._spatialHash.clear();
     this._outdoorVisible = Boolean(visible);
     if (this._farProxyMesh) {
       this._farProxyMesh.visible = this._outdoorVisible && !this._indoorMode;
@@ -2670,12 +2663,122 @@ export class NpcManager {
       npc.y = ldr.y;
     }
     npc.heading = ldr.heading;
-    if (!this._indoorMode) {
-      npc.z = this.elevation?.sample?.(npc.x, npc.y, npc.z) ?? 0;
+    // 编队位置逐帧同步，地面高度从上次采样点累计移动半米才刷新。
+    if (this._indoorMode) return;
+    if (npc._followGroundX != null) {
+      const dx = npc.x - npc._followGroundX;
+      const dy = npc.y - npc._followGroundY;
+      if (dx * dx + dy * dy < 0.25) return;
+    }
+    npc.z = this.elevation?.sample?.(npc.x, npc.y, npc.z) ?? 0;
+    npc._followGroundX = npc.x;
+    npc._followGroundY = npc.y;
+  }
+
+  _stepWalker(npc, stepDt, distPlayer, indoor) {
+    let speedNow = 0;
+    if (npc.behavior === 'itinerary' && npc.itinerary?.length >= 1) {
+      if (npc.pauseTimer > 0) {
+        npc.pauseTimer = Math.max(0, npc.pauseTimer - stepDt);
+      } else {
+        speedNow = this._stepItinerary(npc, stepDt, distPlayer, false, indoor);
+      }
+    } else if (npc.behavior === 'follow' && npc.squadLeader) {
+      // U-12 + P2-30 + P2-31：follow 队员统一走 stepOutdoorNpcMove 防穿墙/防入水，距离拉大则防穿墙同步
+      const ldr = npc.squadLeader;
+      const off = npc.squadOffset ?? { side: 0.75, back: 0.65 };
+      const rx = Math.cos(ldr.heading), ry = -Math.sin(ldr.heading);
+      const bx = -Math.sin(ldr.heading), by = -Math.cos(ldr.heading);
+      const tx = ldr.x + rx * off.side + bx * off.back;
+      const ty = ldr.y + ry * off.side + by * off.back;
+      const fd = Math.hypot(tx - npc.x, ty - npc.y);
+      if (fd > 18) {
+        this._syncFollowOffscreen(npc);
+        speedNow = 0;
+      } else if (fd > 0.16) {
+        const fMove = stepOutdoorNpcMove(npc, tx, ty, Math.max(1.2, ldr.speed * 1.15), stepDt, {
+          collision: this.collision,
+          pedestrians: this._indoorMode ? null : this._spatialHash, rng: this.rng,
+          isInSunkenPit: isInSunkenPitWorld,
+          allowGrass: false,
+          turnRate: 8,
+        });
+        speedNow = fMove.speed;
+      } else {
+        npc.heading += normalizeAngle(ldr.heading - npc.heading) * Math.min(1, stepDt * 6);
+      }
+    } else if ((npc.behavior === 'walk' || npc.behavior === 'cycle') && (npc.graphEdge || npc.route?.length >= 2)) {
+      if (npc.reclaimDriveGrace > 0) npc.reclaimDriveGrace = Math.max(0, npc.reclaimDriveGrace - stepDt);
+      if (npc.pauseTimer > 0) {
+        npc.pauseTimer = Math.max(0, npc.pauseTimer - stepDt);
+      } else if (distPlayer < (npc.behavior === 'cycle' ? 3.2 : 2.1) && !(npc.reclaimDriveGrace > 0)) {
+        speedNow = 0;
+      } else {
+        speedNow = this._advanceRoute(npc, stepDt, false, indoor);
+      }
+    }
+    return speedNow;
+  }
+
+  _poseWalker(npc, stepDt, speedNow, dx, dy, look, indoor) {
+    if (!indoor && npc.behavior !== 'yanked' && npc.behavior !== 'reclaiming') {
+      npc.z = this.elevation?.sample(npc.x, npc.y, npc.z) ?? 0;
+      if (npc.behavior === 'follow') npc._followGroundX = null;
+    }
+    npc.character.root.position.set(npc.x, npc.y, npc.z);
+    npc.character.root.rotation.z = -npc.heading;
+
+    if (npc.bikeMesh && npc.behavior === 'cycle' && !npc.hijacked) {
+      npc.crankAngle = (npc.crankAngle ?? 0) + (npc.isEbike ? 0 : speedNow * 2.2 * stepDt);
+      npc.bikeMesh.setPose(npc.x, npc.y, npc.z, npc.heading, 0, 1);
+    }
+
+    if (look) {
+      const rel = normalizeAngle(Math.atan2(dx, dy) - npc.heading);
+      npc.character.setLookYaw(rel);
+    } else {
+      npc.character.setLookYaw(0);
+    }
+
+    if (npc.behavior !== 'yanked' && npc.behavior !== 'reclaiming') {
+      const activePose = npc.behavior === 'exhausted'
+        ? 'exhausted'
+        : ((npc.behavior === 'itinerary' && npc.itineraryPhase === 'act' && speedNow <= 0.14) ? npc.itineraryAction : null);
+      npc.character.animate(stepDt, {
+        speed: speedNow,
+        moving: speedNow > 0.14 && !npc.seated,
+        running: (npc.role === 'athlete' && speedNow > 2.4) || npc.behavior === 'chase_hijacker' || npc.behavior === 'boarding_shuttle',
+        onGround: true,
+        seated: npc.seated,
+        riding: npc.behavior === 'cycle' && !npc.hijacked,
+        crankAngle: npc.crankAngle ?? 0,
+        walkRefSpeed: npc.role === 'athlete' ? 2.8 : 1.45,
+        activityPose: activePose,
+      });
+    }
+  }
+
+  // 入口外的行人继续走室外路线，不进入室内碰撞、气泡或人数统计。
+  _updateEntryWalkers(dt, player, camera) {
+    this._entryTime += dt;
+    const checkView = this._entryTime > 12 && camera?.projectionMatrix && camera.matrixWorldInverse;
+    if (checkView) this._entryFrustum.setFromProjectionMatrix(this._entryMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (let i = this._keptOutdoor.length - 1; i >= 0; i--) {
+      const npc = this._keptOutdoor[i];
+      const dx = player.x - npc.x, dy = player.y - npc.y, dist = Math.hypot(dx, dy);
+      this._entryBody.center.set(npc.x, npc.y, npc.z + 0.85);
+      if (dist > 25 || (checkView && !this._entryFrustum.intersectsSphere(this._entryBody))) {
+        npc.character.root.visible = false;
+        this._keptOutdoor.splice(i, 1);
+        continue;
+      }
+      const speed = this._stepWalker(npc, dt, dist, false);
+      this._poseWalker(npc, dt, speed, dx, dy, dist < 3.6, false);
     }
   }
 
   update(dt, playerPos, camera, viewportW = 1280, viewportH = 720, enabled = true) {
+    if (playerPos && this._keptOutdoor.length) this._updateEntryWalkers(dt, playerPos, camera);
     this._activeBubbles.length = 0;
     this.frameTick++;
     if (playerPos) this._lastPlayerPos = playerPos;
@@ -2737,6 +2840,7 @@ export class NpcManager {
 
       // Tier 2 远景代理交由 _farProxyMesh 单批绘制，直接隐藏独立 character.root 与 bikeMesh 降 Draw Call！
       const showFullMesh = (this._indoorMode || this._outdoorVisible) && (lodTier <= 1);
+      const justVisible = showFullMesh && !npc.character.root.visible;
       npc.character.root.visible = showFullMesh;
       if (npc.bikeMesh) npc.bikeMesh.setVisible(this._shouldShowNpcBike(npc, lodTier <= 1));
 
@@ -2795,10 +2899,9 @@ export class NpcManager {
 
       // 45–110m 中景（非抢车/上车特殊态）：每 3 帧更新逻辑与骨骼动画，降 CPU 开销
       const isSpecialState = npc.behavior === 'yanked' || npc.behavior === 'reclaiming' || npc.behavior === 'chase_hijacker' || npc.behavior === 'exhausted' || npc.behavior === 'boarding_shuttle';
-      if (lodTier === 1 && !isSpecialState && (this.frameTick % 3) !== (i % 3)) {
-        continue;
-      }
-      const stepDt = (lodTier === 1 && !isSpecialState) ? dt * 3 : dt;
+      const stagger = lodTier === 1 && !isSpecialState && !justVisible;
+      if (stagger && this.frameTick % 3 !== i % 3) continue;
+      const stepDt = stagger ? dt * 3 : dt;
 
       const dzPlayer = Math.abs((npc.z ?? 0) - (playerPos?.z ?? 0));
       const closeFaceRange = distPlayer < 3.6 && dzPlayer < 2.2;
@@ -2914,45 +3017,8 @@ export class NpcManager {
         speedNow = this._stepHijackVictim(npc, stepDt, playerPos);
       } else if (npc.yieldState) {
         // 避让期间保持上述主动侧移结果
-      } else if (npc.behavior === 'itinerary' && npc.itinerary?.length >= 1) {
-        if (npc.pauseTimer > 0) {
-          npc.pauseTimer = Math.max(0, npc.pauseTimer - stepDt);
-        } else {
-          speedNow = this._stepItinerary(npc, stepDt, distPlayer, false);
-        }
-      } else if (npc.behavior === 'follow' && npc.squadLeader) {
-        // U-12 + P2-30 + P2-31：follow 队员统一走 stepOutdoorNpcMove 防穿墙/防入水，距离拉大则防穿墙同步
-        const ldr = npc.squadLeader;
-        const off = npc.squadOffset ?? { side: 0.75, back: 0.65 };
-        const rx = Math.cos(ldr.heading), ry = -Math.sin(ldr.heading);
-        const bx = -Math.sin(ldr.heading), by = -Math.cos(ldr.heading);
-        const tx = ldr.x + rx * off.side + bx * off.back;
-        const ty = ldr.y + ry * off.side + by * off.back;
-        const fd = Math.hypot(tx - npc.x, ty - npc.y);
-        if (fd > 18) {
-          this._syncFollowOffscreen(npc);
-          speedNow = 0;
-        } else if (fd > 0.16) {
-          const fMove = stepOutdoorNpcMove(npc, tx, ty, Math.max(1.2, ldr.speed * 1.15), stepDt, {
-            collision: this.collision,
-            pedestrians: this._spatialHash, rng: this.rng,
-            isInSunkenPit: isInSunkenPitWorld,
-            allowGrass: false,
-            turnRate: 8,
-          });
-          speedNow = fMove.speed;
-        } else {
-          npc.heading += normalizeAngle(ldr.heading - npc.heading) * Math.min(1, stepDt * 6);
-        }
-      } else if ((npc.behavior === 'walk' || npc.behavior === 'cycle') && (npc.graphEdge || npc.route?.length >= 2)) {
-        if (npc.reclaimDriveGrace > 0) npc.reclaimDriveGrace = Math.max(0, npc.reclaimDriveGrace - stepDt);
-        if (npc.pauseTimer > 0) {
-          npc.pauseTimer = Math.max(0, npc.pauseTimer - stepDt);
-        } else if (distPlayer < (npc.behavior === 'cycle' ? 3.2 : 2.1) && !(npc.reclaimDriveGrace > 0)) {
-          speedNow = 0;
-        } else {
-          speedNow = this._advanceRoute(npc, stepDt, false);
-        }
+      } else {
+        speedNow = this._stepWalker(npc, stepDt, distPlayer, this._indoorMode);
       }
 
       // Round 7/8 Bugfix (#5 / #10)：近景（Tier 0）与全部室内非入座 NPC 经 16m 空间哈希施加受墙体/关门安全钳制的互斥分离，彻底消除队列重影互穿！
@@ -3009,40 +3075,7 @@ export class NpcManager {
         npc.heading = normalizeAngle(npc.heading + normalizeAngle(toPlayerAngle - npc.heading) * (1 - Math.exp(-4.5 * stepDt)));
       }
 
-      if (!this._indoorMode && npc.behavior !== 'yanked' && npc.behavior !== 'reclaiming') {
-        npc.z = this.elevation?.sample(npc.x, npc.y, npc.z) ?? 0;
-      }
-      npc.character.root.position.set(npc.x, npc.y, npc.z);
-      npc.character.root.rotation.z = -npc.heading;
-
-      if (npc.bikeMesh && npc.behavior === 'cycle' && !npc.hijacked) {
-        npc.crankAngle = (npc.crankAngle ?? 0) + (npc.isEbike ? 0 : speedNow * 2.2 * stepDt);
-        npc.bikeMesh.setPose(npc.x, npc.y, npc.z, npc.heading, 0, 1);
-      }
-
-      if (near || closeFaceRange) {
-        const rel = normalizeAngle(Math.atan2(dx, dy) - npc.heading);
-        npc.character.setLookYaw(rel);
-      } else {
-        npc.character.setLookYaw(0);
-      }
-
-      if (npc.behavior !== 'yanked' && npc.behavior !== 'reclaiming') {
-        const activePose = npc.behavior === 'exhausted'
-          ? 'exhausted'
-          : ((npc.behavior === 'itinerary' && npc.itineraryPhase === 'act' && speedNow <= 0.14) ? npc.itineraryAction : null);
-        npc.character.animate(stepDt, {
-          speed: speedNow,
-          moving: speedNow > 0.14 && !npc.seated,
-          running: (npc.role === 'athlete' && speedNow > 2.4) || npc.behavior === 'chase_hijacker' || npc.behavior === 'boarding_shuttle',
-          onGround: true,
-          seated: npc.seated,
-          riding: npc.behavior === 'cycle' && !npc.hijacked,
-          crankAngle: npc.crankAngle ?? 0,
-          walkRefSpeed: npc.role === 'athlete' ? 2.8 : 1.45,
-          activityPose: activePose,
-        });
-      }
+      this._poseWalker(npc, stepDt, speedNow, dx, dy, near || closeFaceRange, this._indoorMode);
 
       if ((near || (enabled && npc.bubbleTimer > 0 && (npc.behavior === 'chase_hijacker' || npc.behavior === 'exhausted' || npc.behavior === 'yanked' || npc.behavior === 'reclaiming' || npc.behavior === 'boarding_shuttle' || npc.behavior === 'cycle') && distPlayer < 28)) && camera) {
         candidates.push({ npc, dist: distPlayer });
@@ -3093,9 +3126,9 @@ export class NpcManager {
     return this._activeBubbles;
   }
 
-  _advanceRoute(npc, dt, fastOffscreen) {
+  _advanceRoute(npc, dt, fastOffscreen, indoor = this._indoorMode) {
     // 若有跨区门线 Portal 引导目标（U-12 + U-17），优先走向门外 Portal 点
-    if (!this._indoorMode && npc._portalGoal) {
+    if (!indoor && npc._portalGoal) {
       npc._portalGoal.timer -= dt;
       const dPortal = Math.hypot(npc._portalGoal.x - npc.x, npc._portalGoal.y - npc.y);
       if (dPortal < 1.5 || npc._portalGoal.timer <= 0) {
@@ -3103,7 +3136,7 @@ export class NpcManager {
       } else {
         const pRes = stepOutdoorNpcMove(npc, npc._portalGoal.x, npc._portalGoal.y, npc.speed, dt, {
           collision: this.collision,
-          pedestrians: this._spatialHash, rng: this.rng,
+          pedestrians: this._indoorMode ? null : this._spatialHash, rng: this.rng,
           isInSunkenPit: isInSunkenPitWorld,
           allowGrass: npc.role === 'athlete',
           fastOffscreen,
@@ -3114,7 +3147,7 @@ export class NpcManager {
     }
 
     // Round 7/8 Bugfix (#10)：室外绑定真实路网图 CampusWalkGraph 的步行者沿路口平滑选边，严禁无故原地 180° 往复徘徊
-    if (!this._indoorMode && npc.graphEdge && npc.graphToNode >= 0) {
+    if (!indoor && npc.graphEdge && npc.graphToNode >= 0) {
       const targetNode = this.walkGraph.nodes[npc.graphToNode];
       if (targetNode) {
         const perpX = -npc.graphDirY;
@@ -3138,7 +3171,7 @@ export class NpcManager {
         }
         const gRes = stepOutdoorNpcMove(npc, gx, gy, npc.speed, dt, {
           collision: this.collision,
-          pedestrians: this._spatialHash, rng: this.rng,
+          pedestrians: this._indoorMode ? null : this._spatialHash, rng: this.rng,
           isInSunkenPit: isInSunkenPitWorld,
           allowGrass: npc.role === 'athlete',
           fastOffscreen,
@@ -3175,7 +3208,7 @@ export class NpcManager {
     }
 
     // P1-15：室内模式豁免室外 containsBuilding，改走室内防穿墙步进，彻底解冻教学楼/宿舍/1951 走廊步行 NPC
-    if (this._indoorMode) {
+    if (indoor) {
       const inRes = stepIndoorNpcMove(npc, target[0], target[1], npc.speed, dt, {
         navGrid: this._indoorNavGrid,
         collision: this.collision,
@@ -3193,7 +3226,7 @@ export class NpcManager {
     // U-12 + P2-31：室外步行/骑行统一经 stepOutdoorNpcMove（避水 + 沿墙滑步 + 受阻 >1.5s 绕行/折返）
     const outRes = stepOutdoorNpcMove(npc, target[0], target[1], npc.speed, dt, {
       collision: this.collision,
-      pedestrians: this._spatialHash, rng: this.rng,
+      pedestrians: this._indoorMode ? null : this._spatialHash, rng: this.rng,
       isInSunkenPit: isInSunkenPitWorld,
       allowGrass: npc.role === 'athlete' || npc.reclaimDriveGrace > 0,
       fastOffscreen,

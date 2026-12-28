@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { Matrix4 } from 'three';
+import { Matrix4, Scene } from 'three';
+import { CampusCatManager } from '../../src/entities/campusCatManager.js';
+import { createStylizedCharacter } from '../../src/entities/stylizedCharacter.js';
 import { CampusWalkGraph, walkRoadKind } from '../../src/entities/campusWalkGraph.js';
 import { createNpcPersistentProfile, getNpcDialogue, getNpcProfile, PERSONA_TYPES } from '../../src/entities/npcDialogues.js';
 import { NpcManager } from '../../src/entities/npcManager.js';
@@ -54,6 +56,48 @@ describe('Stage 1 · NPC 身份和台词', () => {
     expect(colleges.size).toBe(20);
     expect(colleges.has('机器人与具身智能学院')).toBe(true);
   });
+});
+
+it('隐藏的学生和猫跳过整棵子树，重新显示首帧恢复姿态', () => {
+  const restore = installFakeDocument();
+  const scene = new Scene();
+  const student = createStylizedCharacter({}, { sharedMaterials: true });
+  scene.add(student.root);
+  const cats = new CampusCatManager(scene, null, null);
+  try {
+    for (const root of [student.root, cats.cats[0].mesh.root]) {
+      scene.updateMatrixWorld();
+      const child = root.children[0];
+      const x = child.matrixWorld.elements[12];
+      root.visible = false;
+      root.position.x += 6;
+      scene.updateMatrixWorld(true);
+      expect(child.matrixWorld.elements[12]).toBe(x);
+      root.visible = true;
+      scene.updateMatrixWorld();
+      expect(child.matrixWorld.elements[12]).toBeCloseTo(x + 6);
+    }
+  } finally {
+    cats.dispose();
+    student.dispose();
+    restore();
+  }
+});
+
+it('远处队员逐帧跟随，累计移动半米才重新采样高度', () => {
+  let calls = 0;
+  const manager = Object.assign(Object.create(NpcManager.prototype), {
+    elevation: { sample: x => { calls++; return x; } },
+  });
+  const leader = { x: 10, y: 12, heading: 0 };
+  const npc = { squadLeader: leader, squadOffset: { side: 1, back: 0 }, z: 0 };
+  for (const x of [10, 10, 10.2, 10.49, 10.5]) {
+    leader.x = x;
+    manager._syncFollowOffscreen(npc);
+    expect(npc.x).toBe(x + 1);
+    expect(npc.z).toBe(x < 10.5 ? 11 : 11.5);
+  }
+  expect(calls).toBe(2);
 });
 
 describe('Stage 1 · 步道分流和防聚堆', () => {

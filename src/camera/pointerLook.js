@@ -16,7 +16,7 @@ function unlockedAxisDelta(pos, prev, size, movement) {
 const limit = (delta, max) => Math.max(-max, Math.min(max, delta));
 
 /** 每个画布只在绑定全局事件时创建一次。UI 状态由主控提供，浏览器锁定状态以文档为准。 */
-export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, escape, now = () => performance.now() }) {
+export function createPointerLook(canvas, { enabled, rotate, clearInput, escape, now = () => performance.now() }) {
   const doc = canvas.ownerDocument;
   const win = doc.defaultView;
   let plEpoch = 0;
@@ -47,7 +47,6 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
     legacyRetry = null;
     locked = false; // 主动解锁不能被当作 Esc
     resetMotion();
-    hint('');
     if (isPointerLocked()) {
       try { doc.exitPointerLock(); } catch { /* 页面可能已经失去焦点 */ }
     }
@@ -63,8 +62,6 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
       // 不支持原始增量时再尝试普通锁。用户拒绝或 Esc 后冷却期内不自动反复请求。
       if (raw && err?.name !== 'SecurityError' && err?.name !== 'NotAllowedError') {
         attempt(false);
-      } else {
-        hint('单击画面进入无限 360° 自由视角');
       }
     };
     function attempt(raw) {
@@ -90,7 +87,6 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
   doc.addEventListener('pointerlockerror', () => {
     if (isPointerLocked() || !validRequest(plReqEpoch)) return;
     if (legacyRetry) legacyRetry();
-    else hint('单击画面进入无限 360° 自由视角');
   });
 
   doc.addEventListener('pointerlockchange', () => {
@@ -102,7 +98,6 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
       locked = true;
       plWarmupFrames = 2;
       plLockedAt = now();
-      hint('');
       return;
     }
     if (!locked) return;
@@ -118,7 +113,6 @@ export function createPointerLook(canvas, { enabled, rotate, hint, clearInput, e
     const handled = lastExternalUnlockAt - lastPlEscAt < 150;
     lastPlEscAt = lastExternalUnlockAt;
     if (!handled) escape();
-    if (canLook()) hint('点击画面恢复无限自由视角');
   });
 
   function handleEscapeKey() {

@@ -383,7 +383,7 @@ export class CollisionWorld {
   }
 
   /** 注册或更新旋转矩形 OBB 障碍物（汽车 / 小白通勤车 / 北门大巴 / 长凳 / 动态活动模型）。 */
-  setObbObstacle(id, x, y, halfW, halfL, heading = 0, enabled = true, layer = 'car', activityFlag = 0) {
+  setObbObstacle(id, x, y, halfW, halfL, heading = 0, enabled = true, layer = 'car', activityFlag = 0, zRange = null) {
     const boundingRadius = Math.hypot(halfW, halfL);
     const existing = this.obstacles.get(id);
     if (existing) {
@@ -397,11 +397,12 @@ export class CollisionWorld {
       existing.enabled = enabled;
       existing.layer = layer;
       existing.activityFlag = Number(activityFlag) || 0;
+      existing.zRange = zRange;
       this._placeObstacleInGrid(existing);
       return existing;
     }
     const obs = {
-      id, kind: 'obb', x, y, halfW, halfL, heading,
+      id, kind: 'obb', x, y, halfW, halfL, heading, zRange,
       radius: boundingRadius, enabled, layer, activityFlag: Number(activityFlag) || 0, _bucketKey: null,
     };
     this.obstacles.set(id, obs);
@@ -587,6 +588,8 @@ export class CollisionWorld {
           const p = options.playerDeck && obs.profile3d;
           if (p && footZ >= p.lowerTopZ - 0.14 && !blocksCabin(obs, x, y, radius, footZ)) continue;
           if (obs.kind === 'obb') {
+            const range = obs.zRange;
+            if (range && (footZ >= range.max || footZ + (options.height ?? 1.65) <= range.min)) continue;
             const res = resolveCircleVsObb(x, y, radius, obs);
             if (res) {
               x = res.x;

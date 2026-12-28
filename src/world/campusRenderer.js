@@ -7,6 +7,7 @@
  * - 同步构建 three-mesh-bvh 3D 胶囊体与相机防穿墙碰撞树
  * - 内置轻量晴朗 / 微雨 / 飘雪天气粒子层
  */
+import { planBikeClearance, xiuyuanParking } from './bikeClearance.js';
 import * as THREE from 'three';
 import { ByteProgressMeter, decodeChunk } from './assetLoader.js';
 import { BIKE_STATIONS, inCommunityPlaza } from './constants.js';
@@ -1039,6 +1040,7 @@ export class CampusRenderer {
 
   async init(onProgress = () => {}, options = {}) {
     this._excludedBikes = buildBikeExclusions(this.meta, this._carRoadSegments);
+    this._bikeMoves = options.collision ? planBikeClearance(this.meta, options.collision, this._excludedBikes) : null;
     const chunks = this.core.manifest.geo;
     const signal = options.signal ?? this.loader?.signal ?? null;
     const baseConcurrency = this.loader?.hasMultiSource
@@ -1643,10 +1645,16 @@ export class CampusRenderer {
     for (let ti = 0; ti < transforms.length; ti++) {
       if (isBike && this._excludedBikes.has(`${bikeSpecIdx}:${ti}`)) continue;
       const arr = transforms[ti].length ? transforms[ti] : identity;
-      const px = arr[0] ?? 0;
-      const py = arr[1] ?? 0;
+      let px = arr[0] ?? 0;
+      let py = arr[1] ?? 0;
       const pz = arr[2] ?? 0;
-      const a = Number(arr[3]) || 0;
+      let a = Number(arr[3]) || 0;
+      if (isBike) {
+        const slot = xiuyuanParking(px, py);
+        if (slot) a = -slot.heading;
+        const move = this._bikeMoves?.get(`${bikeSpecIdx}:${ti}`) ?? slot;
+        if (move) ({ x: px, y: py } = move);
+      }
       const sx = arr[4] ?? 1;
       const sy = arr[5] ?? 1;
       const sz = arr[6] ?? 1;

@@ -619,8 +619,28 @@ async function run() {
   check((await page.locator('#npc-dialog-text').textContent()).includes('生椰拿铁好啦'), '瑞幸未出杯');
   await screenshot('stage2-luckin.png');
   await page.keyboard.press('Escape');
+  const shop = await getState();
+  const doors = await page.evaluate(id => window.__CHUWorld.doorsFor(id), shop.indoorBuilding);
+  const exit = doors.find(d => d.label === '瑞幸咖啡正门').returnPos;
+  await page.locator('[data-floor-idx="1"]').click();
+  await waitState(s => s.indoorFloor === '2F', { label: '瑞幸上楼' });
+  await page.locator('[data-floor-idx="0"]').click();
+  await waitState(s => s.indoorFloor === '1F' && s.interactPrompt.includes('咖啡师'), { label: '回到瑞幸' });
   await page.keyboard.press('Escape');
-  await waitState(s => s.mode === 'roam', { label: '瑞幸离店' });
+  const left = await waitState(s => s.mode === 'roam', { label: '瑞幸离店' });
+  check(Math.hypot(left.position[0] - exit.x, left.position[1] - exit.y) < 0.5, '离店应回到瑞幸门外');
+  await page.evaluate(id => {
+    const api = window.__CHUWorld;
+    const door = api.doorsFor(id).find(d => d.label === '瑞幸咖啡正门');
+    api.enterBuilding(id, null, { door });
+  }, shop.indoorBuilding);
+  await waitState(s => s.interactPrompt.includes('咖啡师'), { label: '从瑞幸店门进入后原地可点单' });
+  await focusCanvas();
+  await page.keyboard.press('f');
+  await waitState(s => s.activeDialog?.role === 'barista', { label: '进店松手后按 F' });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await waitState(s => s.mode === 'roam', { label: '正门进出瑞幸' });
   pass('Stage 2 · 校庆搜索、瑞幸进店与点单通过');
 
   const finalState = await getState();
