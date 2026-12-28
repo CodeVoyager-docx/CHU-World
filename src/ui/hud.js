@@ -354,11 +354,6 @@ export class Hud {
     return el;
   }
 
-  setPointerLockHint(message) {
-    if (message && this.lockHint?.isConnected && this.lockHint.textContent === message) return;
-    this.lockHint?.remove();
-    this.lockHint = message ? this.toast(message, { duration: 2400, tone: 'pointer' }) : null;
-  }
 
   updateStatus({ clockText, zone }) {
     const clockEl = this.$('clock-text');

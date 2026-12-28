@@ -784,8 +784,6 @@ body:has(#feedback-modal:not([hidden]), #feedback-preview:not([hidden]), #fullma
 }
 .toast-warn { background: rgba(168, 88, 12, 0.9); }
 .toast-success { background: rgba(14, 112, 82, 0.88); }
-.toast-pointer { background: rgba(16, 28, 46, 0.72); backdrop-filter: blur(10px); }
-body.photo-mode .toast-pointer { display: none; }
 .toast.is-leaving { opacity: 0; transform: translateY(-6px); }
 
 /* 右上：精简 4 键单行悬浮栏 */

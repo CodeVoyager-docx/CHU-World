@@ -235,6 +235,18 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
   const dx = targetX - npc.x;
   const dy = targetY - npc.y;
   const dist = Math.hypot(dx, dy);
+  // 侧滑也会产生位移。只有向目标实际靠近，才重置停滞时间。
+  if (fastOffscreen || dist <= 1.35) npc._goalX = null;
+  else if (npc._goalX == null || Math.hypot(targetX - npc._goalX, targetY - npc._goalY) > 1 || dist < npc._goalBest - 0.5) {
+    npc._goalX = targetX;
+    npc._goalY = targetY;
+    npc._goalBest = dist;
+    npc._noProgress = 0;
+  } else if ((npc._noProgress += dt) > 6) {
+    npc._goalX = null;
+    npc._blockedTime = 0;
+    return { moved: false, speed: 0, blocked: true, reroute: true, arrived: false };
+  }
   if (dist < 1e-4) {
     npc._blockedTime = 0;
     return { moved: false, speed: 0, blocked: false, arrived: true };

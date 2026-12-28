@@ -383,16 +383,9 @@ function isTouchPrimaryDevice() {
 
 const { keyLabel: cursorKeyLabel, clickToLock } = pointerControls(navigator);
 
-function showLockHint() {
-  if (!freeLookEnabled() || !canvas.requestPointerLock || pointerLook?.isPointerLocked()) return;
-  hud?.setPointerLockHint(clickToLock
-    ? 'Option 显隐指针 · 单击画面开启无限环视（Safari 会显示系统提示）'
-    : `${cursorKeyLabel} 显隐指针 · 单击画面开启无限环视`);
-}
-
+let cursorToast;
 function enterFreeLook() {
-  if (clickToLock) showLockHint();
-  else pointerLook?.requestCanvasPointerLock();
+  if (!clickToLock) pointerLook?.requestCanvasPointerLock();
 }
 
 function freeLookEnabled() {
@@ -421,15 +414,10 @@ function setCursorVisible(visible, { announce = false } = {}) {
   pointerLook?.resetMotion();
   syncCursorUi();
   if (!cursorVisible) enterFreeLook();
-  if (announce) {
-    if (!cursorVisible && canvas.requestPointerLock && !pointerLook?.isPointerLocked()) return;
-    hud?.toast?.(
-      cursorVisible
-        ? `已召唤鼠标指针 · 可点击界面或左键拖拽视角（按 ${cursorKeyLabel} 隐藏）`
-        : `已隐藏鼠标指针 · 移动鼠标自由环视（按 ${cursorKeyLabel} 召唤）`,
-      { tone: cursorVisible ? 'success' : 'info', duration: 2200 },
-    );
-  }
+  cursorToast?.remove();
+  cursorToast = announce && cursorVisible
+    ? hud?.toast('已召唤鼠标指针，可点击界面或按左键拖移视角', { tone: 'success', duration: 2200 })
+    : null;
 }
 
 function togglePointerCursorMode() {
@@ -1566,6 +1554,7 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   let floorLabelName = isLuckin ? '瑞幸咖啡' : f.name;
 
   const isTeaching = /^(W[MXH]|WT)/.test(siteId);
+  const entry = indoorTransfer ? null : { x: app.player.x, y: app.player.y };
   let matchedDoor = door;
   if (!matchedDoor && siteId === 'WH1') {
     // 无缝踏入 WH1 时自动匹配最近的已核实入口门（北正门朝南 / 西侧门朝东）
@@ -1576,8 +1565,10 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
       if (dd < bestD) { bestD = dd; matchedDoor = wd; }
     }
   }
-  if (!seamlessInPlace && matchedDoor && !stopOpts && (!isTeaching || siteId === 'WH1') && Number.isFinite(matchedDoor.spawnX) && Number.isFinite(matchedDoor.spawnY)) {
-    if (!walkPoly || pointInPolygon(matchedDoor.spawnX, matchedDoor.spawnY, walkPoly)) {
+  if (!seamlessInPlace && matchedDoor && !stopOpts && (!isTeaching || siteId === 'WH1' || /^WX[1-4]$/.test(siteId)) && Number.isFinite(matchedDoor.spawnX) && Number.isFinite(matchedDoor.spawnY)) {
+    const { spawnX: x, spawnY: y } = matchedDoor;
+    const probe = /^WX[1-4]$/.test(siteId) && collision.bvh?.resolveCapsule(x, y, spawnZ, 0.36, 1.68, { indoor: true });
+    if ((!walkPoly || pointInPolygon(x, y, walkPoly)) && (!probe || Math.hypot(probe.x - x, probe.y - y) < 0.02)) {
       spawnX = matchedDoor.spawnX;
       spawnY = matchedDoor.spawnY;
       spawnYaw = matchedDoor.inYaw;
@@ -1644,7 +1635,7 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   refreshSpecialInterior(siteId, f);
   const rooms = /^(W[MXH]|WT)/.test(siteId) ? (index?.getRoomsForSiteFloor?.(siteId, f?.level ?? 1) ?? []) : [];
   npcManager.setContext({ clockMinutes: clock.minutes });
-  npcManager.setIndoorScene(siteId, f, info.site, rooms);
+  npcManager.setIndoorScene(siteId, f, info.site, rooms, { entry });
 
   hud.renderNpcBubbles([]);
   hud.setInteractPrompt(null);
@@ -2048,12 +2039,7 @@ function handleInteractAction() {
   }
   const target = computeInteractTarget();
   if (!target) {
-    if (app.mode === 'indoor-roam') {
-      // P3-10：室内空目标提示补齐门/座位/电梯/同学文案
-      hud.toast('附近没有可交互的门、座位、电梯或同学 · 直接走到真门口或按 Esc 离开', { tone: 'warn', duration: 2200 });
-    } else {
-      hud.toast('附近没有可交互目标 · 走近建筑真门口自由进出，按 B 召唤 7MA', { tone: 'warn', duration: 2000 });
-    }
+    hud.toast('附近没有可交互目标', { tone: 'warn', duration: 2000 });
     return;
   }
   if (target.kind === 'elevator') {
@@ -2492,7 +2478,6 @@ function bindCanvasEvents() {
   pointerLook = createPointerLook(canvas, {
     enabled: freeLookEnabled,
     rotate: (dx, dy, viewport) => controller.rotateFreeLook(dx, dy, viewport),
-    hint: message => hud?.setPointerLockHint(message ? `${cursorKeyLabel} 显隐指针 · ${message}` : ''),
     clearInput: clearInputState,
     escape: handleEscape,
   });
@@ -2595,7 +2580,6 @@ function bindGlobalEvents() {
     clearInputState();
   };
   window.addEventListener('blur', loseFocus);
-  window.addEventListener('focus', showLockHint);
   document.addEventListener('visibilitychange', () => { if (document.hidden) loseFocus(); });
   window.addEventListener('pageshow', () => clearInputState());
   bindCanvasEvents();
@@ -3416,6 +3400,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
     },
     {
       signal,
+      collision,
       beforeBvhBuild: bvh => {
         indoorManager.registerBvhDoorExemptions(bvh);
         // Round 7 (U-07 / U-28 / U-10)：注入明远折廊圆弧甲板/护栏与树蕙园/天行健 2F 平台楼梯碰撞三角面
@@ -3625,10 +3610,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
     let seen = false;
     try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
     if (!seen) openWelcomeModal();
-    else {
-      syncCursorUi();
-      showLockHint();
-    }
+    else syncCursorUi();
   }, 60);
 }
 
