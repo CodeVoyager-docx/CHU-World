@@ -16,7 +16,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo 正在启动 CHU-World 2.0 · 按 Alt 显示或隐藏指针，单击画面开启无限环视。按 M 搜索瑞幸或 75周年。
+echo 正在启动 CHU-World 2.0 · 按 Alt 显示或隐藏指针，单击画面开启无限环视。按 M 搜索瑞幸或 75周年。离开瑞幸时，按 Esc 回到店门口。
 
 node "scripts\serve-dist.mjs" --rebuild
 if errorlevel 1 (

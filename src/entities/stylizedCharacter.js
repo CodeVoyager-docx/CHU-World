@@ -8,6 +8,13 @@
 import * as THREE from 'three';
 import { OUTFIT_PRESETS } from '../world/constants.js';
 
+// Three.js 默认仍会递归更新隐藏子树。重新显示时按当前姿态更新整套骨骼。
+export class CharacterGroup extends THREE.Group {
+  updateMatrixWorld(force) {
+    if (this.visible) super.updateMatrixWorld(force);
+  }
+}
+
 const OUTFIT_CONFIGS = {
   // === 男生 10 套 ===
   'changda-blue': {
@@ -845,7 +852,7 @@ export function createStylizedCharacter(initialConfig = {}, options = {}) {
   };
   const mats = buildMatsForCfg(cfg);
 
-  const root = new THREE.Group();
+  const root = new CharacterGroup();
   root.name = 'CHU-World 像素学生';
   const visual = new THREE.Group();
   root.add(visual);

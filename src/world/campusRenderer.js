@@ -1783,10 +1783,17 @@ export class CampusRenderer {
     for (let ti = 0; ti < transforms.length; ti++) {
       if (isBike && this._excludedBikes.has(`${bikeSpecIdx}:${ti}`)) continue;
       const arr = transforms[ti].length ? transforms[ti] : identity;
-      const px = arr[0] ?? 0;
-      const py = arr[1] ?? 0;
+      let px = arr[0] ?? 0;
+      let py = arr[1] ?? 0;
       const pz = arr[2] ?? 0;
-      const a = Number(arr[3]) || 0;
+      let a = Number(arr[3]) || 0;
+      // 修远三区步道原有 7 辆横排车，按原来的东西顺序沿东侧路缘停放。
+      if (isBike && px >= -298 && px <= -293 && py >= 19.8 && py <= 20.2) {
+        const slot = Math.round((px + 295.55) / 0.775);
+        px = -293.8;
+        py = 20 + slot * 1.15;
+        a = -Math.PI / 2;
+      }
       const sx = arr[4] ?? 1;
       const sy = arr[5] ?? 1;
       const sz = arr[6] ?? 1;

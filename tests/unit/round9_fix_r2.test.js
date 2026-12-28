@@ -447,7 +447,10 @@ describe('Stage 2 · 入口清障、瑞幸与校庆地标', () => {
     const shop = index.search('瑞幸')[0];
     expect(index.search('luckin')[0]).toBe(shop);
     expect(index.getIndoorAccess(shop.buildingKey).stops).toContain(shop.stop);
-    expect(indoor.getDoorsForSite(shop.buildingKey).some(d => d.label === '瑞幸咖啡正门')).toBe(true);
+    const door = indoor.getDoorsForSite(shop.buildingKey).find(d => d.doorId === shop.stop.doorId);
+    expect(door.label).toBe('瑞幸咖啡正门');
+    expect([door.spawnX, door.spawnY]).toEqual(shop.stop.eye.slice(0, 2));
+    expect(indoor._isVerifiedDoor(door)).toBe(true);
     const bvh = new BvhWorldCollider();
     bvh.addRawTriangles(buildLuckinBvhTriangles());
     bvh.build();
@@ -457,6 +460,19 @@ describe('Stage 2 · 入口清障、瑞幸与校庆地标', () => {
     expect(hit(0, 5.4)).toBe(true);
     bvh.dispose();
     const additions = buildCampusAdditions({ scene: new THREE.Scene() }, collision);
+    // 二维车辆碰撞盒不能穿透楼板。只检测新建的陈设，排除整栋楼的室外轮廓。
+    for (const z of [0.31, 4.86, 8.91]) {
+      for (const dir of [-1, 1]) {
+        const [x, y] = luckinPoint(0, 4.6 - dir * 3);
+        const [ex, ey] = luckinPoint(0, 4.6 + dir * 3);
+        const result = collision.moveCircle(x, y, ex - x, ey - y, 0.34, [], z);
+        expect(result.obstacleHit).toBe(z === 0.31);
+        if (z > 4) {
+          expect(result.x).toBeCloseTo(ex);
+          expect(result.y).toBeCloseTo(ey);
+        }
+      }
+    }
     const photos = index.search('75周年');
     expect(photos).toHaveLength(4);
     expect(index.sites).toHaveLength(130);
