@@ -16,7 +16,7 @@ if errorlevel 1 (
   exit /b 1
 )
 
-echo 正在启动 CHU-World 2.0 · 按 Alt 显示或隐藏指针，单击画面开启无限环视。按 M 搜索瑞幸或 75周年。离开瑞幸时，按 Esc 回到店门口。
+echo 正在启动 CHU-World 2.0（优先使用 Chrome，未安装则自动使用 Edge，均无则回退系统默认浏览器）· 按 Alt 显示或隐藏指针，按 M 搜索瑞幸或 75周年。离开瑞幸时，按 Esc 回到店门口。
 
 echo 在地图搜索「坡道」，按 B 召唤单车，按住 W + Shift 冲坡。
 

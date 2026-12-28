@@ -7,6 +7,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { existsSync, createReadStream, readFileSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -189,15 +190,80 @@ async function isCHUWorldRunning(port) {
   }
 }
 
+/**
+ * 按平台解析浏览器启动命令：优先 Google Chrome，未安装则使用 Microsoft Edge，均未检测到时回退系统默认浏览器。
+ */
+export function resolveBrowserLaunch(url, options = {}) {
+  const platform = options.platform ?? process.platform;
+  const env = options.env ?? process.env;
+  const exists = options.exists ?? existsSync;
+  const home = options.home ?? os.homedir();
+
+  if (platform === 'darwin') {
+    const chromeApps = [
+      '/Applications/Google Chrome.app',
+      home ? `${home}/Applications/Google Chrome.app` : '',
+    ].filter(Boolean);
+    for (const app of chromeApps) {
+      if (exists(app)) return { browser: 'Google Chrome', cmd: 'open', args: ['-a', app, url] };
+    }
+    const edgeApps = [
+      '/Applications/Microsoft Edge.app',
+      home ? `${home}/Applications/Microsoft Edge.app` : '',
+    ].filter(Boolean);
+    for (const app of edgeApps) {
+      if (exists(app)) return { browser: 'Microsoft Edge', cmd: 'open', args: ['-a', app, url] };
+    }
+    return { browser: '系统默认浏览器', cmd: 'open', args: [url] };
+  }
+
+  if (platform === 'win32') {
+    const pf = env.PROGRAMFILES || env.ProgramFiles || 'C:\\Program Files';
+    const pf86 = env['PROGRAMFILES(X86)'] || env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    const localApp = env.LOCALAPPDATA || env.LocalAppData || '';
+    const chromeExes = [
+      `${pf}\\Google\\Chrome\\Application\\chrome.exe`,
+      `${pf86}\\Google\\Chrome\\Application\\chrome.exe`,
+      localApp ? `${localApp}\\Google\\Chrome\\Application\\chrome.exe` : '',
+    ].filter(Boolean);
+    for (const exe of chromeExes) {
+      if (exists(exe)) return { browser: 'Google Chrome', cmd: exe, args: [url] };
+    }
+    const edgeExes = [
+      `${pf86}\\Microsoft\\Edge\\Application\\msedge.exe`,
+      `${pf}\\Microsoft\\Edge\\Application\\msedge.exe`,
+      localApp ? `${localApp}\\Microsoft\\Edge\\Application\\msedge.exe` : '',
+    ].filter(Boolean);
+    for (const exe of edgeExes) {
+      if (exists(exe)) return { browser: 'Microsoft Edge', cmd: exe, args: [url] };
+    }
+    return { browser: '系统默认浏览器', cmd: 'cmd', args: ['/c', 'start', '', url] };
+  }
+
+  const linuxCandidates = [
+    { browser: 'Google Chrome', cmd: '/usr/bin/google-chrome' },
+    { browser: 'Google Chrome', cmd: '/usr/bin/google-chrome-stable' },
+    { browser: 'Microsoft Edge', cmd: '/usr/bin/microsoft-edge' },
+    { browser: 'Microsoft Edge', cmd: '/usr/bin/microsoft-edge-stable' },
+  ];
+  for (const item of linuxCandidates) {
+    if (exists(item.cmd)) return { browser: item.browser, cmd: item.cmd, args: [url] };
+  }
+  return { browser: '系统默认浏览器', cmd: 'xdg-open', args: [url] };
+}
+
 function openBrowser(url) {
   if (process.env.CHU_WORLD_NO_OPEN === '1') return;
-  const cmd = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'cmd' : 'xdg-open';
-  const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+  const launch = resolveBrowserLaunch(url);
+  console.log(`[CHU-World] 正在使用 ${launch.browser} 打开：${url}`);
   try {
-    const child = spawn(cmd, args, { stdio: 'ignore', detached: true });
+    const child = spawn(launch.cmd, launch.args, { stdio: 'ignore', detached: true, windowsHide: true });
+    child.on('error', () => {
+      console.log(`[CHU-World] 自动打开失败，请手动在 Chrome 或 Edge 中访问：${url}`);
+    });
     child.unref();
   } catch {
-    console.log(`[CHU-World] 请手动在浏览器打开：${url}`);
+    console.log(`[CHU-World] 自动打开失败，请手动在 Chrome 或 Edge 中访问：${url}`);
   }
 }
 

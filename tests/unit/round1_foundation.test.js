@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 
 import { isOriginalSourceHtml, resolveSourceInDir, canSkip } from '../../scripts/extract-assets.mjs';
-import { safeResolve, parsePort, createStaticServer } from '../../scripts/serve-dist.mjs';
+import { safeResolve, parsePort, createStaticServer, resolveBrowserLaunch } from '../../scripts/serve-dist.mjs';
 import { runWithConcurrency, fetchWithRetry } from '../../src/world/assetLoader.js';
 import { APP_VERSION } from '../../src/world/constants.js';
 import { CHANGELOG_ENTRIES } from '../../src/ui/changelogData.js';
@@ -47,6 +47,62 @@ describe('P0-01 & P2-11 构建与静态服务脚本加固', () => {
     expect(parsePort('0', 4173)).toBe(4173);
     expect(parsePort('70000', 4173)).toBe(4173);
     expect(parsePort('invalid', 4173)).toBe(4173);
+  });
+
+  it('serve-dist 跨平台优先选择 Chrome，未安装时回退 Edge，均缺失时回退系统默认浏览器', () => {
+    const url = 'http://127.0.0.1:4173';
+    // macOS：同时存在 Chrome 与 Edge -> 优先 Chrome
+    const macBoth = resolveBrowserLaunch(url, {
+      platform: 'darwin',
+      home: '/Users/tester',
+      exists: p => p === '/Applications/Google Chrome.app' || p === '/Applications/Microsoft Edge.app',
+    });
+    expect(macBoth).toEqual({ browser: 'Google Chrome', cmd: 'open', args: ['-a', '/Applications/Google Chrome.app', url] });
+
+    // macOS：仅安装 Edge -> 回退 Edge
+    const macEdge = resolveBrowserLaunch(url, {
+      platform: 'darwin',
+      home: '/Users/tester',
+      exists: p => p === '/Applications/Microsoft Edge.app',
+    });
+    expect(macEdge).toEqual({ browser: 'Microsoft Edge', cmd: 'open', args: ['-a', '/Applications/Microsoft Edge.app', url] });
+
+    // macOS：均未安装 -> 回退系统默认
+    const macNone = resolveBrowserLaunch(url, { platform: 'darwin', home: '/Users/tester', exists: () => false });
+    expect(macNone).toEqual({ browser: '系统默认浏览器', cmd: 'open', args: [url] });
+
+    // Windows：同时存在 Chrome 与 Edge -> 优先 Chrome
+    const winEnv = {
+      ProgramFiles: 'C:\\Program Files',
+      'ProgramFiles(x86)': 'C:\\Program Files (x86)',
+      LocalAppData: 'C:\\Users\\tester\\AppData\\Local',
+    };
+    const winBoth = resolveBrowserLaunch(url, {
+      platform: 'win32',
+      env: winEnv,
+      exists: p => p.endsWith('chrome.exe') || p.endsWith('msedge.exe'),
+    });
+    expect(winBoth).toEqual({
+      browser: 'Google Chrome',
+      cmd: 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+      args: [url],
+    });
+
+    // Windows：仅安装 Edge -> 回退 Edge
+    const winEdge = resolveBrowserLaunch(url, {
+      platform: 'win32',
+      env: winEnv,
+      exists: p => p === 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+    });
+    expect(winEdge).toEqual({
+      browser: 'Microsoft Edge',
+      cmd: 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+      args: [url],
+    });
+
+    // Windows：均未安装 -> 回退 cmd start
+    const winNone = resolveBrowserLaunch(url, { platform: 'win32', env: winEnv, exists: () => false });
+    expect(winNone).toEqual({ browser: '系统默认浏览器', cmd: 'cmd', args: ['/c', 'start', '', url] });
   });
 
   it('serve-dist 实测路径穿越返回 403 且 .gz 返回 application/octet-stream 无 Content-Encoding', async () => {
