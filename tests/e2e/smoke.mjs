@@ -147,11 +147,21 @@ async function assertCanvasNonBlank(selector, label) {
 }
 
 async function run() {
+  const musicResponses = [];
+  page.on('response', res => {
+    if (res.url().endsWith('.mp3')) musicResponses.push(res);
+  });
   await page.goto(baseURL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   const s0 = await waitState(s => s.ready === true, { timeout: 90_000, label: 'WebGL + 双树 BVH ready' });
+  check(musicResponses.length === 0, '首次手势前不应下载音乐');
+  check(await page.locator('#music-track option').count() === 15, '曲目列表不完整');
   await page.locator('#welcome-start').click();
   await page.locator('#welcome-modal').waitFor({ state: 'hidden' });
   check(await page.locator('#cursor-hint-banner').isVisible(), '通过引导后应显示光标提示');
+
+  await page.waitForFunction(() => document.getElementById('music-status').textContent.startsWith('正在播放'));
+  check(musicResponses.length === 1 && musicResponses[0].headers()['content-type']?.startsWith('audio/mpeg'), '首曲请求异常');
+  pass('背景音乐 · 首次手势后仅加载一首，播放成功');
 
   // 1. 首屏校验 + BVH 双树 stats + 200+ NPC + 120 骑行 + 50+ 栋可进建筑 + 增补单车/电动车
   const bvh = await page.evaluate(() => window.__CHUWorld.getBvhStats());

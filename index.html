@@ -362,7 +362,7 @@
               录屏 · 30 秒
             </button>
           </div>
-          <small>只采集 3D 画面。界面问题请用系统截图，再点 ＋ 添加。</small>
+          <small>只采集 3D 画面，录像不含声音。界面问题请用系统截图，再点 ＋ 添加。</small>
           <textarea id="feedback-description" rows="4" aria-label="问题描述"
             placeholder="请详细描述遇到的 bug、所在校园位置以及当时的情形…"></textarea>
           <small id="feedback-environment"></small>
@@ -449,6 +449,30 @@
             <section class="setting-section">
               <div class="setting-label"><strong>界面主题</strong><span>默认随昼夜智能切换轻通透玻璃</span></div>
               <div id="settings-theme" class="segmented-control"></div>
+            </section>
+            <section class="setting-section" aria-label="背景音乐">
+              <div class="music-row">
+                <label for="music-enabled" class="setting-label">
+                  <strong>背景音乐</strong><span>关闭后仍可听到车辆和操作音效</span>
+                </label>
+                <input id="music-enabled" type="checkbox" checked>
+              </div>
+              <label class="music-row" for="music-volume">音量
+                <input id="music-volume" type="range" min="0" max="100" value="35">
+                <output id="music-value" for="music-volume">35%</output>
+              </label>
+              <div class="music-row">
+                <select id="music-mode" aria-label="播放模式">
+                  <option value="auto">自动换曲</option><option value="manual">单曲循环</option>
+                </select>
+                <select id="music-track" aria-label="选择原创曲目"></select>
+              </div>
+              <div class="music-row segmented-control">
+                <button id="music-prev" type="button">上一首</button>
+                <span id="music-status" role="status"></span>
+                <button id="music-next" type="button">下一首</button>
+              </div>
+              <small>CHU-World · 15 首原创轻音乐，由 OpenAI Sound 生成。选曲后单曲循环。</small>
             </section>
             <section class="setting-section">
               <label class="setting-label" for="settings-npc-language">

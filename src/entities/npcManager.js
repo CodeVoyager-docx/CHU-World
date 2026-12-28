@@ -10,7 +10,7 @@
  * - 支持玩家-NPC 柔性分离碰撞与多轮对话卡片互动
  */
 import * as THREE from 'three';
-import { LIBRARY_DESKS, LUCKIN, luckinPoint, SHUTTLE_STOPS } from '../world/constants.js';
+import { LIBRARY_DESKS, LUCKIN, luckinPoint, SHUTTLE_STOPS, SPORTS_TRACKS } from '../world/constants.js';
 import { isInSunkenPitWorld, sunkenUvToWorld } from '../world/sunkenMarket.js';
 import { roomPoint } from '../world/campusIndex.js';
 import {
@@ -121,12 +121,6 @@ function normalizeAngle(a) {
   if (d < 0) d += Math.PI * 2;
   return d - Math.PI;
 }
-
-// x/y 用于校内片区检索，跑道中心和旋转按 [555] / [561] 塑胶面实测，避开偏置的看台。
-const SPORTS_TRACKS = [
-  { x: -722, y: -111.4, cx: -714.615, cy: -114.271, angle: -0.00649, radius: 42, count: 32 },
-  { x: 729.5, y: 256.7, cx: 729.509, cy: 256.66, angle: -0.07318, radius: 41.5, count: 24 },
-];
 
 function trackPoint(track, lane, k) {
   // 两条 84.4m 直道连接半圆弯道。沿弧长均分起点，避免用椭圆穿过足球场草皮。

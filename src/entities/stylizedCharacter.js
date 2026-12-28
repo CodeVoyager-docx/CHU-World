@@ -2207,7 +2207,8 @@ function getSharedSleepZTexture() {
   let lastTabletDrawKey = '';
   const updateDeskTablet = ({ playing = false, mode = 'study', trackTitle = '渭水晚风 · Lo-Fi Piano', artist = '长安校园电台', progress = 0, beatPhase = 0, levels = null, courseTitle = '', elapsedSec = 0 } = {}) => {
     if (!tabletCtx || !tabletTexture) return false;
-    const drawKey = playing
+    const showMusic = playing || mode === 'music';
+    const drawKey = showMusic
       ? `play|${trackTitle}|${Math.round(progress * 200)}|${Math.round(beatPhase * 8)}`
       : mode === 'course'
         ? `course|${courseTitle}|${Math.round(progress * 100)}|${Math.floor(elapsedSec * 2)}`
@@ -2217,10 +2218,10 @@ function getSharedSleepZTexture() {
 
     const w = tabletCanvas.width;
     const h = tabletCanvas.height;
-    tabletCtx.fillStyle = playing ? '#0f172a' : (mode === 'course' ? '#0c1a2e' : '#f8f5ec');
+    tabletCtx.fillStyle = showMusic ? '#0f172a' : (mode === 'course' ? '#0c1a2e' : '#f8f5ec');
     tabletCtx.fillRect(0, 0, w, h);
 
-    if (playing) {
+    if (showMusic) {
       // 实时音乐播放页：封面黑胶唱片 + 歌名 + 进度条 + 8 柱律动条
       tabletCtx.fillStyle = '#1e293b';
       tabletCtx.fillRect(18, 18, w - 36, h - 36);
@@ -2240,7 +2241,7 @@ function getSharedSleepZTexture() {
       tabletCtx.fillText(artist.slice(0, 20), 192, 126);
       const bars = Array.isArray(levels) && levels.length ? levels : [0.4, 0.7, 0.9, 0.6, 0.8, 0.5, 0.7, 0.4];
       for (let i = 0; i < 8; i++) {
-        const bh = Math.max(12, Math.round((bars[i] ?? 0.4) * 58));
+        const bh = playing ? Math.max(12, Math.round((bars[i] ?? 0.4) * 58)) : 2;
         tabletCtx.fillStyle = i % 2 === 0 ? '#38bdf8' : '#818cf8';
         tabletCtx.fillRect(194 + i * 32, 206 - bh, 20, bh);
       }

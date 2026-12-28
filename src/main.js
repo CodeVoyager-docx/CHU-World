@@ -35,6 +35,7 @@ import { CameraController } from './camera/cameraController.js';
 import { createPointerLook, pointerControls } from './camera/pointerLook.js';
 import { Minimap } from './ui/minimap.js';
 import { FullMapModal } from './ui/fullMapModal.js';
+import { AudioDirector } from './audio/audioDirector.js';
 import { FeedbackModal } from './ui/feedbackModal.js';
 import { createMapBaseCache } from './ui/mapDrawing.js';
 import { Hud } from './ui/hud.js';
@@ -73,6 +74,7 @@ let snakeModal = null;
 let minimap = null;
 let fullMap = null;
 let feedback = null;
+let music = null;
 let settings = null;
 let baseCache = null;
 let camera = null;
@@ -362,7 +364,10 @@ function closeWelcomeModal({ markSeen = true, lock = false } = {}) {
   // 通过引导页进入时，默认隐藏鼠标指针
   cursorVisible = false;
   handleModalClosed();
-  if (lock) enterFreeLook();
+  if (lock) {
+    music?.unlock();
+    enterFreeLook();
+  }
   if (!isTouchPrimaryDevice()) {
     $('cursor-hint-banner').hidden = false;
     clearTimeout(cursorHintTimer);
@@ -528,7 +533,6 @@ function standUpFromSeat({ announce = false } = {}) {
   }
   app.seated = null;
   avatar?.setSeatProps?.({ deskProp: null, hasHeadphones: false, mode: null });
-  dormClassroom?.music?.stop?.();
   hud.setSeatHUD(null);
   hud?.setFirstPersonMusicOverlay?.(false);
   if (announce) hud.toast('已起身');
@@ -549,19 +553,15 @@ function setSeatMode(mode) {
   // R7-EX4 & Bugfix (#2)：全场景一/三人称模式聚焦视觉反馈（自习翻开笔记本写字+马克杯、听歌头戴耳机+高清音乐平板+轻柔音符层、听网课高清视频平板+便签）
   if (mode === 'music') {
     avatar?.setSeatProps?.({ deskProp: 'studyTrio', hasHeadphones: true, mode: 'music' });
-    dormClassroom?.music?.start?.();
-    const pb = dormClassroom?.music?.getPlaybackState?.();
-    avatar?.updateDeskTablet?.({ ...(pb ?? {}), playing: true, mode: 'music' });
+    avatar?.updateDeskTablet?.({ ...music?.playback(), mode: 'music' });
     hud.toast('🎧 听歌模式 · 已戴上头戴式耳机（←/→ 可切换模式）', { duration: 1800 });
   } else if (mode === 'course') {
     avatar?.setSeatProps?.({ deskProp: 'studyTrio', hasHeadphones: false, mode: 'course' });
-    dormClassroom?.music?.stop?.();
     hud?.setFirstPersonMusicOverlay?.(false);
     avatar?.updateDeskTablet?.({ playing: false, mode: 'course', courseTitle: course?.title ?? '', progress: 0, elapsedSec: 0 });
     hud.toast(`💻 网课模式 · 平板播放「${course?.title ?? '在线课程'}」（←/→ 可切换模式）`, { duration: 1800 });
   } else {
     avatar?.setSeatProps?.({ deskProp: 'studyTrio', hasHeadphones: false, mode: 'study' });
-    dormClassroom?.music?.stop?.();
     hud?.setFirstPersonMusicOverlay?.(false);
     avatar?.updateDeskTablet?.({ playing: false, mode: 'study', elapsedSec: 0 });
   }
@@ -2259,6 +2259,7 @@ function fireSpiderWeb() {
   if (ok) {
     resetStance();
     controller.addBump(0.18);
+    music?.soften();
   }
   return ok;
 }
@@ -2429,9 +2430,11 @@ function onKeyDown(e) {
           break;
         }
         if (app.vehicleKind === 'bike') {
+          music?.soften();
           if (vehicleManager.activeVehicle?.isEbike) vehicleManager.playEbikeHorn();
           else vehicleManager.playBell();
         } else if (app.vehicleKind === 'car' || app.vehicleKind === 'shuttle') {
+          music?.soften();
           vehicleManager.playHorn();
         }
       }
@@ -2586,9 +2589,16 @@ function bindGlobalEvents() {
     clearInputState();
   };
   window.addEventListener('blur', loseFocus);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) loseFocus(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) loseFocus();
+    syncMusicPause();
+  });
   window.addEventListener('pageshow', () => clearInputState());
   bindCanvasEvents();
+}
+
+function syncMusicPause() {
+  music?.pause(document.hidden || !feedback.preview.hidden);
 }
 
 function handleImpactFeedback(now, strength, hitActors) {
@@ -2596,6 +2606,7 @@ function handleImpactFeedback(now, strength, hitActors) {
     controller?.addBump?.(strength);
     if (now - lastBumpSoundAt > 240) {
       lastBumpSoundAt = now;
+      music?.soften();
       vehicleManager?.playBumpSound?.(strength);
     }
   }
@@ -2606,6 +2617,7 @@ function handleImpactFeedback(now, strength, hitActors) {
         if (!vehicle || !npcManager.onCarKnockNpc(h.actor, vehicle, h.side, vehicle === app.bikeState)) continue;
         effects.spawnKnockImpact(h.actor.x, h.actor.y, h.actor.z + 0.6);
         controller.addBump(0.24 + Math.min(0.14, Math.abs(vehicle.speed) * 0.007));
+        music?.soften();
         vehicleManager.playNpcKnockSound(Math.min(1, Math.abs(vehicle.speed) / 20));
       } else if (h?.actor && drivingState() !== app.carState) {
         npcManager?.onPlayerBump?.(h.actor);
@@ -2624,6 +2636,7 @@ function tick(now, initial = false) {
   if (doorCooldown > 0) doorCooldown = Math.max(0, doorCooldown - dt);
   clock.step(dt);
   syncTimePresetToClock();
+  music?.update();
   shuttleManager.update(dt, app.player);
 
   // Round 4 / Round 6 (R6-EX1)：GTA 风格抢车 & 受害 NPC 反向夺回车辆演出驱动
@@ -2808,7 +2821,7 @@ function tick(now, initial = false) {
       }
     } else if (app.seated.mode === 'music' && now - lastTabletUpdateAt >= 150) {
       lastTabletUpdateAt = now;
-      const pb = dormClassroom?.music?.getPlaybackState?.(now);
+      const pb = music?.playback();
       if (pb) avatar?.updateDeskTablet?.({ ...pb, mode: 'music' });
     }
     speedNow = 0;
@@ -3541,9 +3554,11 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   fullMap.setBaseCache(baseCache);
   fullMap.setShuttleLoop(shuttleManager.loop);
 
+  music = new AudioDirector(app, dormClassroom.music);
   feedback = new FeedbackModal(canvas, {
     notify: message => hud.toast(message),
     onChange: () => {
+      syncMusicPause();
       if (feedback.recording) hideCursorHint();
       if (feedback.isOpen) {
         closeOtherModals(feedback);
@@ -3556,6 +3571,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   });
 
   settings = new SettingsModal({
+    music,
     callbacks: {
       onTime: id => setTimeOfDay(id, { announce: true }),
       onWeather: id => setWeather(id, { announce: true }),
@@ -3619,6 +3635,15 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
     try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
     if (!seen) openWelcomeModal();
     else syncCursorUi();
+    syncMusicPause();
+    // 回访时没有欢迎按钮，首次有效手势同样可以解锁 Web Audio。
+    const unlockMusic = event => {
+      if (event.key === 'Escape' || !$('welcome-modal').hidden || music.ctx?.state === 'running') return;
+      music.unlock();
+    };
+    for (const event of ['click', 'pointerup', 'touchend', 'keydown']) {
+      window.addEventListener(event, unlockMusic, { capture: true, passive: true });
+    }
   }, 60);
 }
 
