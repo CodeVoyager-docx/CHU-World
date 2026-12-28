@@ -4,11 +4,17 @@ import { describe, expect, it } from 'vitest';
 const html = readFileSync(new URL('../../index.html', import.meta.url), 'utf8');
 
 describe('CHU-World 1.0 极简 HCI 界面结构契约', () => {
-  it('右上角精简为 4 键（大地图/搜索/拍照/设置），彻底移除航拍与旧遮挡白卡', () => {
+  it('右上角精简为 4 键（大地图/拍照/反馈/设置），彻底移除航拍与旧遮挡白卡', () => {
     const navMatch = html.match(/<nav id="quick-nav"[\s\S]*?<\/nav>/);
     expect(navMatch).not.toBeNull();
     const btnMatches = navMatch[0].match(/<button\b/g) ?? [];
     expect(btnMatches).toHaveLength(4);
+    expect([...navMatch[0].matchAll(/data-action="([^"]+)"/g)].map(m => m[1]))
+      .toEqual(['map', 'photo', 'feedback', 'settings']);
+    expect(html).not.toContain('directory-modal');
+    for (const id of ['record-bar', 'feedback-preview']) {
+      expect(html.indexOf('id="' + id + '"')).toBeGreaterThan(html.indexOf('id="toast-stack"'));
+    }
     expect(html).not.toContain('id="aerial-hud"');
     expect(html).not.toContain('id="bike-hud"');
     expect(html).not.toContain('id="bottom-dock"');

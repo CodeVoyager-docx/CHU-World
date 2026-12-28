@@ -190,7 +190,7 @@ describe('Round 3 · P2-17/P2-18/P2-19/P3-04 HUD 焦点清理、移动端飞行�
     expect(html).not.toContain('id="settings-mouse-mode"');
     expect(html).toContain('id="cursor-visible-badge"');
     expect(html).toContain('class="hud-badge-row"');
-    expect(html).not.toContain('id="cursor-hint-banner"');
+    expect(html).toContain('id="cursor-hint-banner"');
     expect(html).toContain('data-cursor-key');
     expect(html).not.toContain('data-settings-shortcut');
     expect(html).toContain('class="welcome-tips-grid"');

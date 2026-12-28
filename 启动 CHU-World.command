@@ -17,6 +17,7 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 echo "在地图搜索「坡道」，按 B 召唤单车，按住 W + Shift 冲坡。"
+echo "按 / 直接搜索，飞行时蜘蛛侠按钮亮起按 Z 进入。右上角反馈支持拍照和录屏。"
 echo "按 Option 显示或隐藏指针。单击画面开启无限环视时，Safari 会显示系统提示。"
 echo "正在构建并启动 CHU-World 2.0 · 按 M 搜索瑞幸或 75周年。"
 node scripts/serve-dist.mjs --rebuild
