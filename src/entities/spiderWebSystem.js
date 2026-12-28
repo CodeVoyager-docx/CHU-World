@@ -3,6 +3,7 @@
  * - 纯 Three.js 与 WebAudio 程序化合成，零外部资源依赖
  */
 import * as THREE from 'three';
+import { ensureAudioContext } from '../audio.js';
 
 const UNIT_Z = new THREE.Vector3(0, 0, 1);
 const IMPACT_POOL_SIZE = 8;
@@ -100,18 +101,8 @@ export class SpiderWebSystem {
   }
 
   _ensureAudio() {
-    if (this.audioCtx) {
-      if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
-      return this.audioCtx;
-    }
-    const AC = typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext) : null;
-    if (!AC) return null;
-    try {
-      this.audioCtx = new AC();
-      return this.audioCtx;
-    } catch {
-      return null;
-    }
+    this.audioCtx = ensureAudioContext(this.audioCtx);
+    return this.audioCtx;
   }
 
   /** 经典电影感「Thwip!」射丝音效（带通滤波白噪声 + 高频弹性脉冲）。 */

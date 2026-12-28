@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { isPointOnCorridorDeck } from '../world/mingyuanCorridorCurve.js';
+import { playEffectTone } from '../audio.js';
 
 const SHARED_CAT_BOX = new THREE.BoxGeometry(1, 1, 1);
 const SHARED_NOSE_MAT = new THREE.MeshBasicMaterial({ color: 0xec8ea4 });
@@ -339,20 +340,10 @@ export class CampusCatManager {
     }
     const ctx = this._audioCtx;
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(580, now);
-    osc.frequency.exponentialRampToValueAtTime(920, now + 0.14);
-    osc.frequency.exponentialRampToValueAtTime(640, now + 0.34);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.exponentialRampToValueAtTime(0.09, now + 0.04);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.38);
+    playEffectTone(ctx, ctx.currentTime, {
+      type: 'triangle', freq: 580, sweep: [[920, 0.14], [640, 0.34]],
+      volume: 0.09, peak: 0.04, end: 0.36, stop: 0.38,
+    });
   }
 
   findNearestPettable(px, py, maxDistance = 2.6, pz = null, maxDz = 2.0) {

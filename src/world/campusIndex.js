@@ -37,6 +37,25 @@ function polygonArea(poly) {
   return Math.abs(area) * 0.5;
 }
 
+// 重叠时优先最小的包含多边形，没有命中再按容差选最近的地标。
+export function findSiteAt(sites, x, y, toleranceMeters) {
+  let bestPoly = null, bestArea = Infinity;
+  let best = null, bestDist = Infinity;
+  for (const site of sites) {
+    if (site.polygon && pointInPolygon(x, y, site.polygon)) {
+      const area = polygonArea(site.polygon);
+      if (area < bestArea) {
+        bestArea = area;
+        bestPoly = site;
+      }
+    }
+    const d = distance2D(x, y, site.x, site.y);
+    if (d < bestDist) { bestDist = d; best = site; }
+  }
+  if (bestPoly) return bestPoly;
+  return bestDist <= toleranceMeters ? best : null;
+}
+
 function featurePolygon(feature) {
   if (!feature?.geometry) return null;
   if (feature.geometry.type === 'Polygon') return toPolygon(feature.geometry.coordinates);
@@ -461,21 +480,7 @@ export function buildCampusIndex(meta) {
     },
 
     hitTestSite(x, y) {
-      let bestPoly = null, bestArea = Infinity;
-      let best = null, bestDist = Infinity;
-      for (const site of sites) {
-        if (site.polygon && pointInPolygon(x, y, site.polygon)) {
-          const area = polygonArea(site.polygon);
-          if (area < bestArea) {
-            bestArea = area;
-            bestPoly = site;
-          }
-        }
-        const d = distance2D(x, y, site.x, site.y);
-        if (d < bestDist) { bestDist = d; best = site; }
-      }
-      if (bestPoly) return bestPoly;
-      return bestDist <= 8 ? best : null;
+      return findSiteAt(sites, x, y, 8);
     },
 
     getSitesForFilter(filter = 'all') {

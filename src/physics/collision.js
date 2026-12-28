@@ -473,28 +473,6 @@ export class CollisionWorld {
     return closestPointOnPolygon(x, y, this.boundary).distance;
   }
 
-  _enforceBoundary(x, y, radius) {
-    if (!this.boundary) return { x, y, hit: false };
-    if (pointInPolygon(x, y, this.boundary)) return { x, y, hit: false };
-    const near = closestPointOnPolygon(x, y, this.boundary);
-    let ox = x - near.x, oy = y - near.y;
-    let d = Math.hypot(ox, oy);
-    if (d < 1e-7) {
-      [ox, oy] = edgeOutwardNormal(x, y, this.boundary, near);
-      d = 1;
-    } else {
-      ox /= d; oy /= d;
-    }
-    // 关键修复：从 0.55m 降至 0.02m，彻底消除东门及校园外围被弹飞的 bug
-    const inset = 0.02;
-    return {
-      x: near.x - ox * inset,
-      y: near.y - oy * inset,
-      hit: true,
-      normal: [-ox, -oy],
-    };
-  }
-
   resolvePoint(x, y, radius = 0.45, types = ['building', 'water'], footZ = 0, options = {}) {
     let hit = false, boundaryHit = false, buildingHit = false, waterHit = false, obstacleHit = false, actorHit = false;
     const hits = [];
@@ -639,7 +617,18 @@ export class CollisionWorld {
   }
 
   moveCircle(x, y, dx, dy, radius = 0.45, types = ['building', 'water'], footZ = 0, options = {}) {
-    // 飞行模式：彻底解除所有建筑外墙、屋顶女儿墙、水面、护栏及障碍物空气墙，自由登上全部房顶
+    return this._moveCircles(x, y, dx, dy, types, footZ, options, radius);
+  }
+
+  /** 汽车三圆、单车双圆，按最小半径限制子步长度。 */
+  moveMultiCircle(x, y, dx, dy, heading = 0, footprints = [], types = ['building', 'water'], footZ = 0, options = {}) {
+    if (!footprints?.length) return this.moveCircle(x, y, dx, dy, 0.5, types, footZ, options);
+    let minRadius = Infinity;
+    for (const fp of footprints) if (fp.r < minRadius) minRadius = fp.r;
+    return this._moveCircles(x, y, dx, dy, types, footZ, options, minRadius, footprints, heading);
+  }
+
+  _moveCircles(x, y, dx, dy, types, footZ, options, radius, footprints = null, heading = 0) {
     if (options.flying) {
       return {
         x: x + dx, y: y + dy, dx, dy,
@@ -648,38 +637,45 @@ export class CollisionWorld {
       };
     }
     const distance = Math.hypot(dx, dy);
-    if (distance < 1e-9) {
+    const stationary = distance < 1e-9;
+    if (stationary && !footprints) {
       const start = this.resolvePoint(x, y, radius, types, footZ, options);
       return { ...start, dx: 0, dy: 0, startX: x, startY: y };
     }
-    const maxStep = Math.max(0.16, radius * 0.46);
-    const steps = Math.min(48, Math.max(1, Math.ceil(distance / maxStep)));
-    const stepX = dx / steps, stepY = dy / steps;
+    const maxStep = Math.max(0.16, radius * (footprints ? 0.48 : 0.46));
+    const steps = stationary ? 1 : Math.min(48, Math.max(1, Math.ceil(distance / maxStep)));
+    const stepX = stationary ? 0 : dx / steps;
+    const stepY = stationary ? 0 : dy / steps;
+    const sinH = footprints ? Math.sin(heading) : 0;
+    const cosH = footprints ? Math.cos(heading) : 0;
+    const count = footprints?.length ?? 1;
+    const bvhEnabled = Boolean(this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 108);
     let cx = x, cy = y;
     let hit = false, boundaryHit = false, buildingHit = false, waterHit = false, obstacleHit = false, actorHit = false;
     let accNx = 0, accNy = 0;
     const hits = [];
     const hitActors = [];
 
-    const bvhEnabled = Boolean(this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 108);
-    const subStepBvhInterval = distance > 0.35 ? 2 : 1;
-
-    for (let i = 0; i < steps; i++) {
-      const runBvhNow = bvhEnabled && (i === steps - 1 || (i % subStepBvhInterval === 0));
-      const runActorsNow = i === steps - 1;
-      const prevX = cx;
-      const prevY = cy;
-      const res = this.resolvePoint(cx + stepX, cy + stepY, radius, types, footZ, {
-        ...options,
-        useBvh: runBvhNow,
-        bvhAuthority: bvhEnabled,
-        prevX,
-        prevY,
-        ignoreActors: options.ignoreActors || !runActorsNow,
-      });
-      cx = res.x;
-      cy = res.y;
-      if (res.hit) {
+    for (let s = 0; s < steps; s++) {
+      const prevX = cx, prevY = cy;
+      cx += stepX;
+      cy += stepY;
+      // 载具每步检查 BVH，步行长位移隔步检查，最后一步必查。
+      const last = s === steps - 1;
+      const useBvh = bvhEnabled && (last || !!footprints || distance <= 0.35 || s % 2 === 0);
+      const ignoreActors = options.ignoreActors || !(last || (footprints && options.solidActors));
+      for (let f = 0; f < count; f++) {
+        const fp = footprints?.[f];
+        const offX = fp ? sinH * fp.offset : 0;
+        const offY = fp ? cosH * fp.offset : 0;
+        const res = this.resolvePoint(cx + offX, cy + offY, fp ? fp.r : radius, types, footZ, {
+          ...options, useBvh, bvhAuthority: bvhEnabled, ignoreActors,
+          prevX: prevX + offX, prevY: prevY + offY,
+        });
+        if (footprints && !res.hit) continue;
+        cx = res.x - offX;
+        cy = res.y - offY;
+        if (!res.hit) continue;
         hit = true;
         boundaryHit ||= res.boundaryHit;
         buildingHit ||= res.buildingHit;
@@ -690,83 +686,6 @@ export class CollisionWorld {
         accNy += res.normal[1];
         if (hits.length < 24) hits.push(...res.hits.slice(0, 24 - hits.length));
         if (res.hitActors?.length && hitActors.length < 4) hitActors.push(...res.hitActors);
-      }
-    }
-
-    const nLen = Math.hypot(accNx, accNy);
-    const normal = nLen > 1e-6 ? [accNx / nLen, accNy / nLen] : [0, 0];
-    return {
-      x: cx, y: cy, dx: cx - x, dy: cy - y,
-      hit, boundaryHit, buildingHit, waterHit, obstacleHit, actorHit, hitActors, normal, hits,
-    };
-  }
-
-  /**
-   * U-08：多圆近似 OBB 载具移动（汽车三圆 / 单车双圆），紧贴车身轮廓且高速分步零隧穿。
-   */
-  moveMultiCircle(x, y, dx, dy, heading = 0, footprints = [], types = ['building', 'water'], footZ = 0, options = {}) {
-    if (options.flying) {
-      return {
-        x: x + dx, y: y + dy, dx, dy,
-        hit: false, boundaryHit: false, buildingHit: false, waterHit: false, obstacleHit: false, actorHit: false,
-        hitActors: [], normal: [0, 0], hits: [],
-      };
-    }
-    if (!footprints || !footprints.length) {
-      return this.moveCircle(x, y, dx, dy, 0.5, types, footZ, options);
-    }
-    let minR = Infinity;
-    for (let i = 0; i < footprints.length; i++) {
-      if (footprints[i].r < minR) minR = footprints[i].r;
-    }
-    const distance = Math.hypot(dx, dy);
-    const maxStep = Math.max(0.16, minR * 0.48);
-    const steps = distance < 1e-9 ? 1 : Math.min(48, Math.max(1, Math.ceil(distance / maxStep)));
-    const stepX = distance < 1e-9 ? 0 : dx / steps;
-    const stepY = distance < 1e-9 ? 0 : dy / steps;
-    const sinH = Math.sin(heading);
-    const cosH = Math.cos(heading);
-    const bvhEnabled = Boolean(this.bvh?.ready && options.useBvh !== false && footZ > -8 && footZ < 108);
-
-    let cx = x;
-    let cy = y;
-    let hit = false, boundaryHit = false, buildingHit = false, waterHit = false, obstacleHit = false, actorHit = false;
-    let accNx = 0, accNy = 0;
-    const hits = [];
-    const hitActors = [];
-
-    for (let s = 0; s < steps; s++) {
-      const prevCx = cx;
-      const prevCy = cy;
-      cx += stepX;
-      cy += stepY;
-      const runActorsNow = Boolean(options.solidActors) || s === steps - 1;
-      for (let f = 0; f < footprints.length; f++) {
-        const fp = footprints[f];
-        const offX = sinH * fp.offset;
-        const offY = cosH * fp.offset;
-        const res = this.resolvePoint(cx + offX, cy + offY, fp.r, types, footZ, {
-          ...options,
-          useBvh: bvhEnabled,
-          bvhAuthority: bvhEnabled,
-          prevX: prevCx + offX,
-          prevY: prevCy + offY,
-          ignoreActors: options.ignoreActors || !runActorsNow,
-        });
-        if (res.hit) {
-          cx = res.x - offX;
-          cy = res.y - offY;
-          hit = true;
-          boundaryHit ||= res.boundaryHit;
-          buildingHit ||= res.buildingHit;
-          waterHit ||= res.waterHit;
-          obstacleHit ||= res.obstacleHit;
-          actorHit ||= res.actorHit;
-          accNx += res.normal[0];
-          accNy += res.normal[1];
-          if (hits.length < 24) hits.push(...res.hits.slice(0, 24 - hits.length));
-          if (res.hitActors?.length && hitActors.length < 4) hitActors.push(...res.hitActors);
-        }
       }
     }
 
