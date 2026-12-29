@@ -4,6 +4,7 @@
  * 2) 维护关键建筑门洞豁免盒与安全出口（传送 / Esc 回退）
  * 3) findEnterableSiteContaining / distanceOutsideSite 驱动全校任意敞开 3D 门与连廊原地无缝进出
  */
+import { ART_PORTAL, HALL, ROAD_ENTRIES, TIANXING, hallPoint, hallOutline } from './architecture/layout.js';
 import { ENTERABLE_ID_SET, LUCKIN, luckinPoint } from '../world/constants.js';
 import { closestPointOnPolygon, pointInPolygon, polygonBounds, toPolygon } from '../physics/collision.js';
 
@@ -81,7 +82,7 @@ const VERIFIED_TEACHING_MAIN_DOORS = {
   WMD: { x: -66.4, y: -48.0, label: '北正门' },
   WME: { x: -69.2, y: -204.6, label: '南正门' },
   WX1: { x: -199.6, y: 136.0, label: '南正门' },
-  WX2: { x: -196.1, y: 81.2, label: '东正门' },
+  WX2: { x: -196.23, y: 87.36, halfW: 0.85, label: '东正门' },
   WX3: { x: -202.8, y: 42.6, label: '东正门' },
   WX4: { x: -139.6, y: 139.2, label: '东正门' },
   WH2: { x: -471.1, y: -180.1, label: '东正门' },
@@ -206,6 +207,50 @@ export class IndoorManager {
       if (east) addDoor('east', '东侧小门', false, east.x, east.y, 0, -Math.PI / 2, 3.2, { entryLevel: 2 });
       const west = probeSafeOutside(b.minX, cy - 12, -1, 0, 0.7);
       if (west) addDoor('west', '西侧小门', false, west.x, west.y, 0, Math.PI / 2, 3.2, { entryLevel: 2 });
+    } else if (site.id === 'ART') {
+      for (const dir of [1, -1]) {
+        const west = dir === 1;
+        const x = west ? ART_PORTAL.west : ART_PORTAL.east;
+        for (const offset of [-ART_PORTAL.offset, ART_PORTAL.offset]) {
+          const y = ART_PORTAL.y + offset;
+          const main = west && offset < 0;
+          const label = (west ? '树蕙园广场西门' : '天问路东门') + (offset < 0 ? '南侧' : '北侧');
+          addDoor(main ? 'main' : (west ? 'west' : 'east') + offset, label, main,
+            x - dir, y, ART_PORTAL.z, dir * Math.PI / 2, 1.32, {
+              lineX: x, lineY: y, inX: x + dir, inY: y, inZ: ART_PORTAL.z,
+              spawnX: x + dir * 1.2, spawnY: y, returnX: x - 2.5 * dir, returnY: y,
+              enterHalfW: 1.28, exemptHalfW: 1.3, exemptHalfD: 0.8, seamlessInPlace: true,
+            });
+        }
+      }
+    } else if (site.id === 'FOOD4') {
+      const { x, y, angle } = TIANXING;
+      const nx = -Math.sin(angle), ny = Math.cos(angle);
+      // 只有中间一对玻璃门是开口。避免在旧外轮廓上提前进入，或从后厨窗口穿墙。
+      addDoor('south', '商业街正门', true, x - nx, y - ny, 0.31, -angle, 0.85, {
+        lineX: x, lineY: y, inX: x + nx, inY: y + ny, inZ: 0.31,
+        spawnX: x + nx * 1.4, spawnY: y + ny * 1.4,
+        returnX: x - nx * 2.7, returnY: y - ny * 2.7,
+        enterHalfW: 0.84, exemptHalfW: 0.86, exemptHalfD: 0.76, seamlessInPlace: true,
+      });
+    } else if (site.id === 'ROAD') {
+      for (const { name, label, x, y, yaw, half } of ROAD_ENTRIES) {
+        const dx = Math.sin(yaw), dy = -Math.cos(yaw);
+        addDoor(name, label, name === 'east', x + dx, y + dy, 0.31, -yaw, half, {
+          lineX: x, lineY: y, inX: x - dx, inY: y - dy, inZ: 0.31,
+          spawnX: x - 1.35 * dx, spawnY: y - 1.35 * dy,
+          returnX: x + 2.2 * dx, returnY: y + 2.2 * dy,
+          enterHalfW: half, exemptHalfW: half, exemptHalfD: 0.7, seamlessInPlace: true,
+        });
+      }
+    } else if (site.id === 'SVC') {
+      const [x, y] = hallPoint(HALL.front);
+      const [ox, oy] = hallPoint(HALL.front - 0.95);
+      const [sx, sy] = hallPoint(HALL.front + 3.2);
+      addDoor('main', '中心广场拱廊正门', true, ox, oy, HALL.floors[0], Math.PI / 2 - HALL.angle, 1.86, {
+        lineX: x, lineY: y, spawnX: sx, spawnY: sy,
+        enterHalfW: 1.81, exemptHalfW: 1.78, exemptHalfD: 0.85, seamlessInPlace: true,
+      });
     } else if (site.id === 'MAKER_CAFE') {
       // 明远创客咖啡临湖双开玻璃正门
       addDoor('main', '创客咖啡正门', true, -121.5, -74.9, 0, 0, 2.6, {
@@ -372,7 +417,7 @@ export class IndoorManager {
 
       const verifiedMain = VERIFIED_TEACHING_MAIN_DOORS[site.id];
       const southOk = verifiedMain
-        ? addPolygonSnappedDoor('main', verifiedMain.label, true, verifiedMain.x, verifiedMain.y, mainHalfW, 1.9, 1.95)
+        ? addPolygonSnappedDoor('main', verifiedMain.label, true, verifiedMain.x, verifiedMain.y, verifiedMain.halfW ?? mainHalfW, 1.9, 1.95)
         : addPolygonSnappedDoor('south', '南正门', true, cx, b.minY - 0.5, mainHalfW, 1.9, 1.95);
       if (!southOk && Array.isArray(site.outside) && site.outside.length >= 2) {
         const ox = Number(site.outside[0]);
@@ -435,7 +480,6 @@ export class IndoorManager {
           entryLevel: 3,
         });
       }
-      // Round 7/8 Bugfix (#11.1)：天行健（FOOD4）彻底删除全部外部 2F 楼梯与外门，仅从 1F 大门入内走室内西侧 U 型楼梯上 2F
 
       if (!doors.length) {
         const fallback = this.collision?.findSafeEntranceForSite?.(site, 1.2);
@@ -472,11 +516,11 @@ export class IndoorManager {
   /** 判断某个门洞是否经过真实 3D 坐标核实（仅核实过的门允许 BVH 豁免盒与显式触发，杜绝假侧门贴墙瞬间穿进宿舍/教学楼！）。 */
   _isVerifiedDoor(d) {
     if (!d) return false;
-    if (d.doorId === LUCKIN.key + '-luckin') return true;
+    if (d.doorId === LUCKIN.key + '-luckin' || d.siteId === 'ART' || d.siteId === 'ROAD') return true;
     if ([
       'LIB', 'MAKER_CAFE', 'D21A', 'D21B', 'D23A', 'D23B', 'WH1', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'GYM', 'SWIM',
-      'ROAD', 'HS2',
-      'B255892580', 'B393548955', 'B1202005693', 'B1547090977', 'BC', 'BCC', 'SVC', 'ART', 'LIB-W',
+      'HS2',
+      'B255892580', 'B393548955', 'B1202005693', 'B1547090977', 'BC', 'BCC', 'SVC', 'LIB-W',
     ].includes(d.siteId)) {
       return d.isMain || ['LIB', 'WH1', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'GYM', 'SWIM', 'HS2'].includes(d.siteId);
     }
@@ -790,7 +834,9 @@ export class IndoorManager {
           y: isLibMain ? 91.0 : s.eye[1],
           z: floorZ,
           yaw: isLibMain ? 0 : Math.atan2((s.target?.[0] ?? s.eye[0]) - s.eye[0], (s.target?.[1] ?? s.eye[1] + 1) - s.eye[1]),
-          walkPolygon: siteId === 'LIB' ? libHallPoly : (is1951Shop && lvl >= 2 ? shop2fPoly : site.polygon),
+          walkPolygon: siteId === 'LIB' ? libHallPoly
+            : siteId === 'SVC' && lvl > 1 ? hallOutline(68.47)
+              : is1951Shop && lvl >= 2 ? shop2fPoly : site.polygon,
           walkInset: 0.35,
           isHall: true,
         });

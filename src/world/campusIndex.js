@@ -4,6 +4,7 @@
 import {
   ANNIVERSARIES, BIKE_STATIONS, ENTERABLE_ID_SET, LUCKIN, luckinPoint, MAP_FILTERS, SITE_BOUNDARY_ID,
 } from './constants.js';
+import { FLOOR_1F_POLYGONS } from './indoorManager.js';
 import { MAKER_CAFE_META } from './campusAdditions.js';
 import {
   normalizeRing,
@@ -121,7 +122,7 @@ export function roomShot(site, row, reversed = false) {
 function categoryOf(site) {
   const g = site.group;
   const name = site.name;
-  if (g === '地标' || g === '湖园') return 'landmark';
+  if (site.id === 'ART' || g === '地标' || g === '湖园') return 'landmark';
   if (['教学楼', '科研楼', '实验实训', '实训场地'].includes(g)) return 'teaching';
   if (g === '学生公寓' || g === '教职工住宅') return 'dorm';
   if (g === '生活服务') return 'dining';
@@ -131,6 +132,7 @@ function categoryOf(site) {
 }
 
 function accessGroup(site) {
+  if (site.id === 'ART') return '文化场馆';
   if (site.group === '学生公寓') return '学生公寓';
   if (site.group === '教学楼') return '教学楼';
   if (site.group === '生活服务') return '餐厅档口';
@@ -409,7 +411,10 @@ export function buildCampusIndex(meta) {
   const boundaryPoly = featurePolygon(boundaryFeature);
   const boundary = boundaryPoly?.[0] ?? null;
   const waterPolys = features.filter(f => f.properties?.natural === 'water').map(featurePolygon).filter(Boolean);
-  const buildingPolys = features.filter(f => f.properties?.building).map(featurePolygon).filter(Boolean);
+  // 23 号公寓的旧用地框覆盖了整个庭院，改画两座首层和共用门厅。
+  const buildingPolys = features.filter(f => f.properties?.building && f.id !== 255697337)
+    .map(featurePolygon).filter(Boolean);
+  if (featureById.has(255697337)) buildingPolys.push(FLOOR_1F_POLYGONS.D23A, FLOOR_1F_POLYGONS.D23B);
   const roadLines = [];
   for (const f of features) {
     const h = f.geometry;
@@ -620,6 +625,11 @@ export function buildCampusIndex(meta) {
 
 function buildAliases(site, styles, roomRows) {
   const aliases = [site.name, site.id, site.group, site.note];
+  if (site.id === 'ART') aliases.push('大学生活动中心', '大活', '文化艺术中心');
+  if (site.id === 'B255892814') aliases.push('公路交通博物馆', '交通博物馆');
+  if (site.id === 'SVC') aliases.push('一站式服务大厅', '办事大厅');
+  if (site.id === 'EAST') aliases.push('朝晖运动场', '东区操场', '东操');
+  if (site.id === 'WEST') aliases.push('鸿翔运动场', '西区操场', '西操');
   if (/^FOOD/.test(site.id)) aliases.push('食堂', site.name.replace('餐厅', '食堂'), '餐厅');
   if (site.id === 'LIB') aliases.push('图书馆', '逸夫图书馆', '主图书馆', '阅览室', '图书馆南广场');
   if (site.group === '学生公寓') aliases.push('宿舍', '公寓', '寝室');

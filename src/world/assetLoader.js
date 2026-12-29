@@ -8,6 +8,7 @@
  * - 基于 manifest.sizes 精确按字节加权汇报进度与实时速率；离线单文件（file://）零网络请求
  */
 import * as THREE from 'three';
+import { alignCampusLayout } from './architecture/layout.js';
 
 export const DEFAULT_CONCURRENCY = 4;
 export const DEFAULT_TIMEOUT_MS = 12000;
@@ -1050,6 +1051,7 @@ export class AssetLoader {
     await yieldToBrowser();
     const [metaBytes, occlBytes] = await Promise.all([gunzipBytes(metaGzip), gunzipBytes(occlGzip)]);
     const meta = JSON.parse(new TextDecoder().decode(metaBytes));
+    alignCampusLayout(meta.data);
     const crownsMetaData = JSON.parse(new TextDecoder().decode(crownsMetaResponse));
 
     this.core = {

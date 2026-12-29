@@ -653,6 +653,32 @@ async function run() {
   await waitState(s => s.mode === 'roam', { label: '正门进出瑞幸' });
   pass('Stage 2 · 校庆搜索、瑞幸进店与点单通过');
 
+  // 从真实门外步行穿过门槛再原路退出，覆盖抬高门廊、弧形中庭、斜向玻璃墙。
+  for (const [id, distance, floorCount] of [['ART', 10, 1], ['SVC', 8, 3], ['FOOD4', 6, 2]]) {
+    const door = await page.evaluate(([id, distance]) => {
+      const api = window.__CHUWorld;
+      const d = api.doorsFor(id).find(d => d.isMain);
+      api.clearDoorCooldown();
+      api.setPose({ x: d.lineX - Math.sin(d.inYaw) * distance, y: d.lineY - Math.cos(d.inYaw) * distance,
+        z: 0, yaw: d.inYaw, pitch: -0.12 });
+      return d;
+    }, [id, distance]);
+    await sleep(160);
+    const along = ([x, y]) => (x - door.lineX) * Math.sin(door.inYaw) + (y - door.lineY) * Math.cos(door.inYaw);
+    const entry = await walkCorridorUntil(s => s.indoorBuilding === id && along(s.position) > 2.1, id + ' 步行进门');
+    check(entry.position[2] > 0 && entry.position[2] <= door.inZ + 0.25, id + ' 进门高度异常', String(entry.position[2]));
+    const levels = await page.evaluate(() => window.__CHUWorld.getFloorList().length);
+    check(levels === floorCount, id + ' 可达楼层数量异常', String(levels));
+    await page.evaluate(() => window.__CHUWorld.clearDoorCooldown());
+    await page.keyboard.down('s');
+    try {
+      await waitState(s => s.mode === 'roam' && along(s.position) < -0.5, { timeout: 5000, label: id + ' 原路退至门外' });
+    } finally {
+      await page.keyboard.up('s');
+    }
+  }
+  pass('实景校准 · 艺术中心、师生服务大厅、天行健餐厅步行进出和楼层通过');
+
   const finalState = await getState();
   check(finalState.tickErrorCount === 0, '运行期出现 tick 异常', String(finalState.tickErrorCount));
   check(errors.length === 0, '运行期出现 pageerror / console.error', errors.slice(0, 5).join(' | '));

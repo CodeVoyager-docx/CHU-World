@@ -340,7 +340,13 @@ void main(){
             float stripe=sin(.531*world.x+.083*world.z)*.016;
             vec3 paneBlue=vec3(.081,.226,.396)+vec3(.105,.169,.237)*smoothstep(-.11,.43,reflected.z);
             paneBlue+=vec3(.043,.061,.067)*(id-.5)+stripe;
-            c=mix(c,paneBlue,(.742-.174*fres)*(1.-.825*dusk));
+            // Carry the actual sky through adjacent bays. Dark floors retain a slight blue cast.
+            float exposure=smoothstep(.025,.42,u);
+            vec3 glazing=skyref*vec3(.43,.67,.86)*(.86+.18*id);
+            float bright=smoothstep(.54,.91,skyref.r);
+            glazing+=bright*vec3(.19,.13,.05);
+            paneBlue=mix(paneBlue,glazing,exposure*(.76-.43*amber));
+            c=mix(c,paneBlue,(.76-.14*fres)*(1.-.84*dusk));
         }
         if(k==7.||k==22.)c=mix(c,base*light,.45);
         if(k==5.)c=mix(c,skyref,.242);

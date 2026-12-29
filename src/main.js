@@ -1626,8 +1626,10 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   } else if (siteId === 'WH1' && matchedDoor) {
     app.player.heading = spawnYaw;
   } else if (door?.seamlessInPlace && app.player.onGround) {
-    app.player.z = f.z;
-    app.player.takeoffZ = f.z;
+    // 有些门厅架在台阶上，门内还有一段坡道，跨门线时不能直接吸到大厅地坪。
+    const landingZ = door.entryLevel === f.level && Number.isFinite(door.inZ) ? door.inZ : f.z;
+    app.player.z = landingZ;
+    app.player.takeoffZ = landingZ;
   }
 
   if (wasOutdoor) controller.indoorUserLocked = false;

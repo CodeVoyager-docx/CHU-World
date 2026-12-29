@@ -1,0 +1,137 @@
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { pointInPolygon } from '../../src/physics/collision.js';
+import { decodeChunk } from '../../src/world/assetLoader.js';
+import { buildCampusIndex } from '../../src/world/campusIndex.js';
+import { IndoorManager } from '../../src/world/indoorManager.js';
+import { alignBuilding, buildArchitecture } from '../../src/world/architecture/campus.js';
+import { alignCampusLayout, HALL, TIANXING } from '../../src/world/architecture/layout.js';
+
+const root = new URL('../../public/assets/', import.meta.url);
+const bytes = name => readFileSync(new URL(name, root));
+const meta = JSON.parse(gunzipSync(bytes('meta.json.gz')));
+const { data, items } = meta;
+alignCampusLayout(data);
+const index = buildCampusIndex(meta);
+const indoor = new IndoorManager(null, index, null);
+const doors = id => indoor.getDoorsForSite(id);
+const item = name => items.find(s => s.name === name);
+const instances = name => alignBuilding(item(name))[0].t;
+
+function checkMesh(spec, xyz, colors, ind) {
+  expect(xyz.length, spec.name).toBe(spec.n * 3);
+  expect(colors.length, spec.name).toBe(spec.n * 4);
+  expect(spec.cuts).toHaveLength(6);
+  expect(spec.cuts.every((n, i, list) => n % 3 === 0 && n >= (list[i - 1] ?? 0)), spec.name).toBe(true);
+  expect(spec.cuts.at(-1)).toBe(ind.length);
+  expect(xyz.every(Number.isFinite), spec.name).toBe(true);
+  expect(ind.every(i => i < spec.n), spec.name).toBe(true);
+}
+
+describe('建筑、地图与通行共用校准数据', () => {
+  it('服务大厅的入口、弧形外墙和三层回廊对齐，冷凝机全部回到屋面', () => {
+    const levels = indoor.getBuildingFloors('SVC').floors;
+    expect(levels.map(f => +f.z.toFixed(2))).toEqual([0.31, 5.29, 9.48]);
+    const [d] = doors('SVC');
+    expect(Math.hypot(d.lineX - HALL.x, d.lineY - HALL.y)).toBeCloseTo(HALL.front, 3);
+    expect(pointInPolygon(d.inX, d.inY, index.byId.get('SVC').polygon)).toBe(true);
+    expect(pointInPolygon(d.outX, d.outY, index.byId.get('SVC').polygon)).toBe(false);
+    const fans = instances('屋面 · 双风扇冷凝机').filter(([x, y]) => pointInPolygon(x, y, levels[0].walkPolygon));
+    expect(fans).toHaveLength(4);
+    expect(fans.every(t => t[2] === HALL.roof)).toBe(true);
+  });
+
+  it('艺术中心东西两侧各开两道高门，公路学院和修远二区入口对准门洞', () => {
+    expect(doors('ART')).toHaveLength(4);
+    expect(doors('ART').filter(d => d.inYaw > 0)).toHaveLength(2);
+    expect(doors('ART').every(d => d.inZ === 1.16 && d.seamlessInPlace)).toBe(true);
+    expect(doors('ROAD').map(d => d.label)).toEqual(['东门厅正门', '南门']);
+    expect(doors('ROAD')[0].inX).toBeLessThan(doors('ROAD')[0].lineX);
+    expect(doors('WX2').find(d => d.isMain).lineY).toBeCloseTo(87.36, 1);
+    expect(index.search('大学生活动中心')[0].key).toBe('ART');
+    expect(index.search('公路交通博物馆')[0].key).toBe('B255892814');
+  });
+
+  it('23 号两座和共享门厅是建筑，西侧院落不再被旧地块填满', () => {
+    const built = (x, y) => index.mapModel.buildingPolys.some(poly => pointInPolygon(x, y, poly));
+    expect(built(568, 326) && built(568, 376) && built(585, 350)).toBe(true);
+    expect(built(566, 350)).toBe(false);
+  });
+
+  it('树蕙园首层 15 个档口与导览机位同步移动，重复加载不累加偏移和景点', () => {
+    const stalls = Object.values(data.stalls).filter(s => s.key === 'FOOD1' && s.level === 1);
+    expect(stalls).toHaveLength(15);
+    const original = JSON.stringify(stalls);
+    alignCampusLayout(data);
+    expect(JSON.stringify(stalls)).toBe(original);
+    expect(data.stops.filter(s => s.name.includes('天行健餐厅 · 商业街入口'))).toHaveLength(1);
+    const positions = items.filter(s => s.name.startsWith('树蕙园 1F · ')).flatMap(s => instances(s.name));
+    for (const { name, target: [x, y] } of stalls) {
+      expect(positions.some(([a, b]) => Math.hypot(a - x, b - y) < 0.01), name).toBe(true);
+    }
+    expect(doors('FOOD1')).toHaveLength(6);
+    expect(doors('FOOD1').filter(d => d.inZ > 4)).toHaveLength(2);
+  });
+
+  it('天行健玻璃门以斜边为门槛，门外广场不判定为室内', () => {
+    const poly = index.byId.get('FOOD4').polygon;
+    const [d] = doors('FOOD4');
+    expect(doors('FOOD4')).toHaveLength(1);
+    expect(pointInPolygon(d.outX, d.outY, poly)).toBe(false);
+    expect(pointInPolygon(d.inX, d.inY, poly)).toBe(true);
+    expect(indoor.getBuildingFloors('FOOD4').floors.map(f => f.level)).toEqual([1, 2]);
+    expect(d.lineX).toBeCloseTo(382.125);
+    expect(d.lineY).toBeCloseTo(403.99);
+  });
+
+  it('只替换东看台后方的球场，保留南侧及西区篮球场', () => {
+    expect(instances('运动场 · basketball 1')).toHaveLength(0);
+    expect(instances('运动场 · basketball 0')).toHaveLength(8);
+    expect(instances('运动场 · basketball 2')).toHaveLength(10);
+    expect(instances('运动场 · badminton 0')).toHaveLength(item('运动场 · badminton 0').t.length + 18);
+    expect(index.featureById.get(1194050483).properties.sport).toContain('badminton');
+  });
+});
+
+describe('真实几何与分级索引', () => {
+  it('新增建筑均有合法局部坐标、索引和包围球，九门号码和看台标语齐全', () => {
+    const specs = [];
+    const signs = buildArchitecture((spec, xyz, colors, ind) => {
+      specs.push(spec);
+      checkMesh(spec, xyz, colors, ind);
+      let max = 0;
+      for (let i = 0; i < xyz.length; i += 3) max = Math.max(max, Math.hypot(xyz[i], xyz[i + 1], xyz[i + 2]));
+      expect(max).toBeLessThanOrEqual(spec.r + 1e-4);
+    }, items);
+    const dorms = specs.filter(s => s.name.includes('楼梯间分格')).flatMap(s => s.t);
+    expect(dorms).toHaveLength(13);
+    expect(signs.filter(s => s.round).map(s => s.text).sort().join('')).toBe('123456789');
+    expect(signs.map(s => s.text).join('')).toContain('享受乐趣增强体质健全人格锤炼意志');
+    expect(signs.every(s => s.quad.length === 4 && s.quad.flat().every(Number.isFinite))).toBe(true);
+  });
+
+  it('实际压缩块裁剪后每级索引有效，天行健屋面不突出商业街正立面', () => {
+    const names = new Set(['逸夫图书馆 · 弧形主楼', '北辰楼 · 主楼及基座', '长安文化艺术中心 · 环形门厅',
+      '树蕙园 · 立面', '天行健餐厅 · 立面', '天行健餐厅 · 屋面风道', '朝晖体育场 · 田径场与看台']);
+    let first = 0;
+    for (const { file, last } of JSON.parse(bytes('manifest.json')).geo) {
+      if (items.slice(first, last + 1).some(s => names.has(s.name))) {
+        decodeChunk(gunzipSync(bytes(file)), items, first, last, (s, ...buffers) => {
+          if (!names.delete(s.name)) return;
+          const mesh = alignBuilding(s, ...buffers);
+          checkMesh(...mesh);
+          if (s.name !== '天行健餐厅 · 屋面风道') return;
+          const [spec, xyz, , ind] = mesh;
+          const { x, y, angle } = TIANXING;
+          const c = Math.cos(angle), sin = Math.sin(angle);
+          expect(ind.length).toBeGreaterThan(0);
+          expect(ind.every(i => (xyz[3 * i] + spec.c[0] - x) * sin -
+            (xyz[3 * i + 1] + spec.c[1] - y) * c <= 0.036)).toBe(true);
+        });
+      }
+      first = last + 1;
+    }
+    expect(names.size).toBe(0);
+  });
+});

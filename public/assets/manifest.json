@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-22T17:46:16.832Z",
+  "generatedAt": "2026-12-29T06:06:27.129Z",
   "source": {
     "name": "自由漫游分享版.html",
     "size": 44647209,
@@ -140,7 +140,7 @@
     "occl.bin.gz": 5592115,
     "shaders/crownShader.glsl": 3419,
     "shaders/crownVertex.glsl": 3193,
-    "shaders/meshShader.glsl": 21526,
+    "shaders/meshShader.glsl": 21907,
     "shaders/resolveShader.glsl": 3481,
     "tex-crowns.webp": 2191426,
     "tex-day.jpg": 337685,
