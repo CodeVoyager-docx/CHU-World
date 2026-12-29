@@ -1,3 +1,5 @@
+import { alignPairLayout } from './dormLayout.js';
+
 export const MUSEUM = Object.freeze({ front: 678.72, entrance: -92.89, college: 648.7 });
 // 公路学院大楼以实景东立面为主入口。门线与实景构件共享两条墙边的中点和方位。
 export const ROAD_ENTRIES = Object.freeze([
@@ -10,6 +12,35 @@ export const TIANXING = Object.freeze({
   x: 382.125, y: 403.99, angle: Math.atan2(-26.42, 50.69),
   west: [356.78, 417.2], east: [407.47, 390.78],
 });
+
+// 体育馆和游泳馆北面均为三组玻璃双门，局部 u 指向东、v 指向馆内。
+// 原理图中的摄影机架在看台上，门槛应以首层厅面标高为准。
+export const VENUES = Object.freeze({
+  GYM: { x: -1073.23628, y: -103.64987, angle: -0.005325, half: 32.69, depth: 79.35, top: 20.09 },
+  SWIM: { x: -1000.59642, y: -113.35331, angle: -0.034995, half: 27.76, depth: 62.75, top: 16.02 },
+});
+
+export function venuePoint({ x, y, angle }, u, v) {
+  const s = Math.sin(angle), c = Math.cos(angle);
+  return [x + u * c + v * s, y + u * s - v * c];
+}
+
+function alignVenues(data) {
+  for (const [key, venue] of Object.entries(VENUES)) {
+    const info = data.info?.[key];
+    if (!info) continue;
+    const { half: w, depth: d } = venue;
+    const edge = [[w, 0], [7.5, 0], [7.5, -0.66], [-7.5, -0.66], [-7.5, 0], [-w, 0], [-w, d]];
+    const outline = points => [[...points, points[0]].map(([u, v]) => venuePoint(venue, u, v))];
+    info.outline = outline([...edge, [w, d]]);
+    info.note = (key === 'GYM' ? '体育馆朝东分三层布置赭色竖板。' : '东面为银灰斜幕墙，北广场设三段外梯。') +
+      '参考校方航拍及场馆实景，尺寸、外梯级数与场内布局为估算。';
+    // 游泳馆后勤附楼保留在地图上，室内游泳区域止于泳馆本身。
+    const feature = data.features?.find(f => f.id === info.osmid);
+    if (feature) feature.geometry.coordinates = key === 'GYM' ? info.outline :
+      outline([...edge, [-10.43, d], [-8.97, 83.44], [27.86, 84.07], [w, d]]);
+  }
+}
 
 export const STADIUM = Object.freeze({ x: 729.509, y: 256.66, yaw: -0.07318 });
 
@@ -74,6 +105,8 @@ export function alignCampusLayout(data) {
   if (!data || calibrated.has(data)) return;
   calibrated.add(data);
   alignDiningViews(data);
+  alignVenues(data);
+  alignPairLayout(data);
   const dining = data.info?.FOOD4;
   if (dining) {
     const site = data.features?.find(f => f.id === dining.osmid);
@@ -90,6 +123,9 @@ export function alignCampusLayout(data) {
   }
   const courts = data.features?.find(f => f.id === 1194050483);
   if (courts) courts.properties.sport = 'badminton;table_tennis';
+  if (data.info?.GEAST) {
+    data.info.GEAST.note = '东门北侧是四窗门房，朝校内的一面有红门和挑檐。南侧雨棚、闸机、过街线及东侧题字对照现场实拍，尺度与设备为示意。';
+  }
   if (data.info?.EAST) {
     data.info.EAST.note = '朝晖体育场。西看台门号、膜结构、东看台分色座椅与外梯参考现场照片。看台后方羽毛球网和乒乓球桌数量按空间估计。';
   }
@@ -130,6 +166,10 @@ export function alignForecourtTrees(spec) {
   if (spec.g !== 'leaves') return spec;
   const t = spec.t.map(row => {
     const [x, y] = row;
+    // 两栋朝晖园公寓的新门廊前留出与园路相接的通道。
+    if (x > 679 && x < 687 && y > 85 && y < 89) return [x - 7, y - 6, ...row.slice(2)];
+    if (x > 679 && x < 687 && y > 43 && y < 47) return [x - 7, y - 6, ...row.slice(2)];
+    if (x > 677 && x < 681 && y > 60 && y < 64) return [x + 10, y + 8, ...row.slice(2)];
     // 服务大厅北端靠修远大道，原悬铃木行道树与环廊、室内楼梯相交。
     if (x > 82 && x < 112 && y > -60 && y < -58) {
       if (x < 86) return [117.62, -58.93, ...row.slice(2)];

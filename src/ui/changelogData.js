@@ -13,6 +13,7 @@ export const CHANGELOG_ENTRIES = Object.freeze([
       Object.freeze({
         title: '新增功能',
         items: Object.freeze([
+          '根据实拍和校方航拍调整了教学楼、公寓、食堂和运动场，人物保留像素风格。',
           '按 M 打开大地图，按 / 直接搜索档口和商铺。',
           '去 1951 瑞幸点咖啡，打卡四处 75 周年地标。',
           '骑车冲上试验场坡道，按住 Shift 飞得更远。',

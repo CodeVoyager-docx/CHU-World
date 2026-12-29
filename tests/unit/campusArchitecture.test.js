@@ -6,6 +6,7 @@ import { decodeChunk } from '../../src/world/assetLoader.js';
 import { buildCampusIndex } from '../../src/world/campusIndex.js';
 import { IndoorManager } from '../../src/world/indoorManager.js';
 import { alignBuilding, buildArchitecture } from '../../src/world/architecture/campus.js';
+import { pairPoint } from '../../src/world/architecture/dormLayout.js';
 import { alignCampusLayout, HALL, TIANXING } from '../../src/world/architecture/layout.js';
 
 const root = new URL('../../public/assets/', import.meta.url);
@@ -85,6 +86,54 @@ describe('建筑、地图与通行共用校准数据', () => {
     expect(d.lineY).toBeCloseTo(403.99);
   });
 
+  it('朝晖 14、15 号的门线、房间、寝具与空调外机都跟随首层开间', () => {
+    expect(index.search('14号宿舍')[0].key).toBe('D14');
+    expect(index.search('15号楼')[0].key).toBe('D15');
+    expect(index.search('东门')[0].key).toBe('GEAST');
+    expect(index.search('乾健游泳馆')[0].key).toBe('SWIM');
+    expect(index.search('乾健 · 游泳馆')[0].type).toBe('view');
+    const furniture = items.filter(s => s.name.startsWith('居住单元 · east ')).flatMap(s => instances(s.name));
+    const grilles = items.filter(s => s.name.startsWith('外机细部 · 护网与铜管 ')).flatMap(s => instances(s.name));
+    for (const id of ['D14', 'D15']) {
+      const [d] = doors(id);
+      const site = index.byId.get(id);
+      const near = (u, v) => {
+        const [a, b] = pairPoint(id, u, v);
+        return ([x, y]) => Math.hypot(x - a, y - b) < 0.02;
+      };
+      expect(doors(id)).toHaveLength(1);
+      expect(near(0.61, -5.48)([d.lineX, d.lineY])).toBe(true);
+      expect(pointInPolygon(d.inX, d.inY, site.polygon)).toBe(true);
+      expect(pointInPolygon(d.outX, d.outY, site.polygon)).toBe(false);
+      expect(indoor.getBuildingFloors(id).floors).toHaveLength(6);
+      const rooms = data.rooms.filter(r => r[0] === id && r[1] === 1).map(r => r.slice(3));
+      for (const set of [rooms, furniture.filter(r => r[8] === 1)]) {
+        expect(set.some(near(0.61, 2.83))).toBe(false);
+        expect(set.filter(near(26.23, 2.83))).toHaveLength(1);
+      }
+      const ground = grilles.filter(r => r[2] === 0.31);
+      expect(ground.some(near(-0.02, -4.63))).toBe(false);
+      expect(ground.filter(near(25.6, -4.63))).toHaveLength(1);
+      expect(furniture.some(r => r[8] === 2 && near(0.61, 2.83)(r))).toBe(true);
+    }
+  });
+
+  it('乾健两馆六道门对齐门槛，独立保存看台导览高度', () => {
+    for (const id of ['GYM', 'SWIM']) {
+      const site = index.byId.get(id);
+      const [floor] = indoor.getBuildingFloors(id).floors;
+      expect(doors(id)).toHaveLength(3);
+      expect(floor.z).toBeCloseTo(0.31, 3);
+      expect(floor.tourZ).toBeCloseTo(id === 'GYM' ? 0.877 : 2.37);
+      expect(pointInPolygon(floor.x, floor.y, site.polygon)).toBe(true);
+      for (const d of doors(id)) {
+        expect(d.inZ).toBe(floor.z);
+        expect(pointInPolygon(d.inX, d.inY, site.polygon)).toBe(true);
+        expect(pointInPolygon(d.outX, d.outY, site.polygon)).toBe(false);
+      }
+    }
+  });
+
   it('只替换东看台后方的球场，保留南侧及西区篮球场', () => {
     expect(instances('运动场 · basketball 1')).toHaveLength(0);
     expect(instances('运动场 · basketball 0')).toHaveLength(8);
@@ -112,15 +161,30 @@ describe('真实几何与分级索引', () => {
   });
 
   it('实际压缩块裁剪后每级索引有效，天行健屋面不突出商业街正立面', () => {
-    const names = new Set(['逸夫图书馆 · 弧形主楼', '北辰楼 · 主楼及基座', '长安文化艺术中心 · 环形门厅',
+    const names = new Set(['阶形东 · east 2 · 首层', '乾健体育馆 · 斜撑外墙与钢桁架',
+      '校门 · 东门北侧四窗石材门房与题字', '逸夫图书馆 · 弧形主楼', '北辰楼 · 主楼及基座', '长安文化艺术中心 · 环形门厅',
       '树蕙园 · 立面', '天行健餐厅 · 立面', '天行健餐厅 · 屋面风道', '朝晖体育场 · 田径场与看台']);
     let first = 0;
     for (const { file, last } of JSON.parse(bytes('manifest.json')).geo) {
       if (items.slice(first, last + 1).some(s => names.has(s.name))) {
         decodeChunk(gunzipSync(bytes(file)), items, first, last, (s, ...buffers) => {
           if (!names.delete(s.name)) return;
+          // 移动完整开间时，每个保留下来的三角形必须刚性平移。共用顶点不能拉长隔墙。
+          const original = s.name === '阶形东 · east 2 · 首层' ? buffers[0].slice() : null;
           const mesh = alignBuilding(s, ...buffers);
           checkMesh(...mesh);
+          if (original) {
+            const [, xyz, , ind] = mesh;
+            let shifted = 0, warped = 0;
+            const delta = i => xyz[i * 3] - original[i * 3];
+            for (let j = 0; j < ind.length; j += 3) {
+              const dx = delta(ind[j]);
+              if (dx > 25) shifted++;
+              if (Math.abs(dx - delta(ind[j + 1])) > 1e-4 || Math.abs(dx - delta(ind[j + 2])) > 1e-4) warped++;
+            }
+            expect(shifted).toBeGreaterThan(0);
+            expect(warped).toBe(0);
+          }
           if (s.name !== '天行健餐厅 · 屋面风道') return;
           const [spec, xyz, , ind] = mesh;
           const { x, y, angle } = TIANXING;

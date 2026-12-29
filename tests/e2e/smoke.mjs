@@ -112,11 +112,11 @@ async function holdKeys(keys, ms, sampleBeforeRelease = false) {
   return st;
 }
 
-async function walkCorridorUntil(reached, label) {
+async function walkCorridorUntil(reached, label, timeout = 4500) {
   await focusCanvas();
   await page.keyboard.down('w');
   try {
-    await waitState(reached, { timeout: 4500, label });
+    await waitState(reached, { timeout, label });
   } finally {
     await page.keyboard.up('w');
   }
@@ -654,7 +654,10 @@ async function run() {
   pass('Stage 2 · 校庆搜索、瑞幸进店与点单通过');
 
   // 从真实门外步行穿过门槛再原路退出，覆盖抬高门廊、弧形中庭、斜向玻璃墙。
-  for (const [id, distance, floorCount] of [['ART', 10, 1], ['SVC', 8, 3], ['FOOD4', 6, 2]]) {
+  for (const [id, distance, floorCount, inside = 2.1] of [
+    ['ART', 10, 1], ['SVC', 8, 3], ['FOOD4', 6, 2],
+    ['D14', 10, 6, 8.65], ['D15', 10, 6, 8.65], ['GYM', 7, 1, 2.7], ['SWIM', 7, 1, 2.7],
+  ]) {
     const door = await page.evaluate(([id, distance]) => {
       const api = window.__CHUWorld;
       const d = api.doorsFor(id).find(d => d.isMain);
@@ -665,7 +668,7 @@ async function run() {
     }, [id, distance]);
     await sleep(160);
     const along = ([x, y]) => (x - door.lineX) * Math.sin(door.inYaw) + (y - door.lineY) * Math.cos(door.inYaw);
-    const entry = await walkCorridorUntil(s => s.indoorBuilding === id && along(s.position) > 2.1, id + ' 步行进门');
+    const entry = await walkCorridorUntil(s => s.indoorBuilding === id && along(s.position) > inside, id + ' 步行进门', 7500);
     check(entry.position[2] > 0 && entry.position[2] <= door.inZ + 0.25, id + ' 进门高度异常', String(entry.position[2]));
     const levels = await page.evaluate(() => window.__CHUWorld.getFloorList().length);
     check(levels === floorCount, id + ' 可达楼层数量异常', String(levels));
@@ -677,7 +680,23 @@ async function run() {
       await page.keyboard.up('s');
     }
   }
-  pass('实景校准 · 艺术中心、师生服务大厅、天行健餐厅步行进出和楼层通过');
+  pass('实景校准 · 艺术中心、师生服务大厅、天行健、朝晖 14/15 号和乾健两馆步行往返及楼层通过');
+
+  // 覆盖有实际高差的通道。外梯上下均需到达终点，梯底必须能走通，东门出入不能碰到新雨棚。
+  for (const [label, x, y, z, yaw, distance, height] of [
+    ['乾健北广场上外梯', -1012, -106.18, 0.113, -Math.PI / 2, 19, 4.414],
+    ['乾健北广场下外梯', -1032, -106.18, 4.414, Math.PI / 2, 18, 0.113],
+    ['乾健平台下穿', -1031.2, -98, 0.113, Math.PI, 18, 0.021],
+    ['东门经闸机出校', 829, -46.05, 0.086, Math.PI / 2, 22, 0.208],
+    ['东门经闸机入校', 851, -46.05, 0.208, -Math.PI / 2, 22, 0.086],
+  ]) {
+    await page.evaluate(p => window.__CHUWorld.setPose(p), { x, y, z, yaw, pitch: -0.12 });
+    await sleep(160);
+    const end = await walkCorridorUntil(({ position: [a, b] }) =>
+      (a - x) * Math.sin(yaw) + (b - y) * Math.cos(yaw) >= distance, label, 8000);
+    check(end.mode === 'roam' && Math.abs(end.position[2] - height) <= 0.18, label, JSON.stringify(end.position));
+  }
+  pass('实景校准 · 乾健外梯上下、平台下通行与东门雨棚下双向通行通过');
 
   const finalState = await getState();
   check(finalState.tickErrorCount === 0, '运行期出现 tick 异常', String(finalState.tickErrorCount));

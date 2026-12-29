@@ -1,6 +1,8 @@
 import { buildArtsCentre, placeArtsTitle, retainArtsFace } from './arts.js';
+import { buildEastGate, gildEastGate } from './eastGate.js';
 import { buildBeichen, placeTowerName, retainTowerFace } from './beichen.js';
 import { alignTianxing, buildDiningFronts, buildShuhuiDiningHall, retainDiningFace } from './dining.js';
+import { alignPairRooms, buildEastPair, keepGroundFace, keepPairRoof, moveGroundBay } from './eastPair.js';
 import { HALL, alignForecourtTrees, alignStallInstances } from './layout.js';
 import { alignCourt, buildStadium, retainStadiumFace, shapeMembrane } from './stadium.js';
 import { buildLibrary, retainLibraryFace } from './library.js';
@@ -8,6 +10,7 @@ import { buildMuseumCourt, keepCollege, keepMuseum, placeMuseumTitle } from './m
 import { buildResearch, keepRoadCollege, moveLab } from './research.js';
 import { alignResidence, buildResidences, hasStairTower, retainResidenceFace } from './residences.js';
 import { buildTeaching, keepXiuyuan } from './teaching.js';
+import { buildVenues, keepGym } from './venues.js';
 import { buildServiceHall } from './serviceHall.js';
 
 // 过滤原网格时同步重建六级索引前缀。相机、碰撞体和渲染共用结果。
@@ -35,7 +38,16 @@ export function filterFaces(spec, xyz, colors, ind, keep) {
 }
 
 export function alignBuilding(spec, xyz, colors, ind) {
-  spec = alignForecourtTrees(alignStallInstances(moveLab(spec)));
+  spec = alignForecourtTrees(alignStallInstances(moveLab(alignPairRooms(spec))));
+  if (spec.name === '校门 · 东门北侧四窗石材门房与题字') gildEastGate(colors);
+  if (/^朝晖园 1[45] 号公寓 · 屋面与门头$/.test(spec.name)) {
+    return filterFaces(spec, xyz, colors, ind, keepPairRoof);
+  }
+  if (spec.name === '阶形东 · east 2 · 首层') {
+    const mesh = filterFaces(spec, xyz, colors, ind, keepGroundFace);
+    moveGroundBay(spec.c, xyz, mesh[3]);
+    return mesh;
+  }
   if (spec.name === '天行健餐厅 · 立面' || spec.name === '天行健餐厅 · 屋面风道' ||
       spec.name === '天行健餐厅 · 1F 一层 · 长安夜市' || spec.name === '屋面 · 餐厅排风箱与消声段') {
     return alignTianxing(spec, xyz, colors, ind);
@@ -43,6 +55,9 @@ export function alignBuilding(spec, xyz, colors, ind) {
   if (hasStairTower(spec.name)) {
     alignResidence(spec, xyz, colors);
     return filterFaces(spec, xyz, colors, ind, retainResidenceFace);
+  }
+  if (spec.name === '乾健体育馆 · 斜撑外墙与钢桁架') {
+    return filterFaces(spec, xyz, colors, ind, keepGym);
   }
   if (spec.name === '公路学院 · 石材窗套与基座') {
     return filterFaces(spec, xyz, colors, ind, keepRoadCollege);
@@ -121,11 +136,14 @@ export function buildArchitecture(add, items = []) {
   buildShuhuiDiningHall(add);
   buildDiningFronts(add);
   buildStadium(add, signs);
+  buildVenues(add);
   buildLibrary(add);
   buildBeichen(add);
+  buildEastGate(add, signs);
   buildTeaching(add);
   buildResearch(add);
   buildResidences(add, items);
+  buildEastPair(add, items);
   buildMuseumCourt(add, signs);
   return signs;
 }

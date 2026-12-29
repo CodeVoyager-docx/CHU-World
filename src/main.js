@@ -1582,6 +1582,7 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
     if (!walkPoly || pointInPolygon(eyeArr[0], eyeArr[1], walkPoly)) {
       spawnX = eyeArr[0];
       spawnY = eyeArr[1];
+      if (Number.isFinite(f.tourZ)) spawnZ = f.tourZ;
       if (Array.isArray(targetArr) && targetArr.length >= 2) {
         spawnYaw = Math.atan2(targetArr[0] - spawnX, targetArr[1] - spawnY);
       }

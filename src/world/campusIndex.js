@@ -580,10 +580,12 @@ export function buildCampusIndex(meta) {
         return (featured.length ? featured : searchItems.slice(0, 12)).slice(0, limit);
       }
       const scored = [];
+      // 去掉间隔号后「乾健游泳馆」与「乾健 · 游泳馆」相同，优先返回原文精确匹配的地点。
+      const exact = String(query).trim();
       for (const item of searchItems) {
         const name = norm(item.name);
         let score = 0;
-        if (name === q) score = 1000;
+        if (name === q) score = item.name === exact ? 1001 : 1000;
         else if (name.startsWith(q)) score = 850 - Math.min(100, name.length - q.length);
         else if (name.includes(q)) score = 700 - name.indexOf(q);
         else {
@@ -632,7 +634,14 @@ function buildAliases(site, styles, roomRows) {
   if (site.id === 'WEST') aliases.push('鸿翔运动场', '西区操场', '西操');
   if (/^FOOD/.test(site.id)) aliases.push('食堂', site.name.replace('餐厅', '食堂'), '餐厅');
   if (site.id === 'LIB') aliases.push('图书馆', '逸夫图书馆', '主图书馆', '阅览室', '图书馆南广场');
-  if (site.group === '学生公寓') aliases.push('宿舍', '公寓', '寝室');
+  if (site.group === '学生公寓') {
+    aliases.push('宿舍', '公寓', '寝室');
+    const number = /^D(\d+)([AB]?)$/.exec(site.id);
+    if (number) {
+      const label = number[1] + '号';
+      aliases.push(label + '宿舍', label + '宿舍楼', label + '楼', label + '公寓' + number[2]);
+    }
+  }
   if (site.group === '教学楼') aliases.push('教室', '上课', '教学楼');
   if (/1951|商业街/.test(site.name)) aliases.push('1951', '商业街', '一九五一');
   if (/生活荟/.test(site.name)) aliases.push('生活荟', '商业街', '下沉商业街');

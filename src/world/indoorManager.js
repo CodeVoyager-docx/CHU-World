@@ -4,7 +4,8 @@
  * 2) 维护关键建筑门洞豁免盒与安全出口（传送 / Esc 回退）
  * 3) findEnterableSiteContaining / distanceOutsideSite 驱动全校任意敞开 3D 门与连廊原地无缝进出
  */
-import { ART_PORTAL, HALL, ROAD_ENTRIES, TIANXING, hallPoint, hallOutline } from './architecture/layout.js';
+import { DORM_ANGLE, DORM_ENTRY, EAST_PAIR, pairPoint } from './architecture/dormLayout.js';
+import { ART_PORTAL, HALL, ROAD_ENTRIES, TIANXING, VENUES, hallPoint, hallOutline, venuePoint } from './architecture/layout.js';
 import { ENTERABLE_ID_SET, LUCKIN, luckinPoint } from '../world/constants.js';
 import { closestPointOnPolygon, pointInPolygon, polygonBounds, toPolygon } from '../physics/collision.js';
 
@@ -233,6 +234,18 @@ export class IndoorManager {
         returnX: x - nx * 2.7, returnY: y - ny * 2.7,
         enterHalfW: 0.84, exemptHalfW: 0.86, exemptHalfD: 0.76, seamlessInPlace: true,
       });
+    } else if (VENUES[site.id]) {
+      const venue = VENUES[site.id];
+      for (const [pos, u, label] of [['main', 0, '正门'], ['west', -5, '西门扇'], ['east', 5, '东门扇']]) {
+        const [x, y] = venuePoint(venue, u, -0.66);
+        const [ox, oy] = venuePoint(venue, u, -1.7);
+        const [ix, iy] = venuePoint(venue, u, 0.36);
+        const [sx, sy] = venuePoint(venue, u, 1.58);
+        addDoor(pos, '北广场' + label, pos === 'main', ox, oy, 0.31, Math.PI - venue.angle, 0.83, {
+          lineX: x, lineY: y, inX: ix, inY: iy, inZ: 0.31, spawnX: sx, spawnY: sy,
+          enterHalfW: 0.72, exemptHalfW: 0.83, exemptHalfD: 0.99, seamlessInPlace: true,
+        });
+      }
     } else if (site.id === 'ROAD') {
       for (const { name, label, x, y, yaw, half } of ROAD_ENTRIES) {
         const dx = Math.sin(yaw), dy = -Math.cos(yaw);
@@ -259,6 +272,15 @@ export class IndoorManager {
         returnX: -121.5, returnY: -76.9,
         halfD: 1.4, exitHalfD: 1.4,
         entryLevel: 1,
+      });
+    } else if (EAST_PAIR[site.id]) {
+      const { x, y, z } = DORM_ENTRY;
+      const at = delta => pairPoint(site.id, x, y + delta);
+      const [lineX, lineY] = at(0), [outX, outY] = at(-1.25);
+      const [inX, inY] = at(1), [spawnX, spawnY] = at(3.6), [returnX, returnY] = at(-4.65);
+      addDoor('main', '弧形门厅正门', true, outX, outY, z, -DORM_ANGLE, 0.94, {
+        lineX, lineY, inX, inY, inZ: z, spawnX, spawnY, returnX, returnY,
+        enterHalfW: 0.9, exemptHalfW: 0.95, exemptHalfD: 0.52, seamlessInPlace: true,
       });
     } else if (site.id === 'D21A') {
       // 鸿渐园 21 号公寓 A 座（男生宿舍）：仅保留真实北向玻璃正门（带「21号学生公寓 A 座」牌匾与闸机），彻底清除南/西/东实墙假门！
@@ -516,6 +538,7 @@ export class IndoorManager {
   /** 判断某个门洞是否经过真实 3D 坐标核实（仅核实过的门允许 BVH 豁免盒与显式触发，杜绝假侧门贴墙瞬间穿进宿舍/教学楼！）。 */
   _isVerifiedDoor(d) {
     if (!d) return false;
+    if (EAST_PAIR[d.siteId]) return d.isMain;
     if (d.doorId === LUCKIN.key + '-luckin' || d.siteId === 'ART' || d.siteId === 'ROAD') return true;
     if ([
       'LIB', 'MAKER_CAFE', 'D21A', 'D21B', 'D23A', 'D23B', 'WH1', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4', 'GYM', 'SWIM',
@@ -773,6 +796,12 @@ export class IndoorManager {
         });
       }
 
+      if (EAST_PAIR[siteId]) {
+        const [x, y] = pairPoint(siteId, DORM_ENTRY.x, -1.34);
+        byLevel.set(1, { level: 1, label: '1F', name: site.name + ' · 弧形门厅',
+          x, y, z: 0.31, yaw: -DORM_ANGLE, walkPolygon: site.polygon, walkInset: 0.35, isHall: true });
+      }
+
       // 修远教学楼三区（WX3）：1F 新增简洁共享大厅（已移除原东翼 T 型口挡路 lecture 教室），默认进入共享大厅而非教室！
       if (siteId === 'WX3') {
         byLevel.set(1, {
@@ -841,6 +870,14 @@ export class IndoorManager {
           isHall: true,
         });
       }
+    }
+    // 游泳馆导览点在高处看台。人物从广场或楼层列表进入时，应垂直对齐门厅。
+    const venue = VENUES[siteId], ground = byLevel.get(1);
+    if (venue && ground) {
+      ground.tourZ = ground.z;
+      [ground.x, ground.y] = venuePoint(venue, 0, 1.58);
+      ground.z = 0.31;
+      ground.yaw = Math.PI - venue.angle;
     }
     // U-06 & Round 7/8 Bugfix (#9)：1951 商业街 1/2/3/5 号楼二层逻辑楼层（实测地坪 z ≈ 4.85m）
     if (is1951Shop && !byLevel.has(2)) {
