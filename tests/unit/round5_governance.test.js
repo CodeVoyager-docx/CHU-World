@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CAMERA_LOOK } from '../../src/camera/cameraController.js';
 import { createCollisionWorld } from '../../src/physics/collision.js';
+import { sunkenUvToWorld } from '../../src/world/sunkenMarket.js';
 import { createElevationField } from '../../src/world/elevation.js';
 import { createCampusIndex } from '../../src/world/campusIndex.js';
 import { IndoorManager } from '../../src/world/indoorManager.js';
@@ -221,6 +222,45 @@ describe('Round 5 状态机 / 索引 / 高程 / 宿舍教室门 / UI 层级治�
     dm.setupTeachingCorridorDoor('WX1', { level: 1, z: 0 }, fakeRooms);
     expect(dm._doors).toHaveLength(6);
     dm.dispose();
+  });
+
+  it('#5 飞荡沿地面和图书馆台阶掠过，保留下沉商街及高空弧线', () => {
+    const elevation = createElevationField(meta.data);
+    const web = new SpiderWebSystem(new THREE.Scene());
+    const floor = elevation.sample.bind(elevation);
+    function swing([x, y, z], end, dt) {
+      const player = { x, y, z, flying: true, heading: 0 };
+      expect(web.fire(player, new THREE.Vector3(...end))).toBe(true);
+      const step = dt ?? web.active.duration / 120;
+      let lowest = z;
+      while (web.isActive()) {
+        web.update(step, player, 0, floor);
+        const stairs = elevation.libraryStairElevation(player.x, player.y);
+        if (stairs != null) expect(player.z).toBeGreaterThanOrEqual(stairs);
+        lowest = Math.min(lowest, player.z);
+      }
+      return lowest;
+    }
+    try {
+      for (const dt of [1 / 20, 1 / 60]) {
+        expect(swing([729, 190, 4], [729, 373, 0.4], dt)).toBeGreaterThan(0);
+        expect(swing([-2, -77, 4], [-2, 85, 1], dt)).toBeGreaterThan(0);
+        const from = sunkenUvToWorld(-36, -8);
+        const to = sunkenUvToWorld(-36, 8);
+        const low = swing([...from, -4.3], [...to, -4.3], dt);
+        expect(low).toBeGreaterThan(meta.data.info.D21A.market.lower);
+        expect(low).toBeLessThan(-4.3);
+      }
+      expect(swing([729, 190, 20], [729, 350, 20])).toBeCloseTo(11.5);
+
+      // 广场实测双层台面，第二层在抬高脚底后才进入 0.55 m 采样窗口。
+      const player = { x: 19.88, y: 57.499, z: 0.241, flying: true, heading: 0 };
+      web.fire(player, new THREE.Vector3(20, 82, 1));
+      web.update(1 / 60, player, 0, (x, y, z) => z + 0.55 >= 1.045 ? 1.045 : 0.288);
+      expect(player.z).toBeGreaterThan(1.045);
+    } finally {
+      web.dispose();
+    }
   });
 
   it('P2-25 & P2-04 & P1-12 & P2-21：蛛丝起点用脚底 z 且支持负一层 -5.188m；卡片禁用态带 disabled；弹窗/Toast 移出 #hud', () => {

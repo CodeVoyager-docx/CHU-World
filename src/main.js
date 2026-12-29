@@ -2859,7 +2859,8 @@ function tick(now, initial = false) {
       setSpiderMode(false, { silent: true });
     }
     const webRes = spiderWeb?.isActive?.()
-      ? spiderWeb.update(dt, app.player, controller.yaw)
+      ? spiderWeb.update(dt, app.player, controller.yaw, (x, y, z) =>
+          walkOpts.indoorFloorSampler?.(x, y, z) ?? elevation.sample(x, y, z))
       : { active: false, arrived: false, speed: 0, boostFov: 0 };
     if (webRes.active) {
       if (input.flyUp || input.flyDown) {

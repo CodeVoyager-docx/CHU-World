@@ -6,11 +6,16 @@ import * as THREE from 'three';
 import { ensureAudioContext } from '../audio.js';
 
 const UNIT_Z = new THREE.Vector3(0, 0, 1);
+const SURFACE_CLEARANCE = 0.22; // 脚底净空要高于普通飞行的 0.14 m 落地阈值
 const IMPACT_POOL_SIZE = 8;
 const PARTICLE_POOL_SIZE = 40;
 
 function clamp(v, a, b) {
   return Math.max(a, Math.min(b, v));
+}
+
+function aboveSurface(z, floorZ) {
+  return Number.isFinite(floorZ) ? Math.max(z, floorZ + SURFACE_CLEARANCE) : z;
 }
 
 export class SpiderWebSystem {
@@ -209,7 +214,7 @@ export class SpiderWebSystem {
     const landTarget = anchor.clone();
     if (targetNormal) {
       if (targetNormal.z > 0.55) {
-        landTarget.z += 0.22;
+        landTarget.z += SURFACE_CLEARANCE;
       } else {
         landTarget.addScaledVector(targetNormal, 1.05);
         landTarget.z += 0.45;
@@ -290,7 +295,7 @@ export class SpiderWebSystem {
    * 推进飞丝牵引物理并更新 3D 蛛丝与爆闪/风线特效。
    * 返回 { active: boolean, arrived: boolean, speed: number, boostFov: number }
    */
-  update(dtRaw, player, cameraYaw = 0) {
+  update(dtRaw, player, cameraYaw = 0, sampleFloor = null) {
     const dt = Math.min(0.05, Math.max(0, Number(dtRaw) || 0));
 
     // 更新锚点爆闪环（池化复用）
@@ -350,10 +355,25 @@ export class SpiderWebSystem {
     const ny = s.start.y + (s.landTarget.y - s.start.y) * e;
     const nz = s.start.z + (s.landTarget.z - s.start.z) * e - Math.sin(rawT * Math.PI) * s.sag;
 
+    let footZ = nz;
+    if (sampleFloor) {
+      // 高速时分段跟随坡面。用上个安全脚高选层，避免按下垂后的高度误入楼板下方。
+      const steps = Math.max(1,
+        Math.ceil(Math.hypot(nx - prevX, ny - prevY) / 0.6),
+        Math.ceil((prevZ - nz) / 1.5),
+      );
+      footZ = prevZ;
+      for (let i = 1; i <= steps; i++) {
+        const t = i / steps;
+        const floor = sampleFloor(prevX + (nx - prevX) * t, prevY + (ny - prevY) * t, footZ);
+        footZ = aboveSurface(prevZ + (nz - prevZ) * t, floor);
+      }
+      // 贴近低台后，上层踏面可能刚进入采样高度范围，在写回角色位置前再核对一次。
+      footZ = aboveSurface(footZ, sampleFloor(nx, ny, footZ));
+    }
     player.x = nx;
     player.y = ny;
-    // P2-25：z 下限放宽至 -7.5，修复 21A/21B 负一层（-5.188m）射丝首帧弹射
-    player.z = Math.max(-7.5, Math.min(130.0, nz));
+    player.z = clamp(footZ, -7.5, 130);
     const vx = (player.x - prevX) / Math.max(dt, 1e-4);
     const vy = (player.y - prevY) / Math.max(dt, 1e-4);
     const vz = (player.z - prevZ) / Math.max(dt, 1e-4);
