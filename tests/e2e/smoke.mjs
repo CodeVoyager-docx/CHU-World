@@ -112,11 +112,11 @@ async function holdKeys(keys, ms, sampleBeforeRelease = false) {
   return st;
 }
 
-async function walkCorridorUntil(reached, label) {
+async function walkCorridorUntil(reached, label, timeout = 4500) {
   await focusCanvas();
   await page.keyboard.down('w');
   try {
-    await waitState(reached, { timeout: 4500, label });
+    await waitState(reached, { timeout, label });
   } finally {
     await page.keyboard.up('w');
   }
@@ -183,8 +183,6 @@ async function run() {
     `bvh=${bvh.triangles}/${bvh.floorTriangles} tris (${bvh.buildMs}ms), npcs=${s0.npcCount}, cats=${s0.catCount}, buildings=${s0.enterableBuildingCount}`);
 
   // Chromium 实际授予锁后，合成相对增量以排除系统鼠标加速度和屏幕宽度干扰。
-  const locked = await waitState(s => s.pointerLocked && !s.cursorVisible, { label: '开始漫游锁定画布' });
-  await waitState(s => s.frameCount >= locked.frameCount + 3);
   async function checkStopped(label) {
     // Windows 在无头模式下仍可能收到系统鼠标位移。从最后一次实际输入开始连续检查 8 帧。
     const [end, idle] = await page.evaluate(async () => {
@@ -210,23 +208,29 @@ async function run() {
     });
     check(idle.yaw === end.yaw && idle.pitch === end.pitch, label, JSON.stringify([end.yaw, end.pitch, idle.yaw, idle.pitch]));
   }
-  const rotation = await page.evaluate(() => {
-    const before = window.__CHUWorld.getState().yaw;
-    for (let i = 0; i < 120; i++) document.dispatchEvent(new MouseEvent('mousemove', { movementX: 75 }));
-    return window.__CHUWorld.getState().yaw - before;
-  });
-  check(rotation > 6 * Math.PI, '锁定后未能连续环视三圈', String(rotation));
+  async function checkFreeLook(label) {
+    const locked = await waitState(s => s.pointerLocked && !s.cursorVisible && !s.fullMapOpen, { label });
+    await waitState(s => s.frameCount >= locked.frameCount + 3);
+    const rotation = await page.evaluate(() => {
+      const before = window.__CHUWorld.getState().yaw;
+      for (let i = 0; i < 120; i++) document.dispatchEvent(new MouseEvent('mousemove', { movementX: 75 }));
+      return window.__CHUWorld.getState().yaw - before;
+    });
+    check(rotation > 6 * Math.PI, label + '后未能连续环视三圈', String(rotation));
+  }
+  await checkFreeLook('开始漫游');
   await checkStopped('锁定后高速转动停手漂移');
   await page.keyboard.press('AltLeft');
   await waitState(s => s.cursorVisible && !s.pointerLocked, { label: 'Alt 释放指针' });
   await page.keyboard.press('AltLeft');
-  await waitState(s => !s.cursorVisible);
-  await page.keyboard.press('m');
-  await waitState(s => s.fullMapOpen && !s.pointerLocked, { label: '打开地图释放指针' });
-  await page.keyboard.press('Escape');
-  await waitState(s => !s.fullMapOpen && !s.cursorVisible);
-  await page.mouse.click(720, 450);
-  await waitState(s => s.pointerLocked, { label: '单击画布恢复锁定' });
+  await checkFreeLook('Alt 隐藏指针');
+  for (const close of ['Escape', 'm', '关闭按钮']) {
+    await page.keyboard.press('m');
+    await waitState(s => s.fullMapOpen && !s.pointerLocked, { label: '打开地图释放指针' });
+    if (close === '关闭按钮') await page.locator('[data-close="fullmap-modal"]').click();
+    else await page.keyboard.press(close);
+    await checkFreeLook(close + ' 关闭地图');
+  }
   await page.evaluate(() => document.exitPointerLock());
   await waitState(s => !s.pointerLocked && !s.cursorVisible, { label: '浏览器退锁保留隐藏指针' });
   const swept = await page.evaluate(() => {
@@ -238,7 +242,9 @@ async function run() {
   });
   check(swept > 0, '退锁后无法环视');
   await checkStopped('退锁后停在右上角仍在旋转');
-  pass('1a. 连续转动三圈、指针显隐、退锁与重锁、停手无漂移通过');
+  await page.mouse.click(720, 450);
+  await checkFreeLook('主动退锁后单击画布');
+  pass('1a. 连续转动三圈、指针显隐、三种关地图方式、退锁与重锁、停手无漂移通过');
 
   const badge = page.locator('#spider-badge');
   const pose = (x, y, z) => page.evaluate(p => window.__CHUWorld.setPose(p), { x, y, z });
@@ -519,6 +525,10 @@ async function run() {
   // Reload to start the sprint with fresh outdoor traffic after the indoor scenarios.
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitState(s => s.ready === true, { timeout: 90_000, label: 'WebGL + BVH ready for sprint' });
+  await page.keyboard.press('w');
+  await checkFreeLook('回访直接按 W');
+  await checkStopped('回访重新锁定后停手漂移');
+  pass('5a. 回访按 W 开启连续环视，无需先点画布');
   const hasEbike = await page.evaluate(() => Boolean(window.__CHUWorld.findNearestBike(true)));
   check(hasEbike, '未注册任何可用电动单车');
   await page.evaluate(() => window.__CHUWorld.setPose({ x: 16.0, y: -20.0, z: 0.0, yaw: Math.PI, pitch: -0.14, zoom: 6.2 }));
@@ -652,6 +662,69 @@ async function run() {
   await page.keyboard.press('Escape');
   await waitState(s => s.mode === 'roam', { label: '正门进出瑞幸' });
   pass('Stage 2 · 校庆搜索、瑞幸进店与点单通过');
+
+  // 传送与步行共用真实门线，楼层中心、偏门、周边道路均不能替代可达的主入口。
+  const arrivals = await page.evaluate(ids => ids.map(id => {
+    const api = window.__CHUWorld;
+    const door = api.getEntrance(id);
+    const ok = api.teleportTo(door.outX, door.outY, id, { siteId: id, instant: true });
+    const { position: [x, y], yaw } = api.getState();
+    const dx = door.lineX - x, dy = door.lineY - y;
+    return { id, ok, side: dx * Math.cos(yaw) - dy * Math.sin(yaw), ahead: dx * Math.sin(yaw) + dy * Math.cos(yaw) };
+  }), ['ART', 'SVC', 'FOOD1', 'WMB', 'WX2', 'LIB', 'GYM', 'ROAD', 'D14', 'D23B']);
+  for (const a of arrivals) {
+    check(a.ok && Math.abs(a.side) < 0.08 && a.ahead > 2.4 && a.ahead < 15,
+      a.id + ' 地图传送未正对入口', JSON.stringify(a));
+  }
+  pass('实景校准 · 大地图落点正对建筑主门，保留安全退距');
+
+  // 从真实门外步行穿过门槛再原路退出，覆盖抬高门廊、弧形中庭、斜向玻璃墙。
+  for (const [id, distance, floorCount, inside = 2.1] of [
+    ['ART', 10, 1], ['SVC', 8, 3], ['FOOD4', 6, 2],
+    ['WMA', 5, 5], ['WMB', 5, 5], ['WMC', 5, 5], ['WMD', 6, 5], ['WT', 5, 2],
+    ['WX1', 5, 4], ['WX2', 5, 5], ['WX3', 5, 4], ['WX4', 5, 4], ['WH2', 5, 5],
+    ['D14', 10, 6, 8.65], ['D15', 10, 6, 8.65], ['GYM', 7, 1, 2.7], ['SWIM', 7, 1, 2.7],
+  ]) {
+    const door = await page.evaluate(([id, distance]) => {
+      const api = window.__CHUWorld;
+      const d = api.doorsFor(id).find(d => d.isMain);
+      api.clearDoorCooldown();
+      api.setPose({ x: d.lineX - Math.sin(d.inYaw) * distance, y: d.lineY - Math.cos(d.inYaw) * distance,
+        z: 0, yaw: d.inYaw, pitch: -0.12 });
+      return d;
+    }, [id, distance]);
+    await sleep(160);
+    const along = ([x, y]) => (x - door.lineX) * Math.sin(door.inYaw) + (y - door.lineY) * Math.cos(door.inYaw);
+    const entry = await walkCorridorUntil(s => s.indoorBuilding === id && along(s.position) > inside, id + ' 步行进门', 7500);
+    check(along(entry.position) < inside + 2, id + ' 进门后不应跳到楼内远处', String(along(entry.position)));
+    check(entry.position[2] > 0 && entry.position[2] <= door.inZ + 0.25, id + ' 进门高度异常', String(entry.position[2]));
+    const levels = await page.evaluate(() => window.__CHUWorld.getFloorList().length);
+    check(levels === floorCount, id + ' 可达楼层数量异常', String(levels));
+    await page.evaluate(() => window.__CHUWorld.clearDoorCooldown());
+    await page.keyboard.down('s');
+    try {
+      await waitState(s => s.mode === 'roam' && along(s.position) < -0.5, { timeout: 5000, label: id + ' 原路退至门外' });
+    } finally {
+      await page.keyboard.up('s');
+    }
+  }
+  pass('实景校准 · 教学楼 10 处正门、艺术中心、师生服务大厅、天行健、朝晖 14/15 号和乾健两馆步行往返及楼层通过');
+
+  // 覆盖有实际高差的通道。外梯上下均需到达终点，梯底必须能走通，东门出入不能碰到新雨棚。
+  for (const [label, x, y, z, yaw, distance, height] of [
+    ['乾健北广场上外梯', -1012, -106.18, 0.113, -Math.PI / 2, 19, 4.414],
+    ['乾健北广场下外梯', -1032, -106.18, 4.414, Math.PI / 2, 18, 0.113],
+    ['乾健平台下穿', -1031.2, -98, 0.113, Math.PI, 18, 0.021],
+    ['东门经闸机出校', 829, -46.05, 0.086, Math.PI / 2, 22, 0.208],
+    ['东门经闸机入校', 851, -46.05, 0.208, -Math.PI / 2, 22, 0.086],
+  ]) {
+    await page.evaluate(p => window.__CHUWorld.setPose(p), { x, y, z, yaw, pitch: -0.12 });
+    await sleep(160);
+    const end = await walkCorridorUntil(({ position: [a, b] }) =>
+      (a - x) * Math.sin(yaw) + (b - y) * Math.cos(yaw) >= distance, label, 8000);
+    check(end.mode === 'roam' && Math.abs(end.position[2] - height) <= 0.18, label, JSON.stringify(end.position));
+  }
+  pass('实景校准 · 乾健外梯上下、平台下通行与东门雨棚下双向通行通过');
 
   const finalState = await getState();
   check(finalState.tickErrorCount === 0, '运行期出现 tick 异常', String(finalState.tickErrorCount));

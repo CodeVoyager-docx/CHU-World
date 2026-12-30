@@ -4,6 +4,7 @@
 import {
   ANNIVERSARIES, BIKE_STATIONS, ENTERABLE_ID_SET, LUCKIN, luckinPoint, MAP_FILTERS, SITE_BOUNDARY_ID,
 } from './constants.js';
+import { FLOOR_1F_POLYGONS } from './indoorManager.js';
 import { MAKER_CAFE_META } from './campusAdditions.js';
 import {
   normalizeRing,
@@ -121,7 +122,7 @@ export function roomShot(site, row, reversed = false) {
 function categoryOf(site) {
   const g = site.group;
   const name = site.name;
-  if (g === '地标' || g === '湖园') return 'landmark';
+  if (site.id === 'ART' || g === '地标' || g === '湖园') return 'landmark';
   if (['教学楼', '科研楼', '实验实训', '实训场地'].includes(g)) return 'teaching';
   if (g === '学生公寓' || g === '教职工住宅') return 'dorm';
   if (g === '生活服务') return 'dining';
@@ -131,6 +132,7 @@ function categoryOf(site) {
 }
 
 function accessGroup(site) {
+  if (site.id === 'ART') return '文化场馆';
   if (site.group === '学生公寓') return '学生公寓';
   if (site.group === '教学楼') return '教学楼';
   if (site.group === '生活服务') return '餐厅档口';
@@ -409,7 +411,10 @@ export function buildCampusIndex(meta) {
   const boundaryPoly = featurePolygon(boundaryFeature);
   const boundary = boundaryPoly?.[0] ?? null;
   const waterPolys = features.filter(f => f.properties?.natural === 'water').map(featurePolygon).filter(Boolean);
-  const buildingPolys = features.filter(f => f.properties?.building).map(featurePolygon).filter(Boolean);
+  // 23 号公寓的旧用地框覆盖了整个庭院，改画两座首层和共用门厅。
+  const buildingPolys = features.filter(f => f.properties?.building && f.id !== 255697337)
+    .map(featurePolygon).filter(Boolean);
+  if (featureById.has(255697337)) buildingPolys.push(FLOOR_1F_POLYGONS.D23A, FLOOR_1F_POLYGONS.D23B);
   const roadLines = [];
   for (const f of features) {
     const h = f.geometry;
@@ -575,10 +580,16 @@ export function buildCampusIndex(meta) {
         return (featured.length ? featured : searchItems.slice(0, 12)).slice(0, limit);
       }
       const scored = [];
+      // 去掉间隔号后「乾健游泳馆」与「乾健 · 游泳馆」相同，优先返回原文精确匹配的地点。
+      const exact = String(query).trim();
+      // 按楼号搜索时将整栋宿舍排在同名的室内视点之前，保留 A、B 两座。
+      const dorm = /^(\d{1,2})号(?:宿舍楼?|公寓|楼)$/.exec(q);
       for (const item of searchItems) {
         const name = norm(item.name);
         let score = 0;
-        if (name === q) score = 1000;
+        if (name === q) score = item.name === exact ? 1001 : 1000;
+        else if (dorm && item.type === 'site' && /^D\d+[AB]?$/.test(item.key) &&
+          Number.parseInt(item.key.slice(1), 10) === Number(dorm[1])) score = 920;
         else if (name.startsWith(q)) score = 850 - Math.min(100, name.length - q.length);
         else if (name.includes(q)) score = 700 - name.indexOf(q);
         else {
@@ -620,9 +631,31 @@ export function buildCampusIndex(meta) {
 
 function buildAliases(site, styles, roomRows) {
   const aliases = [site.name, site.id, site.group, site.note];
+  if (/^(WM[A-D]|WX[1-4]|WH[12])$/.test(site.id)) {
+    const stem = site.name.slice(0, 2);
+    const code = site.id.slice(0, 2);
+    const zone = code === 'WM' ? 'ABCD'.indexOf(site.id[2]) + 1 : Number(site.id[2]);
+    for (const n of ['一二三四'[zone - 1], zone]) {
+      aliases.push(stem + n + '区', stem + '教学楼' + n + '区', code + n + '区');
+    }
+  }
+  if (/^WM[A-E]$/.test(site.id)) aliases.push('明远' + site.id[2] + '栋');
+  if (site.id === 'WT') aliases.push('图书馆东侧楼', '图书馆教学楼', '图文楼');
+  if (site.id === 'ART') aliases.push('大学生活动中心', '大活', '文化艺术中心');
+  if (site.id === 'B255892814') aliases.push('公路交通博物馆', '交通博物馆');
+  if (site.id === 'SVC') aliases.push('一站式服务大厅', '办事大厅');
+  if (site.id === 'EAST') aliases.push('朝晖运动场', '东区操场', '东操');
+  if (site.id === 'WEST') aliases.push('鸿翔运动场', '西区操场', '西操');
   if (/^FOOD/.test(site.id)) aliases.push('食堂', site.name.replace('餐厅', '食堂'), '餐厅');
   if (site.id === 'LIB') aliases.push('图书馆', '逸夫图书馆', '主图书馆', '阅览室', '图书馆南广场');
-  if (site.group === '学生公寓') aliases.push('宿舍', '公寓', '寝室');
+  if (site.group === '学生公寓') {
+    aliases.push('宿舍', '公寓', '寝室');
+    const number = /^D(\d+)([AB]?)$/.exec(site.id);
+    if (number) {
+      const label = number[1] + '号';
+      aliases.push(label + '宿舍', label + '宿舍楼', label + '楼', label + '公寓' + number[2]);
+    }
+  }
   if (site.group === '教学楼') aliases.push('教室', '上课', '教学楼');
   if (/1951|商业街/.test(site.name)) aliases.push('1951', '商业街', '一九五一');
   if (/生活荟/.test(site.name)) aliases.push('生活荟', '商业街', '下沉商业街');

@@ -354,7 +354,7 @@ function openWelcomeModal() {
   syncCursorUi();
 }
 
-function closeWelcomeModal({ markSeen = true, lock = false } = {}) {
+function closeWelcomeModal({ markSeen = true, start = false } = {}) {
   const modal = $('welcome-modal');
   if (!modal || modal.hidden) return;
   modal.hidden = true;
@@ -364,10 +364,7 @@ function closeWelcomeModal({ markSeen = true, lock = false } = {}) {
   // 通过引导页进入时，默认隐藏鼠标指针
   cursorVisible = false;
   handleModalClosed();
-  if (lock) {
-    music?.unlock();
-    enterFreeLook();
-  }
+  if (start) music?.unlock();
   if (!isTouchPrimaryDevice()) {
     $('cursor-hint-banner').hidden = false;
     clearTimeout(cursorHintTimer);
@@ -389,8 +386,29 @@ function isTouchPrimaryDevice() {
 const { keyLabel: cursorKeyLabel, clickToLock } = pointerControls(navigator);
 
 let cursorToast;
-function enterFreeLook() {
-  if (!clickToLock) pointerLook?.requestCanvasPointerLock();
+let resumeOnMove = false;
+let resumeTimer;
+
+function clearLookRecovery() {
+  resumeOnMove = false;
+  clearTimeout(resumeTimer);
+  cursorToast?.remove();
+}
+
+// 回访没有欢迎页手势。关窗或切回时先尝试恢复，浏览器未授予锁时可用首次移动键接续。
+function resumeFreeLook({ request = true } = {}) {
+  if (!freeLookEnabled() || !document.hasFocus() || document.hidden || pointerLook.isPointerLocked()) return;
+  resumeOnMove = !clickToLock && Boolean(canvas.requestPointerLock);
+  if (request && resumeOnMove) pointerLook.requestCanvasPointerLock();
+  clearTimeout(resumeTimer);
+  resumeTimer = setTimeout(() => {
+    if (!freeLookEnabled() || !document.hasFocus() || pointerLook.isPointerLocked()) return;
+    if (app.photoHidden || feedback?.recording || !$('cursor-hint-banner').hidden) return;
+    cursorToast?.remove();
+    const action = resumeOnMove ? '按 WASD 或单击画面' : '单击画面';
+    cursorToast = hud.toast(canvas.requestPointerLock ? action + '开启连续环视' : '当前浏览器仅支持窗口内环视',
+      { duration: 5000 });
+  }, 300);
 }
 
 function freeLookEnabled() {
@@ -402,7 +420,10 @@ function syncCursorUi() {
   const hideNow = freeLookEnabled();
   canvas?.classList.toggle('is-cursor-hidden', hideNow);
   document.body?.classList.toggle('is-cursor-hidden', hideNow);
-  if (!hideNow) pointerLook?.exitCanvasPointerLock();
+  if (!hideNow) {
+    pointerLook?.exitCanvasPointerLock();
+    clearLookRecovery();
+  }
   hud?.setCursorVisibleBadge?.(Boolean(cursorVisible && !isTouchPrimaryDevice()), cursorKeyLabel);
 }
 
@@ -418,7 +439,7 @@ function setCursorVisible(visible, { announce = false } = {}) {
   }
   pointerLook?.resetMotion();
   syncCursorUi();
-  if (!cursorVisible) enterFreeLook();
+  if (!cursorVisible) resumeFreeLook();
   cursorToast?.remove();
   cursorToast = announce && cursorVisible
     ? hud?.toast('已召唤鼠标指针，可点击界面或按左键拖移视角', { tone: 'success', duration: 2200 })
@@ -693,10 +714,12 @@ function closeNpcDialog() {
 function handleModalClosed() {
   clearInputState();
   syncCursorUi();
-  setTimeout(() => {
+  // 等同一操作中的弹窗切换完成，保留本次点击或按键的用户激活。
+  queueMicrotask(() => {
     if (anyModalOpen()) return;
     try { canvas?.focus({ preventScroll: true }); } catch { /* ignore */ }
-  }, 0);
+    resumeFreeLook();
+  });
 }
 
 function closeOtherModals(keep = null) {
@@ -1582,6 +1605,7 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
     if (!walkPoly || pointInPolygon(eyeArr[0], eyeArr[1], walkPoly)) {
       spawnX = eyeArr[0];
       spawnY = eyeArr[1];
+      if (Number.isFinite(f.tourZ)) spawnZ = f.tourZ;
       if (Array.isArray(targetArr) && targetArr.length >= 2) {
         spawnYaw = Math.atan2(targetArr[0] - spawnX, targetArr[1] - spawnY);
       }
@@ -1626,8 +1650,10 @@ function enterBuilding(siteId, floorOrOpts = null, { transition = false, door = 
   } else if (siteId === 'WH1' && matchedDoor) {
     app.player.heading = spawnYaw;
   } else if (door?.seamlessInPlace && app.player.onGround) {
-    app.player.z = f.z;
-    app.player.takeoffZ = f.z;
+    // 有些门厅架在台阶上，门内还有一段坡道，跨门线时不能直接吸到大厅地坪。
+    const landingZ = door.entryLevel === f.level && Number.isFinite(door.inZ) ? door.inZ : f.z;
+    app.player.z = landingZ;
+    app.player.takeoffZ = landingZ;
   }
 
   if (wasOutdoor) controller.indoorUserLocked = false;
@@ -1793,7 +1819,7 @@ function teleportTo({ x, y, yaw, label = '安全落点', siteId = null, instant 
   if (siteId) {
     const site = index.byId.get(siteId);
     if (site) {
-      safe = collision.findSafeEntranceForSite(site, 1.8);
+      safe = indoorManager?.getMapArrival(siteId, 1.8) ?? collision.findSafeEntranceForSite(site, 1.8);
       if (safe?.facingYaw != null) facingYaw = safe.facingYaw;
     }
   }
@@ -2337,6 +2363,11 @@ function onKeyDown(e) {
   }
   if ((e.ctrlKey || e.metaKey || e.altKey) && e.code !== 'KeyK') return;
 
+  if (resumeOnMove && e.isTrusted && !e.repeat && /^(Key[WASDQE]|Arrow(Up|Down|Left|Right)|Space)$/.test(e.code)) {
+    resumeOnMove = false;
+    pointerLook.requestCanvasPointerLock();
+  }
+
   // IME 免疫：画布聚焦无弹窗时忽略 e.isComposing / Process，按物理键码稳定响应移动与 Shift
   switch (e.code) {
     case 'KeyW': case 'KeyA': case 'KeyS': case 'KeyD':
@@ -2490,6 +2521,10 @@ function bindCanvasEvents() {
     clearInput: clearInputState,
     escape: handleEscape,
   });
+  document.addEventListener('pointerlockchange', () => {
+    if (pointerLook.isPointerLocked()) clearLookRecovery();
+    else resumeFreeLook({ request: false });
+  });
   canvas.addEventListener('pointerdown', e => {
     syncShiftFromEvent(e);
     if (e.button === 2) {
@@ -2578,19 +2613,29 @@ function bindGlobalEvents() {
   coarsePointer?.addEventListener?.('change', syncCursorUi);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
+  let restoreLock = false;
   const loseFocus = () => {
+    restoreLock ||= pointerLook.isPointerLocked() || cursorBeforeAlt === false;
     // Alt+Tab 不是单独按 Alt，保留切窗前的指针选择。
     if (cursorBeforeAlt !== null) {
       cursorVisible = cursorBeforeAlt;
       cursorBeforeAlt = null;
       syncCursorUi();
     }
+    clearLookRecovery();
     pointerLook.exitCanvasPointerLock();
     clearInputState();
   };
+  const regainFocus = () => {
+    if (document.hidden || !document.hasFocus()) return;
+    resumeFreeLook({ request: restoreLock });
+    restoreLock = false;
+  };
   window.addEventListener('blur', loseFocus);
+  window.addEventListener('focus', regainFocus);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) loseFocus();
+    else regainFocus();
     syncMusicPause();
   });
   window.addEventListener('pageshow', () => clearInputState());
@@ -3509,7 +3554,7 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   npcManager.setHijackReclaimHandler((victimNpc, vehInfo) => handleNpcReclaimVehicle(victimNpc, vehInfo));
   snakeModal = new SnakeGameModal($('mini-game-modal'), {
     onOpen: () => { clearInputState(); syncCursorUi(); },
-    onClose: () => { clearInputState(); syncCursorUi(); },
+    onClose: handleModalClosed,
   });
   collision.setDynamicActorsProvider((x, y, r) => npcManager.getDynamicObstaclesNear(x, y, r, app.mode === 'indoor-roam'));
   shuttleManager.setYieldTargetsProvider(bus => {
@@ -3616,8 +3661,10 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   app.currentZone = index.zoneFor(app.player.x, app.player.y);
   hud.updateStatus({ clockText: clock.format(), zone: app.currentZone, operating: clock.isShuttleOperating() });
 
-  $('welcome-start')?.addEventListener('click', () => closeWelcomeModal({ lock: true }));
-  $('welcome-modal')?.addEventListener('click', e => { if (e.target?.id === 'welcome-modal') closeWelcomeModal({ lock: true }); });
+  $('welcome-start')?.addEventListener('click', () => closeWelcomeModal({ start: true }));
+  $('welcome-modal')?.addEventListener('click', e => {
+    if (e.target?.id === 'welcome-modal') closeWelcomeModal({ start: true });
+  });
 
   ensureEpoch();
   booted = true;
@@ -3627,15 +3674,15 @@ async function boot({ epoch = currentBootEpoch, signal = null, watchdog = null }
   if (bootGuard) bootGuard.gameReady = true;
   watchdog?.stop();
   syncCursorUi();
+  let seen = false;
+  try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
+  if (seen) resumeFreeLook({ request: false });
   hud.setProgress(1, '已到达逸夫图书馆南广场');
   requestAnimationFrame(frame);
   setTimeout(() => {
     hud.finishLoading();
     loader?.preloadDeferredSkies?.();
-    let seen = false;
-    try { seen = localStorage.getItem('CHU-World-onboarding-done') === '1'; } catch { /* ignore */ }
     if (!seen) openWelcomeModal();
-    else syncCursorUi();
     syncMusicPause();
     // 回访时没有欢迎按钮，首次有效手势同样可以解锁 Web Audio。
     const unlockMusic = event => {

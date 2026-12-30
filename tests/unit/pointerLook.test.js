@@ -48,6 +48,25 @@ it.each(['SecurityError', 'NotAllowedError'])('浏览器拒绝锁定时不提示
   expect(hint).not.toHaveBeenCalled();
 });
 
+it('关窗时只申请一次锁，被拒后可在下一次真实操作中重新申请', async () => {
+  const { look, canvas, change, enabled } = setup();
+  canvas.requestPointerLock.mockRejectedValueOnce(new DOMException('', 'NotAllowedError'));
+  expect(look.requestCanvasPointerLock()).toBe(true);
+  expect(look.requestCanvasPointerLock()).toBe(true);
+  expect(canvas.requestPointerLock).toHaveBeenCalledOnce();
+  await Promise.resolve();
+  look.requestCanvasPointerLock();
+  expect(canvas.requestPointerLock).toHaveBeenCalledTimes(2);
+  change(true);
+  enabled.mockReturnValue(false);
+  look.exitCanvasPointerLock();
+  change(false);
+  expect(look.requestCanvasPointerLock()).toBe(false);
+  enabled.mockReturnValue(true);
+  expect(look.requestCanvasPointerLock()).toBe(true);
+  expect(canvas.requestPointerLock).toHaveBeenCalledTimes(3);
+});
+
 it('弹窗打开再关闭后，旧请求的拒绝不重试，迟到锁立即释放', async () => {
   const { doc, canvas, look, change, escape, enabled } = setup();
   canvas.requestPointerLock.mockRejectedValueOnce(new TypeError());
@@ -89,6 +108,17 @@ it.each(['before', 'after', 'swallowed'])('Esc 与浏览器退锁事件仅处理
   expect(escape).toHaveBeenCalledTimes(2);
   look.requestCanvasPointerLock();
   expect(canvas.requestPointerLock.mock.calls[1]).toEqual([]);
+});
+
+it('锁定时两次独立 Esc 分别生效，随后退锁不会再关闭第三层', () => {
+  const { look, change, now, escape } = setup();
+  look.requestCanvasPointerLock();
+  change(true);
+  look.handleEscapeKey();
+  now.mockReturnValue(45);
+  look.handleEscapeKey();
+  change(false);
+  expect(escape).toHaveBeenCalledTimes(2);
 });
 
 it('高刷鼠标按帧预热，过滤归中和异常增量，左键松开与退锁清状态', () => {

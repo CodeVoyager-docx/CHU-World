@@ -7,10 +7,13 @@
  * - 同步构建 three-mesh-bvh 3D 胶囊体与相机防穿墙碰撞树
  * - 内置轻量晴朗 / 微雨 / 飘雪天气粒子层
  */
+import { alignBuilding, buildArchitecture } from './architecture/campus.js';
+import { makeSignMesh } from './architecture/signs.js';
+import { omitTree } from './architecture/layout.js';
 import { planBikeClearance, xiuyuanParking } from './bikeClearance.js';
 import * as THREE from 'three';
 import { ByteProgressMeter, decodeChunk } from './assetLoader.js';
-import { BIKE_STATIONS, inCommunityPlaza } from './constants.js';
+import { BIKE_STATIONS } from './constants.js';
 import { BvhWorldCollider } from '../physics/bvhCollider.js';
 import {
   carveCanteenStructures,
@@ -286,7 +289,8 @@ function buildGateBed(spec, xyz, colors, ind) {
   const pos = Array.from(xyz);
   const paint = Array.from(colors);
   const index = Array.from(ind);
-  for (let i = 3; i < paint.length; i += 4) paint[i] = 43;
+  // 远看保留原半球的红黄分带。靠近后在同一底色上叠加独立花瓣。
+  for (let i = 3, j = 2; i < paint.length; i += 4, j += 3) paint[i] = xyz[j] >= -0.001 ? 44 : 43;
   let seed = red ? 12341 : 8964;
   const next = () => (((seed = (Math.imul(seed, 1664525) + 1013904223) | 0) >>> 0) / 4294967296);
   function point(x, y, z, tone, petal) {
@@ -1168,7 +1172,7 @@ export class CampusRenderer {
         const entry = chunks[i];
         const end = Number(entry.last);
         decodeChunk(buf, this.meta.items, first, end, (spec, xyz, colors, ind) => {
-          this._addSpec(spec, xyz, colors, ind);
+          this._addSpec(...alignBuilding(spec, xyz, colors, ind));
         });
         first = end + 1;
         meter.complete(entry.file, sizeMap?.[entry.file] || buf.byteLength);
@@ -1183,6 +1187,9 @@ export class CampusRenderer {
       await Promise.allSettled(workerPromises);
     }
     if (first !== this.meta.items.length) throw new Error('场景分块未完整加载');
+    const signs = buildArchitecture((...args) => this._addSpec(...args), this.meta);
+    this.architectureSigns = makeSignMesh(signs);
+    if (this.architectureSigns) this.scene.add(this.architectureSigns);
     this._buildTreeDeck();
     onProgress(0.92, '构建 3D 碰撞索引', this.loader?.getTransferInfo?.());
     if (typeof options.beforeBvhBuild === 'function') options.beforeBvhBuild(this.bvhCollider);
@@ -1416,7 +1423,7 @@ export class CampusRenderer {
     const isStaticPerson =
       spec.g === 'people' ||
       (spec.g === 'basement' && /^(交谈|驻足|上课途中|骑行|步行|漫步|阅读)/.test(spec.name || ''));
-    if (isStaticPerson) {
+    if (isStaticPerson || spec.t?.length === 0) {
       this.specCount++;
       return;
     }
@@ -1457,16 +1464,6 @@ export class CampusRenderer {
       ind = filterBuildingFaces(spec, xyz, colors, ind);
       if (spec.g === 'flower' && spec.name?.startsWith('花坛简形 · ')) {
         [spec, xyz, colors, ind] = buildGateBed(spec, xyz, colors, ind);
-      }
-      if (spec.name === '天行健餐厅 · 立面') {
-        const [cx, cy, cz] = spec.c;
-        for (let i = 0, j = 0; i < colors.length; i += 4, j += 3) {
-          if (colors[i + 3] !== 23 || colors[i] !== 201 || colors[i + 1] !== 17 || colors[i + 2] !== 24) continue;
-          const z = xyz[j + 2] + cz;
-          xyz[j] += 0.114 * (381.84583 - cx - xyz[j]);
-          xyz[j + 1] += 0.114 * (403.42825 - cy - xyz[j + 1]);
-          xyz[j + 2] = 9.408 - cz + 0.886 * (z - 10.07946);
-        }
       }
       if (spec.name?.startsWith('南校门 · 校徽')) {
         this._buildGateLettering(spec, xyz, colors, ind);
@@ -1688,7 +1685,7 @@ export class CampusRenderer {
         continue;
       }
       // Round 9 Stage 2 (#5)：剔除挡在树蕙园西南外部楼梯口底部的银杏树 [606] ti=794（渲染、树冠卡、树干碰撞同步移除）
-      if (spec.g === 'leaves' && (inCommunityPlaza(px, py) || Math.hypot(px - 477.60, py - 39.99) < 1.2)) {
+      if (spec.g === 'leaves' && omitTree(px, py)) {
         continue;
       }
 
@@ -2052,6 +2049,8 @@ export class CampusRenderer {
     } else if (g === 'yard' || g === 'flower') {
       const max = high ? 105 : light ? 40 : 68;
       if (d > max) return -1;
+      // 南门花坛仅第 3 级起有网格，花瓣在第 5 级。不能套用庭院的空级别。
+      if (node.spec.name?.startsWith('花坛简形 · ')) return d < (high ? 22 : light ? 4 : 16) ? 5 : 3;
       lod = d < 9 ? (high ? 4 : 3) : d < 24 ? 2 : d < 46 ? 1 : 0;
     } else if (g === 'roof') {
       if (d > 520) return -1;
@@ -2308,6 +2307,13 @@ export class CampusRenderer {
 
   dispose() {
     this.bvhCollider?.dispose?.();
+    if (this.architectureSigns) {
+      this.scene.remove(this.architectureSigns);
+      this.architectureSigns.geometry.dispose();
+      this.architectureSigns.material.map.dispose();
+      this.architectureSigns.material.dispose();
+      this.architectureSigns = null;
+    }
     const disposedGeos = new Set();
     const disposedMats = new Set();
     const disposeGeo = g => { if (g && !disposedGeos.has(g)) { disposedGeos.add(g); g.dispose?.(); } };

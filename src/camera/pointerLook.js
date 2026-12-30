@@ -25,11 +25,12 @@ export function createPointerLook(canvas, { enabled, rotate, clearInput, escape,
   let lockedLeftBtnDown = false;
   let plWarmupFrames = 0;
   let plLockedAt = 0;
-  let lastPlEscAt = -Infinity;
+  let lastLockedKeyAt = -Infinity;
   let lastExternalUnlockAt = -Infinity;
   let lastFreeMouse = null;
   let rawMovement = false;
   let legacyRetry = null;
+  let pending = false;
 
   const isPointerLocked = () => doc.pointerLockElement === canvas;
   const canLook = () => !doc.hidden && doc.hasFocus() && enabled();
@@ -44,6 +45,7 @@ export function createPointerLook(canvas, { enabled, rotate, clearInput, escape,
 
   function exitCanvasPointerLock() {
     ++plEpoch;
+    pending = false;
     legacyRetry = null;
     locked = false; // 主动解锁不能被当作 Esc
     resetMotion();
@@ -54,17 +56,23 @@ export function createPointerLook(canvas, { enabled, rotate, clearInput, escape,
 
   function requestCanvasPointerLock() {
     if (!canLook() || isPointerLocked() || !canvas.requestPointerLock) return false;
+    // 同一帧的关窗、移动键和画布点击共享一次申请，禁止同时启动指针捕获。
+    if (pending) return true;
     const myEpoch = ++plEpoch;
     plReqEpoch = myEpoch;
     resetMotion();
     const failed = (err, raw) => {
-      if (!validRequest(myEpoch) || isPointerLocked()) return;
+      if (myEpoch !== plEpoch || isPointerLocked()) return;
+      pending = false;
+      legacyRetry = null;
+      if (!canLook()) return;
       // 不支持原始增量时再尝试普通锁。用户拒绝或 Esc 后冷却期内不自动反复请求。
       if (raw && err?.name !== 'SecurityError' && err?.name !== 'NotAllowedError') {
         attempt(false);
       }
     };
     function attempt(raw) {
+      pending = true;
       rawMovement = raw;
       legacyRetry = null;
       try {
@@ -72,7 +80,7 @@ export function createPointerLook(canvas, { enabled, rotate, clearInput, escape,
         // 旧实现只发事件，且可能直接忽略 options。
         if (ret == null) {
           rawMovement = false;
-          if (raw) legacyRetry = () => failed(null, true);
+          legacyRetry = () => failed(null, raw);
         }
         Promise.resolve(ret).catch(err => failed(err, raw));
       } catch (err) {
@@ -86,13 +94,14 @@ export function createPointerLook(canvas, { enabled, rotate, clearInput, escape,
 
   doc.addEventListener('pointerlockerror', () => {
     if (isPointerLocked() || !validRequest(plReqEpoch)) return;
-    if (legacyRetry) legacyRetry();
+    legacyRetry?.();
   });
 
   doc.addEventListener('pointerlockchange', () => {
     resetMotion();
-    legacyRetry = null;
     if (isPointerLocked()) {
+      legacyRetry = null;
+      pending = false;
       // 弹窗、Alt、切窗都可能发生在请求和浏览器真正授予锁之间。
       if (!validRequest(plReqEpoch)) return exitCanvasPointerLock();
       locked = true;
@@ -110,15 +119,14 @@ export function createPointerLook(canvas, { enabled, rotate, clearInput, escape,
     if (!enabled()) return;
     lastExternalUnlockAt = now();
     // 有些内核只发退锁事件，另一些还会在前后发 Escape。只关闭一层。
-    const handled = lastExternalUnlockAt - lastPlEscAt < 150;
-    lastPlEscAt = lastExternalUnlockAt;
-    if (!handled) escape();
+    if (lastExternalUnlockAt - lastLockedKeyAt >= 150) escape();
   });
 
   function handleEscapeKey() {
     const t = now();
-    if (t - lastPlEscAt < 150) return;
-    if (locked || isPointerLocked()) lastPlEscAt = t;
+    // 只合并按键和退锁两种来源。连续两次非重复按键分别关闭对话、退出室内。
+    if (t - lastExternalUnlockAt < 150) return;
+    if (locked || isPointerLocked()) lastLockedKeyAt = t;
     escape();
   }
 
