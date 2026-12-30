@@ -4,7 +4,7 @@ const blue = [0x2864ab, 0];
 const stone = [0xe1dcd2, 15];
 const steel = [0x315466, 9];
 const tile = [0xeeeae2, 24];
-const ochre = [0xe2c652, 15];
+const ochre = [0xdbc477, 15];
 const brick = [0xb8836e, 24];
 const east = Math.PI / 2;
 const angle = east - 0.01355;
@@ -174,11 +174,64 @@ function hongyuan(add) {
   m.submit(add);
 }
 
-export function buildTeaching(add) {
+// 四区南翼。横带在顶层窗下折向地面，六根柱子退入檐下。
+function fourthZone(add) {
+  const m = new BuildingMesh('修远四区 · 蓝色折带与南廊');
+  const f = m.facade(-179.489, 119.284, 0.00272);
+  const band = [0x44669b, 0];
+  f.panel(0.05, 5.74, 0.66, 0.19, 16.9, 1.69, stone);
+  f.panel(5.74, 45.79, 1.67, 10.68, 13.37, 0.74, band);
+  f.panel(38.83, 45.79, 1.67, 0.19, 10.68, 0.74, band);
+  f.panel(0, 46.62, 1.09, 17.18, 17.63, 2.9, stone);
+  f.panel(5.74, 45.63, 0.74, 10.68, 10.98, 1.93, band);
+  for (let i = 0; i < 6; i++) {
+    const u = 10.21 + i * 4.93;
+    f.box(u, 2.16, 6.18, 1.19, 1.42, 12.14, stone);
+    f.box(u, 1.23, 12.96, 1.19, 1.48, 8.65, stone);
+  }
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 6; j++) {
+    f.box(40.26 + i * 1.35, 2.057, 2.7 + j * 1.34, 0.34, 0.056, 0.35, [0x122944, 7], 1);
+  }
+  m.submit(add);
+}
+
+// 图书馆东翼弧线由多段折线组成，屋顶框架跟随原有凹凸，中央天井不封顶。
+function eastClassrooms(add, outline) {
+  if (!outline?.length) return;
+  const m = new BuildingMesh('图文教室 · 弧形屋面镂空格架');
+  for (let i = 1; i < outline.length; i++) {
+    const [ax, ay] = outline[i - 1], [bx, by] = outline[i];
+    const w = Math.hypot(bx - ax, by - ay);
+    const steps = Math.max(1, Math.round(w / 6.55));
+    const f = m.facade(ax, ay, Math.atan2(by - ay, bx - ax));
+    f.box(w / 2, 0, 10.93, w + 0.31, 0.65, 0.45, stone);
+    for (let j = 0; j < steps; j++) f.box(j * w / steps, 0, 10.1, 0.49, 0.49, 1.32, stone);
+  }
+  const front = m.facade(107.1915, 5.9345, -0.0797);
+  for (const u of [-6.39, 0, 6.39]) {
+    for (const z of [1.18, 5.44]) {
+      if (!u && z < 2) continue;
+      for (let j = -2; j <= 2; j++) front.box(u + j * 1.196, 0.046, z + 1.32, 0.07, 0.1, 2.72, METAL, 1);
+      for (let j = 0; j <= 3; j++) front.box(u, 0.042, z + j * 0.88, 4.84, 0.089, 0.065, METAL, 1);
+      if (!u) continue;
+      // 外推气窗，保留原先半透明的玻璃和门厅。
+      const a = u - 1.16, b = u - 0.04;
+      const corners = [front.at(a, 0.43, z + 0.92), front.at(b, 0.43, z + 0.92),
+        front.at(b, 0.09, z + 1.74), front.at(a, 0.09, z + 1.74)];
+      m.add(corners, [0x7294a2, 7], 1);
+      for (let i = 0; i < 4; i++) m.beam(corners[i], corners[(i + 1) % 4], 0.052, 0.062, METAL, 2);
+    }
+  }
+  m.submit(add);
+}
+
+export function buildTeaching(add, eastOutline) {
   const m = new BuildingMesh('修远教学楼 · 黄墙、铜饰与开敞走道');
   yellowWall(m);
   gallery(m, -202.53, 34.5, 43.01, 8, east + 0.0074, true);
   gallery(m, -203.58, 103.07, 32.44, 6, east + 0.0063, false);
   m.submit(add);
   hongyuan(add);
+  fourthZone(add);
+  eastClassrooms(add, eastOutline);
 }

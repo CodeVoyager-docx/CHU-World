@@ -1,3 +1,4 @@
+import { inCommunityPlaza } from '../constants.js';
 import { alignPairLayout } from './dormLayout.js';
 
 export const MUSEUM = Object.freeze({ front: 678.72, entrance: -92.89, college: 648.7 });
@@ -187,7 +188,8 @@ export function alignForecourtTrees(spec) {
 }
 
 // 广场净空。原来三棵垂柳落在树蕙园餐厅步行中轴线上。
-export function treeOnForecourt(x, y) {
+export function omitTree(x, y) {
+  if (inCommunityPlaza(x, y) || Math.hypot(x - 477.60, y - 39.99) < 1.2) return true;
   if (x > 502 && x < 515 && y > 27 && y < 40) return true;
   if (x > 620 && x < 810 && y > 173 && y < 345) {
     const dx = x - STADIUM.x, dy = y - STADIUM.y;

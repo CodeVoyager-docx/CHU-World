@@ -75,18 +75,18 @@ export const FLOOR_1F_POLYGONS = Object.freeze({
   ]),
 });
 
-// 实测自 geo*.bin.gz 12 栋教学楼首层真实玻璃大门 / 门厅入口坐标（替代原包围盒南边中点误投窗户）
+// 从 geo*.bin.gz 定位首层入口。玻璃双扇门半宽约 0.86 米，明远 E 沿用开放门厅。
 const VERIFIED_TEACHING_MAIN_DOORS = {
   WMA: { x: -200.5, y: -68.0, label: '南正门' },
-  WMB: { x: -272.1, y: -138.0, label: '南正门' },
-  WMC: { x: -210.4, y: -206.0, label: '南正门' },
+  WMB: { x: -272.08, y: -138.0, label: '南正门' },
+  WMC: { x: -210.36, y: -206.0, label: '南正门' },
   WMD: { x: -66.4, y: -48.0, label: '北正门' },
   WME: { x: -69.2, y: -204.6, label: '南正门' },
-  WX1: { x: -199.6, y: 136.0, label: '南正门' },
-  WX2: { x: -196.23, y: 87.36, halfW: 0.85, label: '东正门' },
-  WX3: { x: -202.8, y: 42.6, label: '东正门' },
-  WX4: { x: -139.6, y: 139.2, label: '东正门' },
-  WH2: { x: -471.1, y: -180.1, label: '东正门' },
+  WX1: { x: -199.65, y: 136.0, label: '南正门' },
+  WX2: { x: -196.23, y: 87.36, label: '东正门' },
+  WX3: { x: -202.8, y: 42.56, label: '东正门' },
+  WX4: { x: -139.6, y: 139.26, label: '东正门' },
+  WH2: { x: -471.1, y: -180.15, label: '东正门' },
   WT: { x: 107.2, y: 6.1, label: '南正门' },
 };
 
@@ -373,6 +373,8 @@ export class IndoorManager {
       addShopDoor('grass-jelly', '悸动烧仙草正门', false, 406.24, 349.15, inYawEast);
       addShopDoor('south-door', '2号楼南门', false, 409.52, 321.05, -0.44);
     } else {
+      const verifiedMain = VERIFIED_TEACHING_MAIN_DOORS[site.id];
+      const glassEntry = Boolean(verifiedMain && site.id !== 'WME');
       const isDining = /^FOOD/.test(site.id);
       const mainHalfW = isDining ? 6.0 : 4.2;
       const sideHalfW = isDining ? 4.8 : 3.4;
@@ -432,14 +434,16 @@ export class IndoorManager {
         addDoor(suffix, label, isMain, outX, outY, 0, inYaw, halfW, {
           inX, inY, lineX: edge.x, lineY: edge.y, enterHalfW,
           outsideTol: 0.22, insideTol: 0.95,
+          ...(isMain && glassEntry && {
+            inZ: 0.31, outsideTol: 0, exemptHalfW: 0.85, exemptHalfD: 0.72, seamlessInPlace: true,
+          }),
           spawnX, spawnY, returnX, returnY, halfD, exitHalfD,
         });
         return true;
       };
 
-      const verifiedMain = VERIFIED_TEACHING_MAIN_DOORS[site.id];
       const southOk = verifiedMain
-        ? addPolygonSnappedDoor('main', verifiedMain.label, true, verifiedMain.x, verifiedMain.y, verifiedMain.halfW ?? mainHalfW, 1.9, 1.95)
+        ? addPolygonSnappedDoor('main', verifiedMain.label, true, verifiedMain.x, verifiedMain.y, glassEntry ? 0.85 : mainHalfW, 1.9, 1.95)
         : addPolygonSnappedDoor('south', '南正门', true, cx, b.minY - 0.5, mainHalfW, 1.9, 1.95);
       if (!southOk && Array.isArray(site.outside) && site.outside.length >= 2) {
         const ox = Number(site.outside[0]);

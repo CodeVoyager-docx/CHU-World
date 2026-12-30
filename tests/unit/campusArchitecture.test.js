@@ -54,6 +54,43 @@ describe('建筑、地图与通行共用校准数据', () => {
     expect(index.search('公路交通博物馆')[0].key).toBe('B255892814');
   });
 
+  it('明远分区与图文教室可搜索，双扇门仅允许从玻璃门口原地进入', () => {
+    for (const [query, id] of [['明远一区', 'WMA'], ['明远2区', 'WMB'], ['明远教学楼三区', 'WMC'],
+      ['WM4区', 'WMD'], ['图书馆东侧楼', 'WT'], ['明远B栋', 'WMB'], ['修远二区', 'WX2'],
+      ['修远4区', 'WX4'], ['鸿远二区', 'WH2']]) {
+      expect(index.search(query)[0]?.key).toBe(id);
+    }
+    for (const id of ['WMA', 'WMB', 'WMC', 'WMD', 'WX1', 'WX2', 'WX3', 'WX4', 'WH2', 'WT']) {
+      const d = doors(id).find(d => d.isMain);
+      const vx = Math.sin(d.inYaw), vy = Math.cos(d.inYaw);
+      const enter = (across, along) => indoor.checkAutoEnter({
+        x: d.lineX + vy * across + vx * along, y: d.lineY - vx * across + vy * along,
+        z: 0.31, vx, vy,
+      }, 1);
+      expect(enter(0, -0.12), id).toBeNull();
+      expect(enter(0.42, 0.02)?.siteId, id).toBe(id);
+      expect(enter(1.25, 0.02), id).toBeNull();
+      expect(d.seamlessInPlace, id).toBe(true);
+      expect(d.exemptHalfW, id).toBeLessThanOrEqual(0.86);
+    }
+  });
+
+  it('树蕙园中轴线无残留树影，离线资源表与实际阴影图一致', () => {
+    const manifest = JSON.parse(bytes('manifest.json'));
+    const name = manifest.binary.occl;
+    const packed = bytes(name);
+    expect(packed.byteLength).toBe(manifest.sizes[name]);
+    const map = gunzipSync(packed);
+    const { size: [width, height], v: [ox, oy, scale] } = meta.shadow;
+    expect(map.byteLength).toBe(2 * width * height);
+    for (const [x, y] of [[501, 44], [505, 38], [510, 33]]) {
+      const pixel = Math.floor((x - ox) * scale) + width * Math.floor((y - oy) * scale);
+      const z = map.readUInt16LE(2 * pixel) / 128;
+      expect(z).toBeGreaterThan(0);
+      expect(z).toBeLessThan(0.5);
+    }
+  });
+
   it('23 号两座和共享门厅是建筑，西侧院落不再被旧地块填满', () => {
     const built = (x, y) => index.mapModel.buildingPolys.some(poly => pointInPolygon(x, y, poly));
     expect(built(568, 326) && built(568, 376) && built(585, 350)).toBe(true);
@@ -88,6 +125,7 @@ describe('建筑、地图与通行共用校准数据', () => {
 
   it('朝晖 14、15 号的门线、房间、寝具与空调外机都跟随首层开间', () => {
     expect(index.search('14号宿舍')[0].key).toBe('D14');
+    expect(index.search('23号公寓').slice(0, 2).map(item => item.key)).toEqual(['D23A', 'D23B']);
     expect(index.search('15号楼')[0].key).toBe('D15');
     expect(index.search('东门')[0].key).toBe('GEAST');
     expect(index.search('乾健游泳馆')[0].key).toBe('SWIM');
@@ -152,9 +190,11 @@ describe('真实几何与分级索引', () => {
       let max = 0;
       for (let i = 0; i < xyz.length; i += 3) max = Math.max(max, Math.hypot(xyz[i], xyz[i + 1], xyz[i + 2]));
       expect(max).toBeLessThanOrEqual(spec.r + 1e-4);
-    }, items);
+    }, meta);
     const dorms = specs.filter(s => s.name.includes('楼梯间分格')).flatMap(s => s.t);
     expect(dorms).toHaveLength(13);
+    expect(specs.filter(s => s.name.startsWith('明远 '))).toHaveLength(4);
+    expect(signs.map(s => s.text).join('')).toContain('B明远教学楼C明远教学楼D明远教学楼');
     expect(signs.filter(s => s.round).map(s => s.text).sort().join('')).toBe('123456789');
     expect(signs.map(s => s.text).join('')).toContain('享受乐趣增强体质健全人格锤炼意志');
     expect(signs.every(s => s.quad.length === 4 && s.quad.flat().every(Number.isFinite))).toBe(true);
@@ -162,7 +202,8 @@ describe('真实几何与分级索引', () => {
 
   it('实际压缩块裁剪后每级索引有效，天行健屋面不突出商业街正立面', () => {
     const names = new Set(['阶形东 · east 2 · 首层', '乾健体育馆 · 斜撑外墙与钢桁架',
-      '校门 · 东门北侧四窗石材门房与题字', '逸夫图书馆 · 弧形主楼', '北辰楼 · 主楼及基座', '长安文化艺术中心 · 环形门厅',
+      '树蕙园 · 林下环凳、树池与绿篱', 'WMB · 外墙与屋面', 'WMC · 外墙与屋面', 'WMD · 外墙与屋面',
+      'WX2 · 外墙与屋面', 'WX4 · 外墙与屋面', '校门 · 东门北侧四窗石材门房与题字', '逸夫图书馆 · 弧形主楼', '北辰楼 · 主楼及基座', '长安文化艺术中心 · 环形门厅',
       '树蕙园 · 立面', '天行健餐厅 · 立面', '天行健餐厅 · 屋面风道', '朝晖体育场 · 田径场与看台']);
     let first = 0;
     for (const { file, last } of JSON.parse(bytes('manifest.json')).geo) {
@@ -173,6 +214,17 @@ describe('真实几何与分级索引', () => {
           const original = s.name === '阶形东 · east 2 · 首层' ? buffers[0].slice() : null;
           const mesh = alignBuilding(s, ...buffers);
           checkMesh(...mesh);
+          if (s.name === '树蕙园 · 林下环凳、树池与绿篱') {
+            const [spec, xyz, , ind] = mesh;
+            let wells = 0;
+            for (let j = 0; j < ind.length; j += 3) {
+              const mid = axis => spec.c[axis] + (xyz[ind[j] * 3 + axis] +
+                xyz[ind[j + 1] * 3 + axis] + xyz[ind[j + 2] * 3 + axis]) / 3;
+              if (mid(0) > 503 && mid(0) < 514 && mid(1) > 27.5 && mid(1) < 40) wells++;
+            }
+            expect(wells).toBe(0);
+            expect(ind.length).toBeGreaterThan(0);
+          }
           if (original) {
             const [, xyz, , ind] = mesh;
             let shifted = 0, warped = 0;

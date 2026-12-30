@@ -656,6 +656,8 @@ async function run() {
   // 从真实门外步行穿过门槛再原路退出，覆盖抬高门廊、弧形中庭、斜向玻璃墙。
   for (const [id, distance, floorCount, inside = 2.1] of [
     ['ART', 10, 1], ['SVC', 8, 3], ['FOOD4', 6, 2],
+    ['WMA', 5, 5], ['WMB', 5, 5], ['WMC', 5, 5], ['WMD', 6, 5], ['WT', 5, 2],
+    ['WX1', 5, 4], ['WX2', 5, 5], ['WX3', 5, 4], ['WX4', 5, 4], ['WH2', 5, 5],
     ['D14', 10, 6, 8.65], ['D15', 10, 6, 8.65], ['GYM', 7, 1, 2.7], ['SWIM', 7, 1, 2.7],
   ]) {
     const door = await page.evaluate(([id, distance]) => {
@@ -669,6 +671,7 @@ async function run() {
     await sleep(160);
     const along = ([x, y]) => (x - door.lineX) * Math.sin(door.inYaw) + (y - door.lineY) * Math.cos(door.inYaw);
     const entry = await walkCorridorUntil(s => s.indoorBuilding === id && along(s.position) > inside, id + ' 步行进门', 7500);
+    check(along(entry.position) < inside + 2, id + ' 进门后不应跳到楼内远处', String(along(entry.position)));
     check(entry.position[2] > 0 && entry.position[2] <= door.inZ + 0.25, id + ' 进门高度异常', String(entry.position[2]));
     const levels = await page.evaluate(() => window.__CHUWorld.getFloorList().length);
     check(levels === floorCount, id + ' 可达楼层数量异常', String(levels));
@@ -680,7 +683,7 @@ async function run() {
       await page.keyboard.up('s');
     }
   }
-  pass('实景校准 · 艺术中心、师生服务大厅、天行健、朝晖 14/15 号和乾健两馆步行往返及楼层通过');
+  pass('实景校准 · 教学楼 10 处正门、艺术中心、师生服务大厅、天行健、朝晖 14/15 号和乾健两馆步行往返及楼层通过');
 
   // 覆盖有实际高差的通道。外梯上下均需到达终点，梯底必须能走通，东门出入不能碰到新雨棚。
   for (const [label, x, y, z, yaw, distance, height] of [

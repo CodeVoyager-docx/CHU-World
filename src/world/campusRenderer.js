@@ -9,11 +9,11 @@
  */
 import { alignBuilding, buildArchitecture } from './architecture/campus.js';
 import { makeSignMesh } from './architecture/signs.js';
-import { treeOnForecourt } from './architecture/layout.js';
+import { omitTree } from './architecture/layout.js';
 import { planBikeClearance, xiuyuanParking } from './bikeClearance.js';
 import * as THREE from 'three';
 import { ByteProgressMeter, decodeChunk } from './assetLoader.js';
-import { BIKE_STATIONS, inCommunityPlaza } from './constants.js';
+import { BIKE_STATIONS } from './constants.js';
 import { BvhWorldCollider } from '../physics/bvhCollider.js';
 import {
   carveCanteenStructures,
@@ -1187,7 +1187,7 @@ export class CampusRenderer {
       await Promise.allSettled(workerPromises);
     }
     if (first !== this.meta.items.length) throw new Error('场景分块未完整加载');
-    const signs = buildArchitecture((...args) => this._addSpec(...args), this.meta.items);
+    const signs = buildArchitecture((...args) => this._addSpec(...args), this.meta);
     this.architectureSigns = makeSignMesh(signs);
     if (this.architectureSigns) this.scene.add(this.architectureSigns);
     this._buildTreeDeck();
@@ -1685,7 +1685,7 @@ export class CampusRenderer {
         continue;
       }
       // Round 9 Stage 2 (#5)：剔除挡在树蕙园西南外部楼梯口底部的银杏树 [606] ti=794（渲染、树冠卡、树干碰撞同步移除）
-      if (spec.g === 'leaves' && (inCommunityPlaza(px, py) || treeOnForecourt(px, py) || Math.hypot(px - 477.60, py - 39.99) < 1.2)) {
+      if (spec.g === 'leaves' && omitTree(px, py)) {
         continue;
       }
 

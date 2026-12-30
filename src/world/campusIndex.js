@@ -582,10 +582,14 @@ export function buildCampusIndex(meta) {
       const scored = [];
       // 去掉间隔号后「乾健游泳馆」与「乾健 · 游泳馆」相同，优先返回原文精确匹配的地点。
       const exact = String(query).trim();
+      // 按楼号搜索时将整栋宿舍排在同名的室内视点之前，保留 A、B 两座。
+      const dorm = /^(\d{1,2})号(?:宿舍楼?|公寓|楼)$/.exec(q);
       for (const item of searchItems) {
         const name = norm(item.name);
         let score = 0;
         if (name === q) score = item.name === exact ? 1001 : 1000;
+        else if (dorm && item.type === 'site' && /^D\d+[AB]?$/.test(item.key) &&
+          Number.parseInt(item.key.slice(1), 10) === Number(dorm[1])) score = 920;
         else if (name.startsWith(q)) score = 850 - Math.min(100, name.length - q.length);
         else if (name.includes(q)) score = 700 - name.indexOf(q);
         else {
@@ -627,6 +631,16 @@ export function buildCampusIndex(meta) {
 
 function buildAliases(site, styles, roomRows) {
   const aliases = [site.name, site.id, site.group, site.note];
+  if (/^(WM[A-D]|WX[1-4]|WH[12])$/.test(site.id)) {
+    const stem = site.name.slice(0, 2);
+    const code = site.id.slice(0, 2);
+    const zone = code === 'WM' ? 'ABCD'.indexOf(site.id[2]) + 1 : Number(site.id[2]);
+    for (const n of ['一二三四'[zone - 1], zone]) {
+      aliases.push(stem + n + '区', stem + '教学楼' + n + '区', code + n + '区');
+    }
+  }
+  if (/^WM[A-E]$/.test(site.id)) aliases.push('明远' + site.id[2] + '栋');
+  if (site.id === 'WT') aliases.push('图书馆东侧楼', '图书馆教学楼', '图文楼');
   if (site.id === 'ART') aliases.push('大学生活动中心', '大活', '文化艺术中心');
   if (site.id === 'B255892814') aliases.push('公路交通博物馆', '交通博物馆');
   if (site.id === 'SVC') aliases.push('一站式服务大厅', '办事大厅');

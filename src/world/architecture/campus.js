@@ -6,6 +6,7 @@ import { alignPairRooms, buildEastPair, keepGroundFace, keepPairRoof, moveGround
 import { HALL, alignForecourtTrees, alignStallInstances } from './layout.js';
 import { alignCourt, buildStadium, retainStadiumFace, shapeMembrane } from './stadium.js';
 import { buildLibrary, retainLibraryFace } from './library.js';
+import { buildMingyuan, mingyuanFilter } from './mingyuan.js';
 import { buildMuseumCourt, keepCollege, keepMuseum, placeMuseumTitle } from './museum.js';
 import { buildResearch, keepRoadCollege, moveLab } from './research.js';
 import { alignResidence, buildResidences, hasStairTower, retainResidenceFace } from './residences.js';
@@ -67,6 +68,12 @@ export function alignBuilding(spec, xyz, colors, ind) {
     placeMuseumTitle(spec.c, xyz, colors, museum);
     return filterFaces(spec, xyz, colors, ind, museum ? keepMuseum : keepCollege);
   }
+  if (/^WM[BCD] · 外墙与屋面$/.test(spec.name)) {
+    return filterFaces(spec, xyz, colors, ind, mingyuanFilter(spec.name));
+  }
+  if (spec.name === 'WX4 · 外墙与屋面') {
+    return filterFaces(spec, xyz, colors, ind, rgb => rgb !== 0x276ac5);
+  }
   if (spec.name === 'WX2 · 外墙与屋面') {
     return filterFaces(spec, xyz, colors, ind, keepXiuyuan);
   }
@@ -84,6 +91,11 @@ export function alignBuilding(spec, xyz, colors, ind) {
   }
   if (spec.name === '逸夫图书馆 · 弧形主楼') {
     return filterFaces(spec, xyz, colors, ind, retainLibraryFace);
+  }
+  if (spec.name === '树蕙园 · 林下环凳、树池与绿篱') {
+    // 步行中轴的三棵柳树已撤，原来与它们分开存储的圆树池也要裁去。
+    return filterFaces(spec, xyz, colors, ind, (rgb, material, x, y) =>
+      x < 502.8 || x > 514.4 || y < 27.2 || y > 40.2);
   }
   if (spec.name === '树蕙园 · 立面') {
     return filterFaces(spec, xyz, colors, ind, retainDiningFace);
@@ -129,7 +141,8 @@ export function alignBuilding(spec, xyz, colors, ind) {
   return [spec, xyz, colors, ind];
 }
 
-export function buildArchitecture(add, items = []) {
+export function buildArchitecture(add, { items, data }) {
+  const outline = id => data.features.find(f => f.id === data.info[id]?.osmid)?.geometry.coordinates[0];
   const signs = [];
   buildServiceHall(add);
   buildArtsCentre(add);
@@ -140,7 +153,8 @@ export function buildArchitecture(add, items = []) {
   buildLibrary(add);
   buildBeichen(add);
   buildEastGate(add, signs);
-  buildTeaching(add);
+  buildTeaching(add, outline('WT'));
+  buildMingyuan(add, signs, outline('WMA'));
   buildResearch(add);
   buildResidences(add, items);
   buildEastPair(add, items);
