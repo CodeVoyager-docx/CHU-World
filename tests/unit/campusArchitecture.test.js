@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { pointInPolygon } from '../../src/physics/collision.js';
+import { createCollisionWorld, pointInPolygon } from '../../src/physics/collision.js';
 import { decodeChunk } from '../../src/world/assetLoader.js';
 import { buildCampusIndex } from '../../src/world/campusIndex.js';
 import { IndoorManager } from '../../src/world/indoorManager.js';
@@ -73,6 +73,44 @@ describe('建筑、地图与通行共用校准数据', () => {
       expect(d.seamlessInPlace, id).toBe(true);
       expect(d.exemptHalfW, id).toBeLessThanOrEqual(0.86);
     }
+  });
+
+  it('地图传送落在真实正门的朝外轴线上，体育场和南门看向正立面', () => {
+    const world = createCollisionWorld(data);
+    const im = new IndoorManager(null, index, world);
+    const ids = ['ART', 'SVC', 'LIB', 'ROAD', 'GYM', 'SWIM', 'FOOD1', 'FOOD2', 'FOOD3', 'FOOD4',
+      'WMA', 'WMB', 'WMC', 'WMD', 'WME', 'WX1', 'WX2', 'WX3', 'WX4', 'WH1', 'WH2', 'WT',
+      'D14', 'D15', 'D21A', 'D21B', 'D23A', 'D23B'];
+    for (const id of ids) {
+      const d = im.getEntranceBySiteId(id);
+      const spot = im.getMapArrival(id);
+      expect(spot, id).not.toBeNull();
+      const dx = d.lineX - spot.x, dy = d.lineY - spot.y;
+      expect(spot.facingYaw, id).toBe(d.inYaw);
+      expect(dx * Math.cos(d.inYaw) - dy * Math.sin(d.inYaw), id).toBeCloseTo(0, 4);
+      expect(dx * Math.sin(d.inYaw) + dy * Math.cos(d.inYaw), id).toBeGreaterThanOrEqual(2.5);
+      expect(Math.hypot(dx, dy), id).toBeLessThan(15);
+      expect(world.isSafe(spot.x, spot.y, 1.8), id).toBe(true);
+    }
+    for (const id of ['EAST', 'SOUTH']) {
+      const spot = world.findSafeEntranceForSite(index.byId.get(id), 1.8);
+      expect(spot.source).toBe('outside');
+      expect(world.isSafe(spot.x, spot.y, 1.8)).toBe(true);
+    }
+  });
+
+  it('传送落点被灌木或单车占据时沿轴线重选，全部受阻后回退到校道', () => {
+    const world = createCollisionWorld(data);
+    const im = new IndoorManager(null, index, world);
+    const first = im.getMapArrival('SVC');
+    const door = im.getEntranceBySiteId('SVC');
+    const distance = p => Math.hypot(p.x - door.lineX, p.y - door.lineY);
+    world.setObstacle('shrub', first.x, first.y, 0.42, true, 'bush');
+    const second = im.getMapArrival('SVC');
+    expect(distance(second)).toBeLessThan(distance(first) - 2);
+    world.setObstacle('bike', second.x, second.y, 16, true, 'bike');
+    expect(im.getMapArrival('SVC')).toBeNull();
+    expect(im.getMapArrival('D11')).toBeNull();
   });
 
   it('树蕙园中轴线无残留树影，离线资源表与实际阴影图一致', () => {

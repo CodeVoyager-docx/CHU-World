@@ -653,6 +653,21 @@ async function run() {
   await waitState(s => s.mode === 'roam', { label: '正门进出瑞幸' });
   pass('Stage 2 · 校庆搜索、瑞幸进店与点单通过');
 
+  // 传送与步行共用真实门线，楼层中心、偏门、周边道路均不能替代可达的主入口。
+  const arrivals = await page.evaluate(ids => ids.map(id => {
+    const api = window.__CHUWorld;
+    const door = api.getEntrance(id);
+    const ok = api.teleportTo(door.outX, door.outY, id, { siteId: id, instant: true });
+    const { position: [x, y], yaw } = api.getState();
+    const dx = door.lineX - x, dy = door.lineY - y;
+    return { id, ok, side: dx * Math.cos(yaw) - dy * Math.sin(yaw), ahead: dx * Math.sin(yaw) + dy * Math.cos(yaw) };
+  }), ['ART', 'SVC', 'FOOD1', 'WMB', 'WX2', 'LIB', 'GYM', 'ROAD', 'D14', 'D23B']);
+  for (const a of arrivals) {
+    check(a.ok && Math.abs(a.side) < 0.08 && a.ahead > 2.4 && a.ahead < 15,
+      a.id + ' 地图传送未正对入口', JSON.stringify(a));
+  }
+  pass('实景校准 · 大地图落点正对建筑主门，保留安全退距');
+
   // 从真实门外步行穿过门槛再原路退出，覆盖抬高门廊、弧形中庭、斜向玻璃墙。
   for (const [id, distance, floorCount, inside = 2.1] of [
     ['ART', 10, 1], ['SVC', 8, 3], ['FOOD4', 6, 2],

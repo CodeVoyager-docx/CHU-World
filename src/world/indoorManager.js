@@ -90,6 +90,16 @@ const VERIFIED_TEACHING_MAIN_DOORS = {
   WT: { x: 107.2, y: 6.1, label: '南正门' },
 };
 
+// 地图传送在门轴上从门槛向外退的距离（米）。窄人行道留在门阶前，
+// 广场和退台门厅多退几米。图书馆避开南广场校庆雕塑，落在大台阶下段。
+const APPROACH_METRES = Object.freeze({
+  ART: 11, SVC: 13, LIB: 14.2, ROAD: 2.75, GYM: 10, SWIM: 9,
+  FOOD1: 14, FOOD2: 8, FOOD3: 8, FOOD4: 6,
+  WMA: 3.15, WMB: 3.65, WMC: 3.15, WMD: 4, WME: 7,
+  WX1: 3.6, WX2: 10, WX3: 4, WX4: 8, WH1: 8, WH2: 3.4, WT: 4,
+  D14: 9, D15: 9, D21A: 8, D21B: 8, D23A: 8, D23B: 8,
+});
+
 function makeCenterBoxPoly(x, y, hx = 4.2, hy = 4.2) {
   return [[[x - hx, y - hy], [x + hx, y - hy], [x + hx, y + hy], [x - hx, y + hy]]];
 }
@@ -902,6 +912,24 @@ export class IndoorManager {
     }
     const floors = [...byLevel.values()].sort((a, b) => a.level - b.level);
     return { site, floors, defaultIndex: 0, stops: access.stops };
+  }
+
+  // 仅处理已复核的主门。临时障碍占道时先沿同一条步道靠近门厅，
+  // 若无安全位置则交由原来的校道查找处理，不改变 Esc 的返回点。
+  getMapArrival(siteId, margin = 1.8) {
+    const distance = APPROACH_METRES[siteId];
+    if (!Number.isFinite(distance) || !this.collision) return null;
+    const door = this.getEntranceBySiteId(siteId);
+    if (!door?.isMain || !this._isVerifiedDoor(door)) return null;
+    const { lineX, lineY, inYaw } = door;
+    const dx = Math.sin(inYaw), dy = Math.cos(inYaw);
+    for (let d = distance; d >= 2.5; d -= 0.75) {
+      const x = lineX - dx * d, y = lineY - dy * d;
+      if (this.collision.isSafe(x, y, margin, { checkBushes: true, checkBikes: true })) {
+        return { x, y, facingYaw: inYaw, source: 'door' };
+      }
+    }
+    return null;
   }
 
   getEntranceBySiteId(siteId) {

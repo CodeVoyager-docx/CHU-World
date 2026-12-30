@@ -127,7 +127,11 @@ export function alignCampusLayout(data) {
   if (data.info?.GEAST) {
     data.info.GEAST.note = '东门北侧是四窗门房，朝校内的一面有红门和挑檐。南侧雨棚、闸机、过街线及东侧题字对照现场实拍，尺度与设备为示意。';
   }
+  if (data.info?.SOUTH) data.info.SOUTH.outside = [2.5, -268, 1.8];
   if (data.info?.EAST) {
+    // 西看台 1 号门前。沿体育场短轴退至红色步道外缘。
+    const { x, y, yaw } = STADIUM;
+    data.info.EAST.outside = [x - 96.5 * Math.cos(yaw), y - 96.5 * Math.sin(yaw), 1.8];
     data.info.EAST.note = '朝晖体育场。西看台门号、膜结构、东看台分色座椅与外梯参考现场照片。看台后方羽毛球网和乒乓球桌数量按空间估计。';
   }
   if (data.info?.ROAD) {

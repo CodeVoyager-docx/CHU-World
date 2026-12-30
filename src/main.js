@@ -1796,7 +1796,7 @@ function teleportTo({ x, y, yaw, label = '安全落点', siteId = null, instant 
   if (siteId) {
     const site = index.byId.get(siteId);
     if (site) {
-      safe = collision.findSafeEntranceForSite(site, 1.8);
+      safe = indoorManager?.getMapArrival(siteId, 1.8) ?? collision.findSafeEntranceForSite(site, 1.8);
       if (safe?.facingYaw != null) facingYaw = safe.facingYaw;
     }
   }
