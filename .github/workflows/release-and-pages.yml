@@ -6,6 +6,8 @@ name: Release Offline HTML and Deploy Pages
     paths-ignore:
       - '**.md'
       - '微调修复与优化/**'
+      - '已完成的bug和优化/**'
+      - '未完成的bug与优化/**'
   workflow_dispatch:
 
 permissions:
