@@ -1,0 +1,22 @@
+{
+  "sha256": "bf0bb09036009c501a59dd8ffe53d784d44ccbc36bd0dcd9499593c10278d696",
+  "size": 55531149,
+  "chunks": [
+    {
+      "file": "part0.bin",
+      "size": 13882788
+    },
+    {
+      "file": "part1.bin",
+      "size": 13882788
+    },
+    {
+      "file": "part2.bin",
+      "size": 13882788
+    },
+    {
+      "file": "part3.bin",
+      "size": 13882785
+    }
+  ]
+}
