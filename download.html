@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CHU-World 离线版下载（国内免梯子高速通道）</title>
+    <style>
+      * { box-sizing: border-box; }
+      body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif; background: linear-gradient(135deg, #e8f3fb, #f4f8fc); color: #172b44; }
+      .card { width: 100%; max-width: 560px; background: #fff; border-radius: 20px; padding: 28px; box-shadow: 0 14px 40px rgba(25, 65, 110, .12); text-align: left; }
+      h1 { margin: 0 0 8px; font-size: 22px; }
+      .sub { margin: 0 0 18px; font-size: 13px; color: #56687d; line-height: 1.6; }
+      .download-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+      .download-item { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; background: #f6f9fd; border: 1px solid #e2ecf7; transition: border-color .15s ease, background .15s ease; }
+      .download-item:hover { background: #eef5ff; border-color: #bdd6fb; }
+      .download-num { flex: 0 0 auto; width: 22px; height: 22px; border-radius: 6px; background: #1677ff; color: #fff; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-top: 1px; }
+      .download-body { flex: 1 1 auto; min-width: 0; text-align: left; }
+      .download-link { display: inline-block; color: #1259c3; font-size: 14.5px; font-weight: 600; text-decoration: none; line-height: 1.45; word-break: break-word; }
+      .download-link:hover { text-decoration: underline; }
+      .download-desc { display: block; margin-top: 2px; font-size: 12px; color: #64748b; line-height: 1.5; }
+      .cdn-panel { margin-top: 16px; padding: 14px; border-radius: 12px; background: #f8fbff; border: 1px solid #dce9fa; }
+      .cdn-panel[hidden] { display: none; }
+      .bar-wrap { height: 10px; border-radius: 99px; background: #e8eef6; overflow: hidden; }
+      .bar { height: 100%; width: 0%; background: linear-gradient(90deg, #17a4ff, #1677ff); transition: width .2s ease; }
+      .row { display: flex; justify-content: space-between; font-size: 12.5px; color: #40556e; margin-top: 8px; font-variant-numeric: tabular-nums; }
+      #status { margin: 10px 0 12px; font-size: 13px; color: #1f3b5c; line-height: 1.55; min-height: 20px; }
+      #status.err { color: #b42318; font-weight: 600; }
+      #status.ok { color: #157347; font-weight: 600; }
+      .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+      .btn { display: inline-flex; justify-content: center; align-items: center; text-decoration: none; text-align: center; border: 0; border-radius: 10px; padding: 9px 14px; font-size: 13.5px; font-weight: 600; cursor: pointer; }
+      .btn-primary { background: #1677ff; color: #fff; }
+      .btn-primary:hover { background: #0f66e0; }
+      .btn-secondary { background: #eef4fc; color: #1b4f91; }
+      .btn-secondary:hover { background: #dfeaf8; }
+      .tips { margin: 18px 0 0; padding-top: 14px; border-top: 1px solid #e8eef5; font-size: 12px; color: #7b8a9b; line-height: 1.6; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <h1>CHU-World 离线单文件下载</h1>
+      <p class="sub">请选择下方任意一条通道下载完整离线版 <b>CHU-World.html</b>（下载后双击即可离线畅玩）：</p>
+      <ol class="download-list">
+        <li class="download-item">
+          <span class="download-num">1</span>
+          <div class="download-body">
+            <a class="download-link" id="link-github-direct" href="https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html">GitHub 官方直链下载（需要梯子）</a>
+            <span class="download-desc">GitHub Release 原版直链，已开启代理/梯子时最稳最快</span>
+          </div>
+        </li>
+        <li class="download-item">
+          <span class="download-num">2</span>
+          <div class="download-body">
+            <a class="download-link" id="link-china-cdn" href="#cdn-download">国内直连高速下载（免梯子 · jsDelivr 多节点推荐）</a>
+            <span class="download-desc">点击立即通过国内可直连的 jsDelivr 多节点并行拉取并校验生成 CHU-World.html</span>
+          </div>
+        </li>
+        <li class="download-item">
+          <span class="download-num">3</span>
+          <div class="download-body">
+            <a class="download-link" id="link-china-mirror" href="https://ghproxy.net/https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html">国内直连加速镜像（免梯子 · ghproxy.net 备用）</a>
+            <span class="download-desc">国内第三方 GitHub Release 加速直链，适合浏览器直接下载</span>
+          </div>
+        </li>
+      </ol>
+      <div class="cdn-panel" id="cdn-panel" hidden>
+        <div class="bar-wrap"><div class="bar" id="bar"></div></div>
+        <div class="row"><span id="meta">准备开始下载…</span><span id="pct">0%</span></div>
+        <div id="status">正在连接国内可直连的 CDN 节点…</div>
+        <div class="actions">
+          <a class="btn btn-primary" id="save-btn" href="#" download="CHU-World.html" style="display:none">点击保存 CHU-World.html 到本地</a>
+          <button class="btn btn-secondary" id="start-btn" type="button">重新下载</button>
+        </div>
+      </div>
+      <p class="tips">下载完成后将 <b>CHU-World.html</b> 保存到本地，右键用 Chrome 或 Edge 浏览器打开即可离线游玩。Mac 用户不建议使用 Safari。</p>
+    </main>
+    <script>
+      (function () {
+        var CONFIG = {"repo":"CodeVoyager-docx/CHU-World","commit":"b707b711d236aebe4bd0b0807ac8ba50ae46fc67","size":55531149,"sha256":"bf0bb09036009c501a59dd8ffe53d784d44ccbc36bd0dcd9499593c10278d696","cdns":["https://gcore.jsdelivr.net/gh","https://fastly.jsdelivr.net/gh","https://testingcf.jsdelivr.net/gh"],"stallTimeoutMs":20000,"releaseDirectUrl":"https://github.com/CodeVoyager-docx/CHU-World/releases/download/latest/CHU-World.html","chunks":[{"file":"part0.bin","size":13882788},{"file":"part1.bin","size":13882788},{"file":"part2.bin","size":13882788},{"file":"part3.bin","size":13882785}]};
+        var panelEl = document.getElementById('cdn-panel');
+        var cdnLink = document.getElementById('link-china-cdn');
+        var barEl = document.getElementById('bar');
+        var pctEl = document.getElementById('pct');
+        var metaEl = document.getElementById('meta');
+        var statusEl = document.getElementById('status');
+        var saveBtn = document.getElementById('save-btn');
+        var startBtn = document.getElementById('start-btn');
+        var currentRun = 0;
+
+        function fmtMB(n) { return (n / 1048576).toFixed(1) + ' MB'; }
+        function setStatus(text, cls) {
+          statusEl.textContent = text;
+          statusEl.className = cls || '';
+        }
+
+        async function fetchChunkWithFailover(chunkIndex, fileName, expectedSize, onBytes) {
+          var lastErr = null;
+          var maxAttempts = CONFIG.cdns.length + 2;
+          for (var attempt = 0; attempt < maxAttempts; attempt++) {
+            var cdnBase = CONFIG.cdns[(chunkIndex + attempt) % CONFIG.cdns.length];
+            var url = cdnBase + '/' + CONFIG.repo + '@' + CONFIG.commit + '/' + fileName;
+            var controller = new AbortController();
+            var lastByteAt = Date.now();
+            var stallTimer = setInterval(function () {
+              if (Date.now() - lastByteAt > CONFIG.stallTimeoutMs) controller.abort();
+            }, 500);
+            try {
+              var resp = await fetch(url, { signal: controller.signal, mode: 'cors' });
+              if (!resp.ok) throw new Error('HTTP ' + resp.status);
+              lastByteAt = Date.now();
+              var reader = resp.body && resp.body.getReader ? resp.body.getReader() : null;
+              var bytes;
+              if (reader) {
+                var chunks = [];
+                var got = 0;
+                while (true) {
+                  var step = await reader.read();
+                  if (step.done) break;
+                  if (step.value && step.value.byteLength) {
+                    chunks.push(step.value);
+                    got += step.value.byteLength;
+                    lastByteAt = Date.now();
+                    onBytes(chunkIndex, got);
+                  }
+                }
+                bytes = new Uint8Array(got);
+                var pos = 0;
+                for (var ci = 0; ci < chunks.length; ci++) { bytes.set(chunks[ci], pos); pos += chunks[ci].byteLength; }
+              } else {
+                var ab = await resp.arrayBuffer();
+                bytes = new Uint8Array(ab);
+                onBytes(chunkIndex, bytes.byteLength);
+              }
+              clearInterval(stallTimer);
+              if (bytes.byteLength !== expectedSize) throw new Error('分片字节数不符（' + bytes.byteLength + ' / ' + expectedSize + '）');
+              return bytes;
+            } catch (err) {
+              clearInterval(stallTimer);
+              onBytes(chunkIndex, 0);
+              lastErr = err;
+            }
+          }
+          throw new Error('分片 ' + (chunkIndex + 1) + ' 下载失败：' + (lastErr && lastErr.message ? lastErr.message : '网络中断'));
+        }
+
+        function toHex(buf) {
+          var arr = new Uint8Array(buf), s = '';
+          for (var i = 0; i < arr.length; i++) s += arr[i].toString(16).padStart(2, '0');
+          return s;
+        }
+
+        async function startDownload() {
+          var myRun = ++currentRun;
+          if (panelEl) panelEl.hidden = false;
+          saveBtn.style.display = 'none';
+          barEl.style.width = '0%';
+          pctEl.textContent = '0%';
+          setStatus('正在并行连接多个国内可直连的 jsDelivr 节点下载分片…');
+
+          var total = CONFIG.size;
+          var loadedByChunk = new Array(CONFIG.chunks.length).fill(0);
+          var startAt = Date.now();
+          var timer = setInterval(function () {
+            if (myRun !== currentRun) return;
+            var sum = 0;
+            for (var i = 0; i < loadedByChunk.length; i++) sum += loadedByChunk[i];
+            var ratio = total > 0 ? Math.min(1, sum / total) : 0;
+            var secs = Math.max(1, (Date.now() - startAt) / 1000);
+            var speed = sum / secs;
+            barEl.style.width = (ratio * 100).toFixed(1) + '%';
+            pctEl.textContent = Math.floor(ratio * 100) + '%';
+            metaEl.textContent = fmtMB(sum) + ' / ' + fmtMB(total) + ' · ' + Math.round(speed / 1024) + ' KB/s';
+          }, 250);
+
+          try {
+            var buffers = await Promise.all(CONFIG.chunks.map(function (c, idx) {
+              return fetchChunkWithFailover(idx, c.file, c.size, function (i, got) {
+                if (i >= 0) loadedByChunk[i] = got;
+              });
+            }));
+            if (myRun !== currentRun) return;
+            clearInterval(timer);
+
+            setStatus('分片下载完成，正在合并并校验完整性…');
+            var merged = new Uint8Array(total);
+            var offset = 0;
+            for (var i = 0; i < buffers.length; i++) { merged.set(buffers[i], offset); offset += buffers[i].byteLength; }
+            if (offset !== total) throw new Error('合并后文件大小异常');
+
+            if (window.crypto && crypto.subtle && CONFIG.sha256) {
+              var digest = await crypto.subtle.digest('SHA-256', merged);
+              var hex = toHex(digest);
+              if (hex !== CONFIG.sha256) throw new Error('文件校验值不一致，请重新点击下载');
+            }
+            if (myRun !== currentRun) return;
+
+            var blob = new Blob([merged], { type: 'application/octet-stream' });
+            var blobUrl = URL.createObjectURL(blob);
+            saveBtn.href = blobUrl;
+            saveBtn.style.display = 'inline-flex';
+            var pct100 = '100%';
+            barEl.style.width = pct100;
+            pctEl.textContent = pct100;
+            metaEl.textContent = fmtMB(total) + ' / ' + fmtMB(total);
+            setStatus('已下载并校验完成（SHA-256 一致）！浏览器应已开始保存；若未自动弹出下载，请点击下方蓝色按钮。', 'ok');
+            var a = document.createElement('a');
+            a.href = blobUrl;
+            a.download = 'CHU-World.html';
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          } catch (err) {
+            clearInterval(timer);
+            if (myRun !== currentRun) return;
+            setStatus((err && err.message ? err.message : String(err)) + '。可点击「重新下载」，或改用第 1 / 3 条链接直接下载。', 'err');
+          }
+        }
+
+        if (cdnLink) {
+          cdnLink.addEventListener('click', function (e) {
+            e.preventDefault();
+            startDownload();
+          });
+        }
+        startBtn.addEventListener('click', function () { startDownload(); });
+      })();
+    </script>
+  </body>
+</html>
