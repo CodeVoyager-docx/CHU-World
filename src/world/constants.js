@@ -61,7 +61,7 @@ export function luckinPoint(u, v, z) {
 
 export const ANNIVERSARIES = [
   { name: '逸夫图书馆南广场', x: -1, y: 61.5, z: 0.105, angle: 0 },
-  { name: '公路学院草坪', x: -994, y: -23, z: 0.021, angle: Math.PI / 2 },
+  { name: '公路学院草坪', x: -983, y: -23, z: 0.021, angle: Math.PI / 2 },
   { name: '南校门迎宾广场', x: 11.5, y: -222, z: 0.178, angle: 0 },
   { name: '1951 商业街南侧', x: 458.1, y: 256, z: 0.021, angle: 0.44 },
 ];
@@ -88,7 +88,7 @@ export const BIKE_STATIONS = Object.freeze([
   { id: 'st11', name: '朝晖园宿舍主路', x: 442.0, y: 130.0, bikes: 2, short: '朝晖园' },
   { id: 'st12', name: '1951 商业街南口', x: 422.0, y: 268.0, bikes: 3, short: '1951' },
   { id: 'st13', name: '东门广场', x: 802.0, y: -45.0, bikes: 3, short: '东门' },
-  { id: 'st14', name: '乾健体育馆广场', x: -1030.0, y: -88.0, bikes: 2, short: '体育馆' },
+  { id: 'st14', name: '乾健体育馆广场', x: -1019, y: -90, bikes: 2, short: '体育馆' },
 ]);
 
 /** 小白校园通勤车固定 8 站（运营时间 07:30–21:00，21:00 末班发车跑完回库；严格对齐图16 官方逆时针外环蓝虚线） */

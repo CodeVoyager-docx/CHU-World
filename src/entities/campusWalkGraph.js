@@ -7,13 +7,8 @@
  * - nextEdgeFrom() 按平滑前向/转弯夹角选边，严禁非尽头路口无故 180° 往复折返。
  */
 
-function isInSunkenPitWorld(x, y) {
-  const u = (x - (-1151.1)) * Math.cos(-0.27) - (y - 107.6) * Math.sin(-0.27);
-  const v = (x - (-1151.1)) * Math.sin(-0.27) + (y - 107.6) * Math.cos(-0.27);
-  if (u > -46.5 && u < -9.0 && v > -20.0 && v < 8.0) return true;
-  if (u > -60.0 && u < -38.0 && v > -6.5 && v < 18.0) return true;
-  return false;
-}
+import { inProvingZone } from '../world/elevation.js';
+import { isInSunkenPitWorld } from '../world/sunkenMarket.js';
 
 const SIDEWALKS = new Set(['footway', 'pedestrian', 'path', 'steps']);
 export const WALK_ANCHOR_ROUTES = [
@@ -24,7 +19,7 @@ export const WALK_ANCHOR_ROUTES = [
   [[-130, -76], [-94, -76], [-94, -125], [-130, -125]],             // 创客咖啡-东湖岸
   [[-470, 48], [-530, 48], [-530, 12], [-470, 12]],                 // 滋兰苑前
   [[-868, 78], [-920, 78], [-920, 52], [-868, 52]],                 // 采芹苑前
-  [[-1132, 114], [-1196, 114], [-1196, 98], [-1132, 98]],           // 21A-B 铺装通道
+  [[-1139.5, 116.6], [-1173.9, 117.6], [-1173.9, 93], [-1139.5, 92.1]], // 21A-B 东侧双花池之间
   [[422, 272], [422, 355], [405, 355]],                             // 1951 商业街
   [[448, 60], [448, 120], [468, 120]],                              // 树蕙园前
   [[752, -32], [798, -32], [798, -58], [752, -58]],                 // 东门广场
@@ -45,10 +40,21 @@ export function walkRoadKind(highway) {
   return ROADS.has(highway) ? 'road' : null;
 }
 
+// 只约束地面行人。环道的 BVH 同时含弯道和外护坡，场内空地不在其中。
+// 以半米余量检查路肩，已站在高架桥面上的角色可从正上方通过。
+export function onTestTrack(x, y, collision, z = 0) {
+  if (!inProvingZone(x, y) || !collision?.bvh?.trackHeight) return false;
+  const covers = (u, v) => {
+    const height = collision.bvh.trackHeight(u, v);
+    return height != null && z <= height + .65;
+  };
+  return covers(x, y) || covers(x - .5, y) || covers(x + .5, y) || covers(x, y - .5) || covers(x, y + .5);
+}
+
 export function pointSafeForWalkEdge(x, y, collision, elevation = null) {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   if (x < -1260 || x > 840 || y < -265 || y > 430) return false;
-  if (isInSunkenPitWorld(x, y)) return false;
+  if (isInSunkenPitWorld(x, y) || onTestTrack(x, y, collision)) return false;
   if (!collision) return true;
   // CollisionWorld.isSafe 包含建筑/水域及其边界余量；轻量碰撞桩可只提供两个查询函数。
   if (collision.isSafe) {
@@ -67,7 +73,8 @@ function edgeSafeForWalk(ax, ay, bx, by, collision, elevation = null) {
   if (!collision) return true;
   const len = Math.hypot(bx - ax, by - ay);
   if (len < 1.5) return false;
-  const samples = Math.min(5, Math.max(2, Math.ceil(len / 8)));
+  // 楼角可能落在两个样本之间，采样间隔不能比两侧安全余量之和更长。
+  const samples = Math.max(2, Math.ceil(len / 1.6));
   for (let i = 0; i <= samples; i++) {
     const t = i / samples;
     if (!pointSafeForWalkEdge(ax + (bx - ax) * t, ay + (by - ay) * t, collision, elevation)) {
@@ -88,6 +95,43 @@ const FALLBACK_NETWORK_LINES = [
   [[-1140, 110], [-920, 110], [-680, 110]],
 ];
 
+// 只拆步行图，不改底图折线或车辆路线。长线中段的十字 / 丁字口也要有共享节点。
+// 用包围盒扫线筛选相邻线段，跨层桥不与桥下道路相交。
+function splitAtJunctions(segments, tolerance) {
+  const sorted = [...segments].sort((a, b) => a.left - b.left);
+  function project(s, x, y) {
+    const u = x - s.x, v = y - s.y;
+    const t = (u * s.dx + v * s.dy) / s.lengthSq;
+    if (t > 0 && t < 1 && (u - t * s.dx) ** 2 + (v - t * s.dy) ** 2 <= tolerance ** 2) s.cuts.push(t);
+  }
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j];
+      if (b.left > a.right + tolerance) break;
+      if (a.layer !== b.layer || b.bottom > a.top + tolerance || a.bottom > b.top + tolerance) continue;
+      const cross = a.dx * b.dy - a.dy * b.dx;
+      if (Math.abs(cross) > 1e-8) {
+        const x = b.x - a.x, y = b.y - a.y;
+        const t = (x * b.dy - y * b.dx) / cross, u = (x * a.dy - y * a.dx) / cross;
+        if (t >= 0 && t <= 1 && u >= 0 && u <= 1) {
+          a.cuts.push(t);
+          b.cuts.push(u);
+          continue;
+        }
+      }
+      // 取整后的支路端点可能与干道轴线相差不到一米。共线的重叠段也在此拆开。
+      project(a, b.x, b.y);
+      project(a, b.x + b.dx, b.y + b.dy);
+      project(b, a.x, a.y);
+      project(b, a.x + a.dx, a.y + a.dy);
+    }
+  }
+}
+
+// 只有明确共用端点的桥头与地面路相接。按毫米生成键，吸收拆分时的浮点误差。
+const rampKey = (x, y) => `${Math.round(x * 1000)},${Math.round(y * 1000)}`;
+
 export class CampusWalkGraph {
   constructor(data, collision = null, elevation = null, options = {}) {
     this.mergeRadius = options.mergeRadius ?? 2.5;
@@ -102,13 +146,13 @@ export class CampusWalkGraph {
     this._build(data, collision, elevation);
   }
 
-  _findOrAddNode(x, y) {
+  _findOrAddNode(x, y, layer) {
     const r = this.mergeRadius;
     const gx = Math.floor(x / r);
     const gy = Math.floor(y / r);
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
-        const list = this._nodeBucket.get(`${gx + dx},${gy + dy}`);
+        const list = this._nodeBucket.get(`${layer}:${gx + dx},${gy + dy}`);
         if (!list) continue;
         for (let i = 0; i < list.length; i++) {
           const n = list[i];
@@ -116,28 +160,30 @@ export class CampusWalkGraph {
         }
       }
     }
-    const node = { id: this.nodes.length, x, y, edges: [] };
+    const node = { id: this.nodes.length, x, y, layer, edges: [] };
     this.nodes.push(node);
-    const key = `${gx},${gy}`;
+    const key = `${layer}:${gx},${gy}`;
     let bucket = this._nodeBucket.get(key);
     if (!bucket) this._nodeBucket.set(key, (bucket = []));
     bucket.push(node);
     return node;
   }
 
-  _addSegment(ax, ay, bx, by, collision, elevation, skipValidation = false, roadKind = 'sidewalk') {
+  _addSegment(ax, ay, bx, by, collision, elevation, skipValidation = false, roadKind = 'sidewalk', layer = 0, ramps) {
     const segLen = Math.hypot(bx - ax, by - ay);
-    if (segLen < 2.0) return;
+    // 两段约 1.5 m 的折角可能连起相距 3 m 的节点（修远四区坡脚）。
+    if (segLen < 1.5) return;
     // 长线段切分为 <= 26m 子段，保证 60m×60m 网格覆盖均匀且路口颗粒度自然
     const splits = Math.max(1, Math.ceil(segLen / 26));
+    const level = (x, y) => layer && ramps?.has(rampKey(x, y)) ? 0 : layer;
     let px = ax, py = ay;
     for (let s = 1; s <= splits; s++) {
       const t = s / splits;
       const nx = ax + (bx - ax) * t;
       const ny = ay + (by - ay) * t;
       if (skipValidation || edgeSafeForWalk(px, py, nx, ny, collision, elevation)) {
-        const na = this._findOrAddNode(px, py);
-        const nb = this._findOrAddNode(nx, ny);
+        const na = this._findOrAddNode(px, py, level(px, py));
+        const nb = this._findOrAddNode(nx, ny, level(nx, ny));
         if (na.id !== nb.id) {
           const dup = na.edges.some(eid => {
             const e = this.edges[eid];
@@ -145,7 +191,9 @@ export class CampusWalkGraph {
           });
           if (!dup) {
             const len = Math.hypot(nb.x - na.x, nb.y - na.y);
-            if (len >= 1.5) {
+            // 合并路口后按最终端点再检一次，避免在门柱或花池边斜切墙角。
+            const moved = Math.hypot(na.x - px, na.y - py) + Math.hypot(nb.x - nx, nb.y - ny) > .01;
+            if (len >= 1.5 && (!moved || skipValidation || edgeSafeForWalk(na.x, na.y, nb.x, nb.y, collision, elevation))) {
               const mx = (na.x + nb.x) * 0.5;
               const my = (na.y + nb.y) * 0.5;
               const cellKey = `${Math.floor(mx / this.cellSize)},${Math.floor(my / this.cellSize)}`;
@@ -182,6 +230,8 @@ export class CampusWalkGraph {
 
   _build(data, collision, elevation) {
     const features = data?.features ?? [];
+    const segments = [];
+    const groundEnds = new Set(), bridgeEnds = new Set();
     for (let i = 0; i < features.length; i++) {
       const f = features[i];
       if (f?.geometry?.type !== 'LineString') continue;
@@ -189,13 +239,36 @@ export class CampusWalkGraph {
       if (!kind) continue;
       const coords = f.geometry.coordinates;
       if (!Array.isArray(coords) || coords.length < 2) continue;
+      const layer = Number(f.properties.layer ?? (f.properties.bridge === 'yes' ? 1 : 0)) || 0;
+      const ends = layer ? bridgeEnds : groundEnds;
+      for (const p of [coords[0], coords.at(-1)]) {
+        if (p) ends.add(rampKey(p[0], p[1]));
+      }
       for (let k = 1; k < coords.length; k++) {
         const p0 = coords[k - 1];
         const p1 = coords[k];
         if (!p0 || !p1) continue;
         if (p0[0] < -1260 || p0[0] > 840 || p0[1] < -265 || p0[1] > 430) continue;
         if (p1[0] < -1260 || p1[0] > 840 || p1[1] < -265 || p1[1] > 430) continue;
-        this._addSegment(p0[0], p0[1], p1[0], p1[1], collision, elevation, false, kind);
+        const [x, y] = p0, [u, v] = p1;
+        const dx = u - x, dy = v - y;
+        if (dx === 0 && dy === 0) continue;
+        segments.push({
+          x, y, dx, dy, lengthSq: dx * dx + dy * dy, kind, cuts: [0, 1],
+          left: Math.min(x, u), right: Math.max(x, u), bottom: Math.min(y, v), top: Math.max(y, v),
+          layer,
+        });
+      }
+    }
+    splitAtJunctions(segments, Math.min(1, this.mergeRadius));
+    const ramps = new Set([...bridgeEnds].filter(key => groundEnds.has(key)));
+    for (const { x, y, dx, dy, cuts, kind, layer } of segments) {
+      cuts.sort((a, b) => a - b);
+      let start = 0;
+      for (const end of cuts) {
+        if (end <= start) continue;
+        this._addSegment(x + dx * start, y + dy * start, x + dx * end, y + dy * end, collision, elevation, false, kind, layer, ramps);
+        start = end;
       }
     }
     // 空路网兜底（确保如 tests/unit/npcSchedule.test.js 传入 { features: [] } 时依然畅行无阻）

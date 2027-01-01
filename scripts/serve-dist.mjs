@@ -60,8 +60,9 @@ function ensureBuilt(rebuild) {
   if (!rebuild && existsSync(distIndexPath) && existsSync(distManifestPath)) {
     return;
   }
-  if (!existsSync(path.join(root, 'node_modules'))) {
-    console.log('[CHU-World] 检测到首次运行，正在安装依赖…');
+  // 从旧版本升级时 node_modules 已存在，但可能还没有道路裁剪库。
+  if (!existsSync(path.join(root, 'node_modules', 'clipper-lib', 'clipper.js'))) {
+    console.log('[CHU-World] 正在安装缺少的项目依赖…');
     runNpm('install');
   }
   if (!existsSync(manifestPath)) {

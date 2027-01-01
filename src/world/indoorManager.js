@@ -4,7 +4,8 @@
  * 2) 维护关键建筑门洞豁免盒与安全出口（传送 / Esc 回退）
  * 3) findEnterableSiteContaining / distanceOutsideSite 驱动全校任意敞开 3D 门与连廊原地无缝进出
  */
-import { DORM_ANGLE, DORM_ENTRY, EAST_PAIR, pairPoint } from './architecture/dormLayout.js';
+import { DORM_ANGLE, DORM_ENTRY, EAST_PAIR, FLOOR_1F_POLYGONS, pairPoint } from './architecture/dormLayout.js';
+export { FLOOR_1F_POLYGONS };
 import { ART_PORTAL, HALL, ROAD_ENTRIES, TIANXING, VENUES, hallPoint, hallOutline, venuePoint } from './architecture/layout.js';
 import { ENTERABLE_ID_SET, LUCKIN, luckinPoint } from '../world/constants.js';
 import { closestPointOnPolygon, pointInPolygon, polygonBounds, toPolygon } from '../physics/collision.js';
@@ -45,34 +46,6 @@ export const FLOOR_2F_POLYGONS = Object.freeze({
     [-12.90, 74.65],
     [-14.20, 63.92],
   ])),
-});
-
-// Round 9 Stage 2 (#4)：北门 23 号公寓 1F 统一纳入双座共享门厅 [209]（x∈[579.85, 591.85], y∈[335.365, 366.625]），
-// 踏入东侧玻璃大门（x=591.85, y≈350.90）即无缝切换第一人称，跨出大门即切回第三人称！
-export const FLOOR_1F_POLYGONS = Object.freeze({
-  // 21A 原始西北角延伸到商业街，首层只认真实楼体。北门位于楼体局部 x=1.87。
-  D21A: toPolygon([[-1228.5, 69.1], [-1124, 66.5], [-1123.5, 84.75], [-1228, 87.36]]),
-  D21B: toPolygon([[-1210.59, 127.83], [-1125.14, 125.35], [-1124.61, 143.65], [-1210.05, 146.12]]),
-  D23A: toPolygon([
-    [533.865, 317.035],
-    [602.415, 317.035],
-    [602.415, 335.365],
-    [591.85, 335.365],
-    [591.85, 366.625],
-    [579.85, 366.625],
-    [579.85, 335.365],
-    [533.865, 335.365],
-  ]),
-  D23B: toPolygon([
-    [533.865, 366.625],
-    [579.85, 366.625],
-    [579.85, 335.365],
-    [591.85, 335.365],
-    [591.85, 366.625],
-    [602.415, 366.625],
-    [602.415, 384.955],
-    [533.865, 384.955],
-  ]),
 });
 
 // 从 geo*.bin.gz 定位首层入口。玻璃双扇门半宽约 0.86 米，明远 E 沿用开放门厅。

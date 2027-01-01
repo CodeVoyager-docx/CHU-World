@@ -1,5 +1,6 @@
 import { BuildingMesh, DARK, METAL, WHITE } from './geometry.js';
 import { VENUES } from './layout.js';
+import { venueBeds } from './streetLayout.js';
 
 const gym = VENUES.GYM;
 const c = Math.cos(gym.angle), s = Math.sin(gym.angle);
@@ -91,6 +92,8 @@ function podium(m) {
   function slab(x, end, h) {
     m.box((x + end) / 2, y, h - 0.155, x - end, w, 0.31, WHITE);
     for (const side of [-1, 1]) rail(x, end, h, h, side);
+    // 两个短休息平台有中柱。顶层连廊按全景只在道路两边落柱。
+    if (x - end > rest + .01) return;
     for (const v of [y - 3.52, y + 3.52]) {
       m.box((x + end) / 2, v, h / 2 - 0.14, 0.38, 0.42, h - 0.27, METAL);
     }
@@ -120,5 +123,10 @@ export function buildVenues(add) {
   const m = new BuildingMesh('乾健两馆 · 分层陶板、银灰斜幕墙与北广场外梯', 'sport');
   for (const venue of Object.values(VENUES)) eastSkin(m, venue);
   podium(m);
+  for (const x of venueBeds) {
+    // 广场地砖上两条不连续的种植池，横过广场的步道留在池北。
+    m.box(x, -93.725, .172, 1.94, 13.65, .18, [0xa7a29a, 16]);
+    m.box(x, -93.725, .262, 1.66, 13.37, .014, [0x596630, 16]);
+  }
   m.submit(add);
 }

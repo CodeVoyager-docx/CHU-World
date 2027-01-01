@@ -3,7 +3,9 @@ import { buildEastGate, gildEastGate } from './eastGate.js';
 import { buildBeichen, placeTowerName, retainTowerFace } from './beichen.js';
 import { alignTianxing, buildDiningFronts, buildShuhuiDiningHall, retainDiningFace } from './dining.js';
 import { alignPairRooms, buildEastPair, keepGroundFace, keepPairRoof, moveGroundBay } from './eastPair.js';
-import { HALL, alignForecourtTrees, alignStallInstances } from './layout.js';
+import { HALL, alignForecourtTrees, alignStallInstances, forecourtX } from './layout.js';
+import { trimOldStreets } from './streetCut.js';
+import { buildStreets } from './streets.js';
 import { alignCourt, buildStadium, retainStadiumFace, shapeMembrane } from './stadium.js';
 import { buildLibrary, retainLibraryFace } from './library.js';
 import { buildMingyuan, mingyuanFilter } from './mingyuan.js';
@@ -38,8 +40,13 @@ export function filterFaces(spec, xyz, colors, ind, keep) {
   return [{ ...spec, cuts }, xyz, colors, result.subarray(0, n)];
 }
 
-export function alignBuilding(spec, xyz, colors, ind) {
-  spec = alignForecourtTrees(alignStallInstances(moveLab(alignPairRooms(spec))));
+export function alignBuilding(spec, xyz, colors, ind, furniture) {
+  const streets = trimOldStreets(spec, xyz, colors, ind);
+  if (streets) return streets;
+  spec = furniture?.get(spec) ?? alignForecourtTrees(alignStallInstances(moveLab(alignPairRooms(spec))));
+  if (spec.name === '双座 · 东侧庭院与通道') {
+    for (let i = 0; i < xyz.length; i += 3) xyz[i] = forecourtX(spec.c[0] + xyz[i]) - spec.c[0];
+  }
   if (spec.name === '校门 · 东门北侧四窗石材门房与题字') gildEastGate(colors);
   if (/^朝晖园 1[45] 号公寓 · 屋面与门头$/.test(spec.name)) {
     return filterFaces(spec, xyz, colors, ind, keepPairRoof);
@@ -144,6 +151,7 @@ export function alignBuilding(spec, xyz, colors, ind) {
 export function buildArchitecture(add, { items, data }) {
   const outline = id => data.features.find(f => f.id === data.info[id]?.osmid)?.geometry.coordinates[0];
   const signs = [];
+  buildStreets(add);
   buildServiceHall(add);
   buildArtsCentre(add);
   buildShuhuiDiningHall(add);

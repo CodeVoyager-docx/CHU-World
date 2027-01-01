@@ -4,7 +4,8 @@
 import {
   ANNIVERSARIES, BIKE_STATIONS, ENTERABLE_ID_SET, LUCKIN, luckinPoint, MAP_FILTERS, SITE_BOUNDARY_ID,
 } from './constants.js';
-import { FLOOR_1F_POLYGONS } from './indoorManager.js';
+import { streetWidth } from './architecture/streetLayout.js';
+import { FLOOR_1F_POLYGONS } from './architecture/dormLayout.js';
 import { MAKER_CAFE_META } from './campusAdditions.js';
 import {
   normalizeRing,
@@ -415,12 +416,15 @@ export function buildCampusIndex(meta) {
   const buildingPolys = features.filter(f => f.properties?.building && f.id !== 255697337)
     .map(featurePolygon).filter(Boolean);
   if (featureById.has(255697337)) buildingPolys.push(FLOOR_1F_POLYGONS.D23A, FLOOR_1F_POLYGONS.D23B);
-  const roadLines = [];
+  const roadLines = [], roadWidths = [];
   for (const f of features) {
-    const h = f.geometry;
-    if (f.properties?.highway && h?.type === 'LineString') roadLines.push(h.coordinates.map(p => [p[0], p[1]]));
-    else if (f.properties?.highway && h?.type === 'MultiLineString') {
-      for (const line of h.coordinates) roadLines.push(line.map(p => [p[0], p[1]]));
+    const { highway } = f.properties ?? {};
+    if (!highway) continue;
+    const g = f.geometry;
+    const lines = g?.type === 'LineString' ? [g.coordinates] : g?.type === 'MultiLineString' ? g.coordinates : [];
+    for (const line of lines) {
+      roadLines.push(line.map(p => [p[0], p[1]]));
+      roadWidths.push(streetWidth(f.properties));
     }
   }
   const greenPolys = features
@@ -458,7 +462,7 @@ export function buildCampusIndex(meta) {
       boundary,
       waterPolys,
       buildingPolys,
-      roadLines,
+      roadLines, roadWidths,
       greenPolys,
       bounds: mapBounds,
       sites,

@@ -131,7 +131,9 @@ export function buildSingleHtml({ rebuild = false } = {}) {
 
   const bootstrapScript = `<script>${buildEmbeddedLoaderBootstrap()}</script>`;
   const appScripts = inlinedScripts.map(code => `<script type="module">\n${code}\n</script>`).join('\n');
-  const injection = `\n${embeddedTags.join('\n')}\n${bootstrapScript}\n${appScripts}\n`;
+  const notices = readFileSync(path.join(distDir, 'THIRD_PARTY_NOTICES.txt'), 'utf8');
+  const credits = '<script type="text/plain" id="third-party-notices">' + notices + '</script>';
+  const injection = `\n${embeddedTags.join('\n')}\n${credits}\n${bootstrapScript}\n${appScripts}\n`;
 
   if (!html.includes('</body>')) fail('dist/index.html 缺少 </body> 标签');
   html = html.replace('</body>', () => `${injection}</body>`);

@@ -68,11 +68,12 @@ export function isPointOnCorridorDeck(x, y, halfWidth = CORRIDOR_HALF_WIDTH) {
   if (y >= -119.55 && y <= -57.77 && Math.abs(x - CORRIDOR_NS_X) <= hw) {
     return true;
   }
-  // 2) 东西直段与西端八角亭宽台（含原版拐角衔接至 x = -131.50）
-  if (x >= -179.5 && x <= CORRIDOR_NS_X + hw) {
-    if (x <= -166.0 && y >= -120.8 && y <= -114.2) return true;
-    if (Math.abs(y - CORRIDOR_EW_Y) <= hw) return true;
+  // 2) 西段按实体甲板两端的中点插值。八角亭屋檐的投影伸到岸上，不能当作桥面。
+  if (x < -140.57) {
+    const centerY = -118.2635 - (x + 179.05) * (0.4839 / 38.48);
+    return x >= -179.05 && Math.abs(y - centerY) <= hw;
   }
+  if (x <= CORRIDOR_NS_X + hw && Math.abs(y - CORRIDOR_EW_Y) <= hw) return true;
   // 3) 拐角内过渡弧带兼容
   if (x >= CORRIDOR_ARC_CX - 0.05 && y <= CORRIDOR_ARC_CY + 0.05) {
     const dist = Math.hypot(x - CORRIDOR_ARC_CX, y - CORRIDOR_ARC_CY);

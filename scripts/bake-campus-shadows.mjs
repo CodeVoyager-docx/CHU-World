@@ -4,7 +4,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { gzipSync, gunzipSync } from 'node:zlib';
 import { decodeChunk } from '../src/world/assetLoader.js';
 import { alignBuilding, buildArchitecture } from '../src/world/architecture/campus.js';
-import { omitTree } from '../src/world/architecture/layout.js';
+import { loadStreetPlacements } from '../src/world/architecture/streetFurniture.js';
+import { alignCampusLayout, omitTree } from '../src/world/architecture/layout.js';
 
 const asset = name => new URL('../public/assets/' + name, import.meta.url);
 const read = name => readFileSync(asset(name));
@@ -61,11 +62,13 @@ function project(map, spec, xyz, colors, ind) {
   }
 }
 
+alignCampusLayout(meta.data);
+const { furniture } = loadStreetPlacements(meta);
 let start = 0;
 for (const { file, last } of manifest.geo) {
   decodeChunk(gunzipSync(read(file)), meta.items, start, last, (spec, xyz, colors, ind) => {
     project(before, spec, xyz, colors, ind);
-    project(after, ...alignBuilding(spec, xyz, colors, ind));
+    project(after, ...alignBuilding(spec, xyz, colors, ind, furniture));
   });
   start = last + 1;
 }

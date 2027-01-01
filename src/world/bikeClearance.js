@@ -41,7 +41,37 @@ export function xiuyuanParking(x, y) {
   }
 }
 
-export function planBikeClearance(meta, collision, excluded = new Set()) {
+// 车头朝局部 +Y。分离轴测试同时覆盖对向、斜放的车排。
+export function intersectsBike(a, b) {
+  const x = a.x - b.x, y = a.y - b.y;
+  if (x * x + y * y >= 4) return false;
+  const c = Math.abs(a.c * b.c + a.s * b.s), s = Math.abs(a.c * b.s - a.s * b.c);
+  const w = HALF_W * (1 + c) + HALF_L * s, l = HALF_L * (1 + c) + HALF_W * s;
+  return Math.abs(x * a.c - y * a.s) < w && Math.abs(x * a.s + y * a.c) < l &&
+    Math.abs(x * b.c - y * b.s) < w && Math.abs(x * b.s + y * b.c) < l;
+}
+
+// 整排平移时，原有的斜放角度会让相邻车辆互相穿入。
+// 沿车排最远两点的法向摆正车身，保留各车原先的朝向一侧。
+function parkRow(row) {
+  const overlaps = list => list.some((a, i) => list.slice(i + 1).some(b => intersectsBike(a, b)));
+  if (!overlaps(row)) return row;
+  let width = 0, u = 0, v = 0;
+  for (const a of row) for (const b of row) {
+    const dx = a.x - b.x, dy = a.y - b.y;
+    const d = Math.hypot(dx, dy);
+    if (d > width) { width = d; u = dx / d; v = -dy / d; }
+  }
+  if (!width) return null;
+  const straight = row.map(b => {
+    const sign = u * b.c + v * b.s < 0 ? -1 : 1;
+    return { ...b, c: u * sign, s: v * sign };
+  });
+  return overlaps(straight) ? null : straight;
+}
+
+// 旧接口仅平移车位。只有同步保存并应用旋角的三维标定流程才允许整排摆正。
+export function planBikeClearance(meta, collision, excluded = new Set(), { alignRows = false, accepts } = {}) {
   const segs = walkSegments(meta.data);
   for (const r of WALK_ANCHOR_ROUTES) for (let i = 1; i < r.length; i++) segs.push([r[i - 1][0], r[i - 1][1], r[i][0], r[i][1]]);
   const bikes = [];
@@ -62,6 +92,7 @@ export function planBikeClearance(meta, collision, excluded = new Set()) {
   }
   const moves = new Map();
   const unresolved = [];
+  const park = ({ id, x, y, c, s }) => moves.set(id, alignRows ? { x, y, c, s } : { x, y });
   const seen = new Set();
   for (const seed of bikes) {
     if (seen.has(seed) || !seed.blocked) continue;
@@ -88,10 +119,11 @@ export function planBikeClearance(meta, collision, excluded = new Set()) {
       // 多个原生车棚本身就落在 OSM 草地面内，只禁止从铺装挪进草地
       if (collision.isInGrass?.(b.x, b.y, 0.6) && !collision.isInGrass?.(from.x, from.y, 0.6)) return false;
       if (collision.isSafe && !collision.isSafe(b.x, b.y, 0.95, { ignoreObstacles: true })) return false;
-      return !keepOut.some(o => {
-        const cur = moves.get(o.id) ?? o;
-        return (cur.x - b.x) ** 2 + (cur.y - b.y) ** 2 < 0.75 ** 2;
-      });
+      if (keepOut.some(o => {
+        const p = moves.get(o.id);
+        return intersectsBike(b, p ? { ...o, ...p } : o);
+      })) return false;
+      return !accepts || accepts(b);
     };
     const search = (members2, dirs, keepOut) => {
       for (let d = 0.25; d <= 8; d += 0.25) {
@@ -104,15 +136,19 @@ export function planBikeClearance(meta, collision, excluded = new Set()) {
       }
       return null;
     };
-    const done = search(group, axes, others);
+    const row = alignRows ? parkRow(group) : group;
+    const done = row && search(row, axes, others);
     if (done) {
-      for (const b of done) moves.set(b.id, { x: b.x, y: b.y });
+      done.forEach(park);
       continue;
     }
-    // 整排挪不开时只挪挡路的那几辆
+    // 环形花池、斜路口的可用空位可能不在车轴或道路法线上。
+    // 整排挪不开时只挪挡路的那几辆，在 8 米之内依次查找空位。
+    const directions = Array.from({ length: 36 }, (_, i) =>
+      [Math.cos(i * Math.PI / 36), Math.sin(i * Math.PI / 36)]);
     for (const b of group.filter(o => o.blocked)) {
-      const one = search([b], [...axes, [b.c, -b.s], [b.s, b.c]], bikes.filter(o => o !== b));
-      if (one) moves.set(b.id, { x: one[0].x, y: one[0].y });
+      const one = search([b], [...axes, [b.c, -b.s], [b.s, b.c], ...directions], bikes.filter(o => o !== b));
+      if (one) park(one[0]);
       else unresolved.push(b.id);
     }
   }

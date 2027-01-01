@@ -103,7 +103,23 @@ function intersects(a, b) {
   return !(a.maxX < b.minX || a.minX > b.maxX || a.maxY < b.minY || a.minY > b.maxY);
 }
 
-/** 离屏底图缓存：启动后一次性把 489 个 GeoJSON 绘制到高分辨率 offscreen canvas。 */
+function drawRoads(ctx, model, project, scale) {
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const lines = model.roadLines ?? [];
+  for (const edge of [true, false]) {
+    ctx.strokeStyle = edge ? 'rgba(132, 126, 115, 0.42)' : '#fcf9f1';
+    for (let i = 0; i < lines.length; i++) {
+      if (lines[i].length < 2) continue;
+      const metres = model.roadWidths?.[i] ?? 3.2;
+      ctx.lineWidth = Math.max(1.1, metres * scale) + (edge ? 1.2 : 0);
+      traceLine(ctx, lines[i], project);
+      ctx.stroke();
+    }
+  }
+}
+
+/** 启动时构建供小地图与全屏地图复用的底图。 */
 export function createMapBaseCache(model, targetWidth = 2048) {
   if (typeof document === 'undefined' || !model?.bounds) return null;
   const b = model.bounds;
@@ -144,23 +160,8 @@ export function createMapBaseCache(model, targetWidth = 2048) {
     ctx.lineWidth = 1.6;
     ctx.stroke();
   }
-  // 道路双层描绘
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (const pass of [0, 1]) {
-    for (const line of model.roadLines ?? []) {
-      if (line.length < 2) continue;
-      traceLine(ctx, line, project);
-      if (pass === 0) {
-        ctx.strokeStyle = 'rgba(132, 126, 115, 0.42)';
-        ctx.lineWidth = 4.6;
-      } else {
-        ctx.strokeStyle = '#fcf9f1';
-        ctx.lineWidth = 2.8;
-      }
-      ctx.stroke();
-    }
-  }
+  // 大小地图共用米制路宽，低缩放时给细支路留一个像素。
+  drawRoads(ctx, model, project, scale);
   // 全部静态建筑底图
   for (const poly of model.buildingPolys ?? []) {
     tracePolygon(ctx, poly, project);
@@ -406,13 +407,7 @@ export function drawCampusMap(ctx, width, height, camera, model, options = {}) {
       ctx.fillStyle = '#84c9df';
       ctx.fill('evenodd');
     }
-    for (const line of model.roadLines ?? []) {
-      if (line.length < 2) continue;
-      traceLine(ctx, line, project);
-      ctx.strokeStyle = '#fcf9f1';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
+    drawRoads(ctx, model, project, Math.abs(project(1, 0)[0] - project(0, 0)[0]));
     for (const poly of model.buildingPolys ?? []) {
       tracePolygon(ctx, poly, project);
       ctx.fillStyle = '#d9d0bd';

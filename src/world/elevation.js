@@ -10,7 +10,7 @@ function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
 }
 
-function inProvingZone(x, y) {
+export function inProvingZone(x, y) {
   return x >= -725 && x <= 412 && y >= 178 && y <= 436;
 }
 
@@ -64,6 +64,9 @@ export class ElevationField {
   westStairElevation(x, y) {
     if (x <= 331.4 || x >= 345.96 || Math.abs(y - 135.346) >= 4.024) return null;
     const t = x - 334.036, run = 13 * 0.307;
+    // 首级以西是横穿楼前的步道和带凸条的前坪，按实体铺装取高。
+    // 只有踏上首级后才使用平滑梯段，未加载地面网格时保留原有兜底。
+    if (t < 0 && this.floorBvh?.floorReady) return null;
     return 0.154 + 2.135 * (clamp(t / run, 0, 1) + clamp((t - run - 0.923) / run, 0, 1));
   }
 

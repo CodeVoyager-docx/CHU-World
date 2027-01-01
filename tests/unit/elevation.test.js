@@ -27,6 +27,15 @@ describe('高度敏感多层高程场（彩虹桥 / 图书馆平滑台阶 / 折�
     expect(tested).toBeGreaterThan(0);
   });
 
+  it('社区西梯前坪按真实凸条取高，首级之后仍平滑上楼', () => {
+    const field = createElevationField(meta.data);
+    field.floorBvh = { floorReady: true, sampleWalkableFloor: () => .212 };
+    expect(field.sample(332.5, 132.82, .154)).toBeCloseTo(.212, 3);
+    expect(field.placementZ(332.5, 137.66)).toBeCloseTo(.212, 3);
+    expect(field.sample(334.036, 135.346, .154)).toBeCloseTo(.154, 3);
+    expect(field.sample(335, 135.346, .58)).toBeGreaterThan(.6);
+  });
+
   it('21 号楼下沉商业街：走下阶梯后进入下沉广场稳定保持 -5.188m 不跳回 0', () => {
     const m = meta.data.info.D21A.market;
     expect(m).toBeTruthy();
@@ -68,6 +77,11 @@ describe('高度敏感多层高程场（彩虹桥 / 图书馆平滑台阶 / 折�
     expect(elev.sample(-150.0, -117.5, 0.96)).toBeCloseTo(0.96, 2);
     // 从东侧台阶平稳回到地面 0
     expect(elev.sample(-129.15, -77.9, 0.2)).toBeCloseTo(0, 2);
+    // 西端八角亭檐下的南北引道在岸上，0.12 m 路面不能突然吸上 0.96 m 的甲板。
+    for (const y of [-114.3, -115.2, -121.3]) {
+      expect(elev.sample(-169.4, y, 0.12)).toBe(0);
+    }
+    expect(elev.sample(-169.4, -119.9, 0.96)).toBeCloseTo(0.96, 2);
     // 廊下水面不吸附
     expect(elev.sample(-133.5, -100.0, 0)).toBe(0);
   });

@@ -1,5 +1,7 @@
 import { inCommunityPlaza } from '../constants.js';
 import { alignPairLayout } from './dormLayout.js';
+import { alignStreetLayout } from './streetLayout.js';
+import { trimGrass } from './streets.js';
 
 export const MUSEUM = Object.freeze({ front: 678.72, entrance: -92.89, college: 648.7 });
 // 公路学院大楼以实景东立面为主入口。门线与实景构件共享两条墙边的中点和方位。
@@ -108,6 +110,8 @@ export function alignCampusLayout(data) {
   alignDiningViews(data);
   alignVenues(data);
   alignPairLayout(data);
+  alignStreetLayout(data);
+  trimGrass(data);
   const dining = data.info?.FOOD4;
   if (dining) {
     const site = data.features?.find(f => f.id === dining.osmid);
@@ -166,11 +170,19 @@ export function alignCampusLayout(data) {
 
 export const ART_PORTAL = Object.freeze({ west: 558.77, east: 596.77, y: 23.4, z: 1.16, offset: 3 });
 
+// 23 号楼东庭院原先一直铺到天问路对面。门厅留在原处，压缩东侧花池、座凳和上方的绿植。
+export function forecourtX(x) {
+  return x <= 594 ? x : 594 + (x - 594) * .49;
+}
+
 // 两馆前场按照片留出抵达路径，把原种在入口、台阶和穿行带内的树移到绿地边缘。
 export function alignForecourtTrees(spec) {
   if (spec.g !== 'leaves') return spec;
   const t = spec.t.map(row => {
     const [x, y] = row;
+    if (x > 594 && x < 615 && y > 335 && y < 367 && Math.abs(row[2] - .491) < .01) {
+      return [forecourtX(x), y, ...row.slice(2)];
+    }
     // 两栋朝晖园公寓的新门廊前留出与园路相接的通道。
     if (x > 679 && x < 687 && y > 85 && y < 89) return [x - 7, y - 6, ...row.slice(2)];
     if (x > 679 && x < 687 && y > 43 && y < 47) return [x - 7, y - 6, ...row.slice(2)];

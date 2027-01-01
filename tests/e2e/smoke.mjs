@@ -583,9 +583,14 @@ async function run() {
   pass('6. 下车抛物线丝滑传送 + 大地图 8 站通勤车路线通过');
 
   // 7. 图三明远湖折廊毫米级实心台阶 + 跨越明远湖折廊零空气墙 + 图四明远创客咖啡
+  // 地图关闭后可恢复指针锁。固定朝向的 W 键测试先释放指针，避免相对鼠标输入改变行走方向。
+  // 前面的 checkFreeLook 已单独验证过三种关图方式与连续旋转。
+  await page.evaluate(() => window.__CHUWorld.setCursorVisible(true));
+  await waitState(s => s.cursorVisible && !s.pointerLocked, { label: '折廊定向行走前释放指针' });
   await page.evaluate(() => window.__CHUWorld.setPose({ x: -138.2, y: -77.9, z: 0.0, yaw: Math.PI / 2, pitch: -0.14, zoom: 5.8 }));
   await sleep(180);
   const corridorSt = await walkCorridorUntil(s => s.position[0] > -134.8, '沿台阶走上明远湖折廊');
+  check(Math.abs(corridorSt.yaw - Math.PI / 2) < 0.01, '走上折廊时视角发生偏转', String(corridorSt.yaw));
   check(corridorSt.position[2] > 0.88 && corridorSt.position[0] > -135.4 && corridorSt.position[0] < -131.4, '未能沿图三实心花岗岩台阶走上明远湖折廊', JSON.stringify(corridorSt.position));
   // 沿折廊中心朝南跨过明远湖水面行走（验证彻底清除 2D 水面空气墙与栏杆阻挡）
   await page.evaluate(() => window.__CHUWorld.setPose({ x: -133.5, y: -78.5, z: 0.96, yaw: Math.PI, pitch: -0.12, zoom: 5.8 }));

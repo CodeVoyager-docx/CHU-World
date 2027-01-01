@@ -1,3 +1,33 @@
+import { toPolygon } from '../../physics/collision.js';
+
+// Round 9 Stage 2 (#4)：北门 23 号公寓 1F 统一纳入双座共享门厅 [209]（x∈[579.85, 591.85], y∈[335.365, 366.625]），
+// 踏入东侧玻璃大门（x=591.85, y≈350.90）即无缝切换第一人称，跨出大门即切回第三人称！
+export const FLOOR_1F_POLYGONS = Object.freeze({
+  // 21A 原始西北角延伸到商业街，首层只认真实楼体。北门位于楼体局部 x=1.87。
+  D21A: toPolygon([[-1228.5, 69.1], [-1124, 66.5], [-1123.5, 84.75], [-1228, 87.36]]),
+  D21B: toPolygon([[-1210.59, 127.83], [-1125.14, 125.35], [-1124.61, 143.65], [-1210.05, 146.12]]),
+  D23A: toPolygon([
+    [533.865, 317.035],
+    [602.415, 317.035],
+    [602.415, 335.365],
+    [591.85, 335.365],
+    [591.85, 366.625],
+    [579.85, 366.625],
+    [579.85, 335.365],
+    [533.865, 335.365],
+  ]),
+  D23B: toPolygon([
+    [533.865, 366.625],
+    [579.85, 366.625],
+    [579.85, 335.365],
+    [591.85, 335.365],
+    [591.85, 366.625],
+    [602.415, 366.625],
+    [602.415, 384.955],
+    [533.865, 384.955],
+  ]),
+});
+
 // 14、15 号两座共用阶形东 2 户型。平移值取自首层实例，以下为模型局部米制坐标。
 export const EAST_PAIR = Object.freeze({
   D14: [682.28858, 95.63733],
@@ -21,6 +51,13 @@ export function movePairRoom(key, x, y, grille = false) {
 }
 
 export function alignPairLayout(data) {
+  // 21A 的旧用地斜边把室外天井和西侧通道也包进了楼内。沿用门线检测的首层墙边。
+  for (const key of ['D21A', 'D21B']) {
+    const info = data.info?.[key];
+    if (!info) continue;
+    const f = data.features?.find(f => f.id === info.osmid);
+    if (f) f.geometry.coordinates = FLOOR_1F_POLYGONS[key].map(ring => ring.map(p => [...p]));
+  }
   for (const key of Object.keys(EAST_PAIR)) {
     const info = data.info?.[key];
     if (!info) continue;

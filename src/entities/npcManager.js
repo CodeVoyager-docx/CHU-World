@@ -21,7 +21,7 @@ import {
 } from './stylizedCharacter.js';
 import { buildCanteenSeatRegistry } from '../world/canteenSeats.js';
 import { isPointOnCorridorDeck } from '../world/mingyuanCorridorCurve.js';
-import { CampusWalkGraph, WALK_ANCHOR_ROUTES, pointSafeForWalkEdge, walkRoadKind } from './campusWalkGraph.js';
+import { CampusWalkGraph, WALK_ANCHOR_ROUTES, onTestTrack, pointSafeForWalkEdge, walkRoadKind } from './campusWalkGraph.js';
 import {
   IndoorNavGrid,
   NpcSpatialHash,
@@ -598,17 +598,19 @@ export class NpcManager {
     return res.speed;
   }
 
-  _findSafePaved(x, y, margin = 0.95, avoidCrowd = false) {
+  _findSafePaved(x, y, margin = 0.95, pedestrian = false) {
     // Round 7/8 Bugfix (#5 / P2-31)：严格避开建筑(>=0.95m)、水域(>=1.15m)、明远折廊投影、草坪灌丛、车辆与 3D 护栏 BVH
+    const allowOutsideBoundary = this.collision?.isInsideBoundary?.(x, y) === false;
     const isSpotClear = (cx, cy) => {
       if (isInSunkenPitWorld(cx, cy)) return false;
       if (isPointOnCorridorDeck(cx, cy, 2.35)) return false;
-      if (avoidCrowd && this._spatialHash.query(cx, cy, 2.5, this._neighborBuf).length >= 5) return false;
+      if (pedestrian && (onTestTrack(cx, cy, this.collision) ||
+          this._spatialHash.query(cx, cy, 2.5, this._neighborBuf).length >= 5)) return false;
       if (!this.collision) return true;
       if (this.collision.containsBuilding?.(cx, cy)) return false;
       if (this.collision.containsWater?.(cx, cy)) return false;
       if (this.collision.isInGrass?.(cx, cy, 0.45)) return false;
-      if (!this.collision.isSafe?.(cx, cy, margin, { checkBushes: true, checkBikes: true })) return false;
+      if (!this.collision.isSafe?.(cx, cy, margin, { checkBushes: true, checkBikes: true, allowOutsideBoundary })) return false;
       if (this.collision.bvh?.ready) {
         const gz = this.elevation?.sample?.(cx, cy, 0) ?? 0;
         const bRes = this.collision.bvh.resolveCapsule(cx, cy, gz, 0.40, 1.62, { indoor: false });
@@ -625,8 +627,9 @@ export class NpcManager {
         if (isSpotClear(cx, cy)) return { x: cx, y: cy };
       }
     }
-    const fallback = this.collision?.findNearestSafeGround?.(x, y, margin);
-    if (fallback && !this.collision?.containsWater?.(fallback.x, fallback.y) && !isInSunkenPitWorld(fallback.x, fallback.y) && !isPointOnCorridorDeck(fallback.x, fallback.y, 2.35)) {
+    // 扩大搜索也逐点校验，否则首选点在草地时人群都会回退到同一广场。
+    const fallback = this.collision?.findNearestSafeGround?.(x, y, margin, { accept: isSpotClear });
+    if (fallback && isSpotClear(fallback.x, fallback.y)) {
       return { x: fallback.x, y: fallback.y };
     }
     return { x: -10, y: 36 };
@@ -1920,16 +1923,10 @@ export class NpcManager {
     // 若选中避让侧紧贴建筑墙体或水域（P2-31），则自动改向另一侧
     const testX = npc.x + rx * side * 3.0;
     const testY = npc.y + ry * side * 3.0;
-    const blockedPrimary = this.collision?.containsBuilding?.(testX, testY)
-      || this.collision?.containsWater?.(testX, testY)
-      || (npc.z >= -1.0 && isInSunkenPitWorld(testX, testY));
-    if (blockedPrimary) {
+    if (this._blockedOutdoorStep(npc, testX, testY)) {
       const altX = npc.x - rx * side * 3.0;
       const altY = npc.y - ry * side * 3.0;
-      const blockedAlt = this.collision?.containsBuilding?.(altX, altY)
-        || this.collision?.containsWater?.(altX, altY)
-        || (npc.z >= -1.0 && isInSunkenPitWorld(altX, altY));
-      if (!blockedAlt) side = -side;
+      if (!this._blockedOutdoorStep(npc, altX, altY)) side = -side;
     }
 
     // 侧移为主、略带少量斜前方分量（避免朝小白方向倒退）
@@ -2415,7 +2412,7 @@ export class NpcManager {
         const step = Math.min(dist - Math.max(0.85, minFollowGap - 0.2), chaseSpeed * dt);
         const nx = npc.x + (tx / dist) * step;
         const ny = npc.y + (ty / dist) * step;
-        if (!this.collision || (!this.collision.containsBuilding(nx, ny) && !this.collision.containsWater?.(nx, ny))) {
+        if (!this._blockedOutdoorStep(npc, nx, ny)) {
           npc.x = nx;
           npc.y = ny;
           npc.chaseDist = (npc.chaseDist ?? 0) + step;
@@ -2423,7 +2420,7 @@ export class NpcManager {
           const sideX = -ty / dist, sideY = tx / dist;
           const ax = npc.x + sideX * step * 0.85;
           const ay = npc.y + sideY * step * 0.85;
-          if (!this.collision.containsBuilding(ax, ay)) {
+          if (!this._blockedOutdoorStep(npc, ax, ay)) {
             npc.x = ax;
             npc.y = ay;
             npc.chaseDist = (npc.chaseDist ?? 0) + step * 0.85;
@@ -2683,6 +2680,13 @@ export class NpcManager {
     };
   }
 
+  // 短距离侧移、跟随和追逐也可能偏离已验证的路网。
+  _blockedOutdoorStep(npc, x, y) {
+    return this.collision?.containsBuilding?.(x, y) || this.collision?.containsWater?.(x, y)
+      || (npc.z >= -1 && isInSunkenPitWorld(x, y))
+      || (npc.behavior !== 'cycle' && npc.behavior !== 'drive_car' && onTestTrack(x, y, this.collision, npc.z));
+  }
+
   /** P2-30：将 follow 队员同步到领队编队坐标（校验非建筑、非水面、非下沉坑）。 */
   _syncFollowOffscreen(npc) {
     const ldr = npc.squadLeader;
@@ -2693,11 +2697,7 @@ export class NpcManager {
     const bx = -Math.sin(formationYaw), by = -Math.cos(formationYaw);
     const tx = ldr.x + rx * off.side + bx * off.back;
     const ty = ldr.y + ry * off.side + by * off.back;
-    const ok = !this.collision
-      || (!this.collision.containsBuilding?.(tx, ty)
-        && !this.collision.containsWater?.(tx, ty)
-        && !(npc.z >= -1.0 && isInSunkenPitWorld(tx, ty)));
-    if (ok) {
+    if (!this._blockedOutdoorStep(npc, tx, ty)) {
       npc.x = tx;
       npc.y = ty;
     } else {
@@ -2971,11 +2971,7 @@ export class NpcManager {
           const step = ys.speed * stepDt;
           const nx = npc.x + ys.dirX * step;
           const ny = npc.y + ys.dirY * step;
-          if (
-            !this.collision?.containsBuilding?.(nx, ny)
-            && !this.collision?.containsWater?.(nx, ny)
-            && !(npc.z >= -1.0 && isInSunkenPitWorld(nx, ny))
-          ) {
+          if (!this._blockedOutdoorStep(npc, nx, ny)) {
             npc.x = nx;
             npc.y = ny;
             npc.heading += normalizeAngle(Math.atan2(ys.dirX, ys.dirY) - npc.heading) * Math.min(1, stepDt * 11);

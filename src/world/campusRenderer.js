@@ -8,9 +8,10 @@
  * - 内置轻量晴朗 / 微雨 / 飘雪天气粒子层
  */
 import { alignBuilding, buildArchitecture } from './architecture/campus.js';
+import { loadStreetPlacements } from './architecture/streetFurniture.js';
 import { makeSignMesh } from './architecture/signs.js';
 import { omitTree } from './architecture/layout.js';
-import { planBikeClearance, xiuyuanParking } from './bikeClearance.js';
+import { xiuyuanParking } from './bikeClearance.js';
 import * as THREE from 'three';
 import { ByteProgressMeter, decodeChunk } from './assetLoader.js';
 import { BIKE_STATIONS } from './constants.js';
@@ -1046,8 +1047,9 @@ export class CampusRenderer {
   }
 
   async init(onProgress = () => {}, options = {}) {
+    const { furniture, bikes } = loadStreetPlacements(this.meta);
     this._excludedBikes = buildBikeExclusions(this.meta, this._carRoadSegments);
-    this._bikeMoves = options.collision ? planBikeClearance(this.meta, options.collision, this._excludedBikes) : null;
+    this._bikeMoves = bikes;
     const chunks = this.core.manifest.geo;
     const signal = options.signal ?? this.loader?.signal ?? null;
     const baseConcurrency = this.loader?.hasMultiSource
@@ -1172,7 +1174,7 @@ export class CampusRenderer {
         const entry = chunks[i];
         const end = Number(entry.last);
         decodeChunk(buf, this.meta.items, first, end, (spec, xyz, colors, ind) => {
-          this._addSpec(...alignBuilding(spec, xyz, colors, ind));
+          this._addSpec(...alignBuilding(spec, xyz, colors, ind, furniture));
         });
         first = end + 1;
         meter.complete(entry.file, sizeMap?.[entry.file] || buf.byteLength);
@@ -1652,6 +1654,7 @@ export class CampusRenderer {
           halfW: Math.max(0.25, (lx1 - lx0) * 0.5),
           halfL: Math.max(0.25, (ly1 - ly0) * 0.5),
           height: Math.max(0, lz1 - lz0),
+          bottom: lz0, top: lz1,
         };
       }
     }
@@ -1663,13 +1666,18 @@ export class CampusRenderer {
       const arr = transforms[ti].length ? transforms[ti] : identity;
       let px = arr[0] ?? 0;
       let py = arr[1] ?? 0;
-      const pz = arr[2] ?? 0;
+      let pz = arr[2] ?? 0;
       let a = Number(arr[3]) || 0;
       if (isBike) {
         const slot = xiuyuanParking(px, py);
         if (slot) a = -slot.heading;
         const move = this._bikeMoves?.get(`${bikeSpecIdx}:${ti}`) ?? slot;
-        if (move) ({ x: px, y: py } = move);
+        if (move) {
+          px = move.x;
+          py = move.y;
+          pz = move.z ?? pz;
+          a = move.angle ?? a;
+        }
       }
       const sx = arr[4] ?? 1;
       const sy = arr[5] ?? 1;
@@ -1704,9 +1712,11 @@ export class CampusRenderer {
       if (flag === 0) {
         allMatricesForBvh.push(mat4);
       } else if (specLocalFootprint && (flag & 15) && specLocalFootprint.height * Math.abs(sz) >= 0.45) {
+        // 仅登记地面活动设施。斜桥下的悬空横幅等保留渲染，不向下投影成隐形墙。
+        const bottom = z + (sz < 0 ? specLocalFootprint.top : specLocalFootprint.bottom) * sz;
         const hw = Math.min(8.0, specLocalFootprint.halfW * Math.abs(sx));
         const hl = Math.min(8.0, specLocalFootprint.halfL * Math.abs(sy));
-        if (hw >= 0.35 || hl >= 0.35) {
+        if (bottom < 2.4 && (hw >= 0.35 || hl >= 0.35)) {
           this.activityObstacles.push({
             id: `act-${this.activityObstacles.length}`,
             x,

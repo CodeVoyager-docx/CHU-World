@@ -12,6 +12,7 @@
  *    - sampleDiverseWalkableAnchors 最远点采样二维分散锚点，彻底消灭修远一维轨道化。
  */
 
+import { onTestTrack } from './campusWalkGraph.js';
 import { closestPointOnPolygon, pointInPolygon, toPolygon } from '../physics/collision.js';
 
 function normalizeAngle(a) {
@@ -159,12 +160,14 @@ export function findNearestPortalForSite(portals, siteId, x, y, entryLevel = 1) 
 export function isOutdoorPointForbidden(px, py, z, collision, {
   isInSunkenPit = null,
   allowGrass = false,
+  allowTrack = false,
   allowSunken = false,
   buildingMargin = 0.85,
   waterMargin = 1.0,
 } = {}) {
   if (!allowSunken && (z ?? 0) >= -1.0 && isInSunkenPit?.(px, py)) return true;
   if (!collision) return false;
+  if (!allowTrack && onTestTrack(px, py, collision, z)) return true;
   if (!allowGrass && collision.isInGrass?.(px, py, 0.25)) return true;
   const maxR = Math.max(buildingMargin, waterMargin);
   const near = collision.query?.(px, py, maxR + 0.1, ['building', 'water']) ?? [];
@@ -254,6 +257,8 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
 
   const radius = npc.radius ?? 0.36;
   const isCyclist = npc.behavior === 'cycle';
+  const isDriver = npc.behavior === 'drive_car';
+  const allowTrack = isDriver || isCyclist;
   const effBuildingMargin = isCyclist ? Math.min(buildingMargin, 0.55) : buildingMargin;
   const effWaterMargin = isCyclist ? Math.min(waterMargin, 0.70) : waterMargin;
   const stepDist = Math.min(dist, Math.max(0.1, speed) * dt);
@@ -285,6 +290,7 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
   // 仅需 O(1) 建筑/水面/天井快检，彻底避免 700+ 不可见 NPC 空耗多轮 resolvePoint 与多边形距离扫描！
   if (fastOffscreen && !crowdTurn) {
     const blockedFast = (!allowSunken && npcZ >= -1.0 && isInSunkenPit?.(candX, candY))
+      || (!allowTrack && onTestTrack(candX, candY, collision, npcZ))
       || Boolean(collision && (collision.containsWater?.(candX, candY) || collision.containsBuilding?.(candX, candY)));
     if (!blockedFast) {
       npc.x = candX;
@@ -302,10 +308,9 @@ export function stepOutdoorNpcMove(npc, targetX, targetY, speed, dt, ctx = {}) {
     return blockedMove(npc, dt);
   }
 
-  const isDriver = npc.behavior === 'drive_car';
   const excludeId = npc.obsId || npc.cyclistObsId || null;
   const excludeLayer = isDriver ? 'car' : null;
-  const forbidOpts = { isInSunkenPit, allowGrass, allowSunken, buildingMargin: isDriver ? 0.35 : effBuildingMargin, waterMargin: effWaterMargin };
+  const forbidOpts = { isInSunkenPit, allowGrass, allowTrack, allowSunken, buildingMargin: isDriver ? 0.35 : effBuildingMargin, waterMargin: effWaterMargin };
 
   const resolvePhysicalPoint = (px, py) => {
     let rx = px;
